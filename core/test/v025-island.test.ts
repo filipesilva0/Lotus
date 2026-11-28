@@ -32,6 +32,14 @@ describe('the pill', () => {
     expect(island).not.toContain('EAR');
     expect(island).not.toContain('NOTCH_H');
   });
+  test('0.24.1: the real glass is cut to the pill, never a grey box around it', () => {
+    const rust = readFileSync(join(import.meta.dir, '../../src-tauri/src/island.rs'), 'utf8');
+    // Windows 11's Acrylic backdrop ignores the window's cut; the blur-behind accent respects it.
+    expect(rust).not.toContain('.set_effects(');
+    expect(rust).toContain('ACCENT_ENABLE_BLURBEHIND');
+    expect(rust).toContain('shape::recut');
+    expect(read('island/Island.tsx')).toMatch(/padX = wantGlass \? GLASS_PAD/);
+  });
   test('the pin is on every open view, and × on a pinned island unpins it', () => {
     for (const f of ['island/Home.tsx', 'island/WorkView.tsx', 'island/Prompter.tsx']) expect(read(f)).toContain('PinBtn');
     expect(read('island/Island.tsx')).toMatch(/pinned\) setSettings\(saveIsland\(\{ pinned: false \}\)\)/);
