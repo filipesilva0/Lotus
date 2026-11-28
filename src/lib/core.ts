@@ -18,6 +18,8 @@ export type CoreEvent =
   /** Built-in engines (session 17): download jobs and the chat server; image progress. */
   | { type: 'builtin'; jobs: unknown[]; chat: unknown }
   | { type: 'builtin-image'; genId: string; step: number; total: number }
+  /** 0.30: a helper model (AI upscaler, background remover) downloading the first time it is needed. */
+  | { type: 'image-tool'; id: string; genId: string; done: number; total: number }
   /** Lotus Pro status changed (0.18.0: licence key, trial). */
   | { type: 'pro'; status: unknown }
   /** MCP tool servers started, stopped or failed (Settings → Advanced). */

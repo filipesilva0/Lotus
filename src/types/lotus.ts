@@ -281,7 +281,13 @@ export interface GeneratedImage {
   /** LoRAs used for this image. */
   loras?: { name: string; strength: number }[];
   denoise?: number;
-  kind?: 'txt2img' | 'img2img' | 'upscale' | 'inpaint' | 'outpaint' | 'variation';
+  kind?: 'txt2img' | 'img2img' | 'upscale' | 'inpaint' | 'outpaint' | 'variation' | 'hires' | 'loopback' | 'grid' | 'nobg';
+  /** 0.30: starred in the gallery. */
+  favourite?: boolean;
+  /** 0.30: made as a pattern that repeats with no seams. */
+  seamless?: boolean;
+  /** 0.30: a short note on how it was made ("Round 2 of 4", "AI ×4 (photos)", "Steps 20 · Guidance 5"). */
+  note?: string;
   prompt: string;
   negativePrompt?: string;
   seed: number;

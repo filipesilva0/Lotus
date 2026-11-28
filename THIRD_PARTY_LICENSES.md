@@ -85,6 +85,15 @@ selling Lotus under the FSL; each needs only its copyright notice kept (the MIT 
 ## pdf.js (pdfjs-dist, bundled in the app since 0.11.0)
 - **What:** reads the text of attached PDFs on this computer; loaded only when a PDF is attached. **Licence:** Apache-2.0, Copyright Mozilla Foundation. https://github.com/mozilla/pdf.js
 
+## ONNX Runtime Web (onnxruntime-web, bundled in the app since 0.30.0)
+- **What:** runs the background remover inside the app (WebGPU when the computer has a graphics card, WebAssembly on the processor otherwise); loaded only when Remove Background is used. **Licence:** MIT, Copyright Microsoft Corporation. https://github.com/microsoft/onnxruntime
+
+## Image helper models (0.30.0; downloaded the first time a tool needs them, not bundled)
+Saved in `Lotus Studio/Models/image/upscale_models` and `Lotus Studio/Models/image/tools`.
+- **Real-ESRGAN** (AI upscaler, `RealESRGAN_x4plus.pth` for photos and `RealESRGAN_x4plus_anime_6B.pth` for drawings): BSD-3-Clause, Copyright Xintao Wang. Downloaded from https://github.com/xinntao/Real-ESRGAN/releases and run by stable-diffusion.cpp's `sd-cli -M upscale`.
+- **BiRefNet** (background remover, ONNX export): MIT, Copyright Peng Zheng et al. https://github.com/ZhengPeng7/BiRefNet. Downloaded from the onnx-community conversions on Hugging Face (`onnx-community/BiRefNet_lite-ONNX`, falling back to `onnx-community/BiRefNet-ONNX`).
+- BRIA's RMBG background remover is deliberately not used: its licence doesn't allow commercial use.
+
 ## Lotus's own engines (session 17; downloaded on request, not bundled)
 Downloaded from each project's GitHub releases into `Lotus Studio/Engines` when the user installs them (Models page or the first-run guide). Lotus finds the release through `api.github.com` and downloads from `github.com`.
 - **llama.cpp** (llama-server, chat): MIT. https://github.com/ggml-org/llama.cpp (NVIDIA builds come with NVIDIA's CUDA runtime libraries, under NVIDIA's own licence terms, as published by the project).

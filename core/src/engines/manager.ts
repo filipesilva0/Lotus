@@ -34,7 +34,8 @@ export interface HfInspect { repo: string; quants: QuantOption[]; mmprojBytes: n
 export interface HfHit { repo: string; downloads: number; likes: number; vision: boolean; code: boolean }
 import { sdcppHasVideo, sdcppVideoArgs, videoStepTotals, type VideoAttempt, type VideoFamily, type VideoFiles, type VideoRun } from '../../../src/models/videoModels';
 import { freemem } from 'node:os';
-import { missingFor, sdcppArgs, sdcppStepReader, sizeFor, type ImageFolder, type Slot, type ImageProfile, type LoraUse, type SdRun } from '../../../src/models/imageProfiles';
+import { IMAGE_TOOL_IDS, IMAGE_TOOLS, imageToolPath, type ImageToolId } from '../../../src/images/tools';
+import { missingFor, sdcppArgs, sdcppHasMask, sdcppHasUpscale, sdcppProgress, sdcppSeamless, sdcppStepReader, sizeFor, type ImageFolder, type Slot, type ImageProfile, type LoraUse, type SdRun } from '../../../src/models/imageProfiles';
 
 export const ENGINE_DIR: Record<BuiltinId, string> = { llama: 'llama.cpp', sd: 'stable-diffusion.cpp', sherpa: 'sherpa-onnx', ffmpeg: 'ffmpeg' };
 export const IMAGE_FOLDERS: ImageFolder[] = ['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'loras'];
@@ -908,7 +909,7 @@ export class Builtins {
     return hit;
   }
 
-  async generateImage(p: ImageProfile, run: Omit<SdRun, 'output' | 'lowVram' | 'autoFit'>, o: { signal?: AbortSignal; onProgress?: (step: number, total: number) => void; loras?: LoraUse[] } = {}): Promise<string[]> {
+  async generateImage(p: ImageProfile, run: Omit<SdRun, 'output' | 'lowVram' | 'autoFit' | 'seamless'>, o: { signal?: AbortSignal; onProgress?: (step: number, total: number) => void; loras?: LoraUse[]; seamless?: boolean } = {}): Promise<string[]> {
     const exe = this.exe('sd', 'sd-cli');
     const missing = this.missingFiles(p);
     if (missing.length) throw new Error(`${p.name} is missing ${missing.join(', ')}. Open Settings → Models → Image Setups to fix it.`);
@@ -925,6 +926,10 @@ export class Builtins {
     const vaeTiling = m.unified && m.vramGb <= 32;
     const help = await this.sdcppHelp(exe);
     const autoFit = help.includes('--auto-fit');
+    // 0.30: painting over part of a picture and seamless patterns need switches newer builds have.
+    const seamless = o.seamless ? sdcppSeamless(help) : [];
+    if (o.seamless && !seamless.length) { this.imageBusy = false; throw new Error('This version of the image engine can\'t make seamless patterns. Update stable-diffusion.cpp in Settings → Engines.'); }
+    if (run.mask && help && !sdcppHasMask(help)) { this.imageBusy = false; throw new Error('This version of the image engine can\'t paint over part of a picture. Update stable-diffusion.cpp in Settings → Engines.'); }
     // Out of memory with the low-memory switches too (0.14.2): once more with 3 GiB spare and the CFG
     // branches run one after the other (when this sd-cli has the switch).
     let tight = false;
@@ -933,7 +938,7 @@ export class Builtins {
     try {
      // Ran out of memory with the normal switches: try once more with the low-memory ones.
      for (let attempt = 0; ; attempt++) {
-      const args = sdcppArgs(p, { ...run, output: join(outDir, 'lotus.png'), lowVram, autoFit, vaeTiling: vaeTiling || attempt > 0, ...(tight ? { reserveGb: 3, ...(help.includes('--batched-cfg') ? { batchedCfg: false } : {}) } : {}) }, this.imagePath, o.loras ?? []);
+      const args = sdcppArgs(p, { ...run, seamless, output: join(outDir, 'lotus.png'), lowVram, autoFit, vaeTiling: vaeTiling || attempt > 0, ...(tight ? { reserveGb: 3, ...(help.includes('--batched-cfg') ? { batchedCfg: false } : {}) } : {}) }, this.imagePath, o.loras ?? []);
       log = '';
       const proc = Bun.spawn([exe, ...args], { cwd: dirname(exe), stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', windowsHide: true });
       const onAbort = () => { try { proc.kill(); } catch { /* gone */ } };
@@ -965,6 +970,94 @@ export class Builtins {
       }
       return made;
      }
+    } finally { this.imageBusy = false; }
+  }
+
+  // ── Image helpers: AI upscaler and background remover (0.30) ──────────
+  /** Which helper models are downloaded (src/images/tools.ts). */
+  imageTools(): Record<ImageToolId, { have: boolean; bytes: number; path: string }> {
+    const out = {} as Record<ImageToolId, { have: boolean; bytes: number; path: string }>;
+    for (const id of IMAGE_TOOL_IDS) {
+      const full = join(this.modelsDir, imageToolPath(IMAGE_TOOLS[id]));
+      let bytes = 0;
+      try { bytes = statSync(full).size; } catch { /* not there */ }
+      out[id] = { have: bytes > 0, bytes, path: full };
+    }
+    return out;
+  }
+
+  private toolDownloads = new Map<ImageToolId, Promise<string>>();
+  /**
+   * Downloads a helper model once (the first time a tool needs it) and gives its full path. A copy
+   * that fails is retried from the next link; a half-finished download from a link that failed is
+   * thrown away, so two sources never get mixed in one file.
+   */
+  ensureImageTool(id: ImageToolId, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<string> {
+    const t = IMAGE_TOOLS[id];
+    const full = join(this.modelsDir, imageToolPath(t));
+    if (existsSync(full) && statSync(full).size > 0) return Promise.resolve(full);
+    let hit = this.toolDownloads.get(id);
+    if (!hit) {
+      hit = (async () => {
+        let last: unknown;
+        for (const url of t.urls) {
+          try {
+            return await download(url, full, { fetch: this.d.fetch, signal: o.signal, onProgress: (x) => o.onProgress?.(x.done, x.total) });
+          } catch (e) {
+            last = e;
+            if (o.signal?.aborted) throw e;
+            try { rmSync(`${full}.part`, { force: true }); } catch { /* keep */ }
+          }
+        }
+        throw new Error(`Lotus couldn't download ${t.purpose} (${t.title}). Check the internet connection and try again. ${(last as Error)?.message ?? ''}`.trim());
+      })();
+      this.toolDownloads.set(id, hit);
+      hit.finally(() => this.toolDownloads.delete(id)).catch(() => undefined);
+    }
+    return hit;
+  }
+
+  /**
+   * Makes a picture 4× bigger with a Real-ESRGAN model (sd-cli -M upscale). It works on the processor
+   * too, only slower; the model is small, so a chat model doesn't need to be unloaded first.
+   */
+  async upscaleImage(input: string, model: string, o: { signal?: AbortSignal; onProgress?: (step: number, total: number) => void } = {}): Promise<string> {
+    const exe = this.exe('sd', 'sd-cli');
+    const help = await this.sdcppHelp(exe);
+    if (help && !sdcppHasUpscale(help)) throw new Error('This version of the image engine can\'t upscale with AI. Update stable-diffusion.cpp in Settings → Engines, or use a plain resize.');
+    if (this.imageBusy) throw new Error('The built-in image engine is busy making a picture. Wait for it to finish.');
+    this.imageBusy = true;
+    const outDir = join(this.enginesDir, ENGINE_DIR.sd, 'out', `up${now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+    mkdirSync(outDir, { recursive: true });
+    const out = join(outDir, 'upscaled.png');
+    const logPath = join(this.enginesDir, ENGINE_DIR.sd, 'last-run.log');
+    let log = '';
+    try {
+      const args = ['-M', 'upscale', '--upscale-model', model, '-i', input, '-o', out];
+      const proc = Bun.spawn([exe, ...args], { cwd: dirname(exe), stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', windowsHide: true });
+      const onAbort = () => { try { proc.kill(); } catch { /* gone */ } };
+      o.signal?.addEventListener('abort', onAbort, { once: true });
+      const read = async (st: ReadableStream<Uint8Array>) => {
+        const dec = new TextDecoder();
+        for await (const chunk of st) {
+          const text = dec.decode(chunk, { stream: true });
+          log += text;
+          if (log.length > 200_000) log = log.slice(-100_000);
+          const pr = sdcppProgress(text);
+          if (pr) o.onProgress?.(pr.step, pr.total);
+        }
+      };
+      await Promise.all([read(proc.stdout as ReadableStream<Uint8Array>), read(proc.stderr as ReadableStream<Uint8Array>)]);
+      const code = await proc.exited;
+      o.signal?.removeEventListener('abort', onAbort);
+      try { writeFileSync(logPath, log); } catch { /* best effort */ }
+      if (o.signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      const made = existsSync(out) ? out : readdirSync(outDir).filter((f) => /\.png$/i.test(f)).map((f) => join(outDir, f))[0];
+      if (code !== 0 || !made) {
+        const why = log.split(/[\r\n]+/).filter((l) => /error|fail|not found|unknown|memory/i.test(l)).slice(-3).join(' ').slice(0, 400);
+        throw new Error(`The AI upscaler didn't finish${why ? `: ${why}` : ''}. The full log is in ${logPath}.`);
+      }
+      return made;
     } finally { this.imageBusy = false; }
   }
 
