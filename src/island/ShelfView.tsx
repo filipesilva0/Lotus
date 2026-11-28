@@ -25,7 +25,7 @@ export const DropZones: React.FC<{ onDropZone: (z: DropZone, e: React.DragEvent)
           onDragEnter={() => setOver(id)} onDragLeave={() => setOver((o) => (o === id ? null : o))}
           onDragOver={(e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; }}
           onDrop={(e) => { e.preventDefault(); setOver(null); onDropZone(id, e); }}
-          className={`h-[76px] rounded-[16px] border-2 border-dashed flex items-center gap-3 px-3 transition-colors ${over === id ? 'border-[var(--color-accent-vibrant)] bg-[var(--is-raised-hover)]' : 'border-[var(--is-hair)] bg-[var(--is-card)]'}`}>
+          className={`h-[76px] rounded-[20px] border-2 border-dashed flex items-center gap-3 px-3 transition-colors ${over === id ? 'border-[var(--color-accent-vibrant)] bg-[var(--is-raised-hover)]' : 'border-[var(--is-hair)] bg-[var(--is-card)]'}`}>
           <span className={`w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center ${over === id ? 'bg-[var(--color-accent-fill)] text-white' : 'bg-[var(--is-raised)] text-[var(--is-text)]'}`}><Icon className="w-[18px] h-[18px]" /></span>
           <span className="min-w-0">
             <span className="block text-[13px] font-semibold text-[var(--is-text)]">{label}</span>

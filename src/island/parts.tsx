@@ -49,7 +49,7 @@ export const Tile: React.FC<{ label: string; hint: string; onClick: () => void; 
 
 /** A widget card on the island. */
 export const Card: React.FC<{ children: React.ReactNode; label?: string; className?: string }> = ({ children, label, className = '' }) => (
-  <section aria-label={label} className={`rounded-[16px] bg-[var(--is-card)] px-3 py-2.5 ${className}`}>{children}</section>
+  <section aria-label={label} className={`rounded-[20px] bg-[var(--is-card)] px-3 py-2.5 ${className}`}>{children}</section>
 );
 
 /** Small section heading with an optional action on the right. */
