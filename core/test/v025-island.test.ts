@@ -55,7 +55,7 @@ describe('the teleprompter', () => {
     expect(toLines('')).toEqual([]);
   });
   test('times each line by its share of the letters, and follows the clock', () => {
-    const l = timedLines(1, 'One two three four five six seven. Eight nine ten eleven twelve thirteen.', 1000, 4000);
+    const l = timedLines(1, 'One two three four five six. Eight nine ten eleven twelve.', 1000, 4000);
     expect(l.length).toBe(2);
     expect(l[0].at).toBe(1000);
     expect(l[1].at).toBeGreaterThan(2500);
@@ -113,5 +113,35 @@ describe('live captions', () => {
     const p = read('island/Prompter.tsx');
     expect(p).toContain('Tell everyone on the call first');
     expect(p).toContain('Not now');
+  });
+});
+
+describe('0.24.3 island motion and text', () => {
+  test('brief cuts at a word and drops quotes', async () => {
+    const { brief } = await import('../../src/island/motion');
+    expect(brief('All quiet')).toBe('All quiet');
+    const b = brief('Generating “a red fox standing in deep fresh snow at dawn”', 30);
+    expect(b.length).toBeLessThanOrEqual(30);
+    expect(b.endsWith('…')).toBe(true);
+    expect(b).not.toContain('“');
+  });
+  test('margins are concentric with the pill ends', async () => {
+    const { concentric, innerRadius } = await import('../../src/island/motion');
+    expect(concentric(34, 22)).toBe(6);
+    expect(concentric(56, 32)).toBe(12);
+    expect(innerRadius(32, 12)).toBe(20);
+  });
+  test('opening uses a spring, closing a fold, content eases in after the pill', async () => {
+    const m = await import('../../src/island/motion');
+    expect(m.SPRING.startsWith('linear(0')).toBe(true);
+    expect(m.OPEN_MS).toBeGreaterThanOrEqual(400);
+    expect(m.OPEN_MS).toBeLessThanOrEqual(600);
+    expect(m.CLOSE_MS).toBeLessThan(m.OPEN_MS);
+    expect(m.CONTENT_IN_DELAY_MS).toBeGreaterThan(0);
+    const src = await Bun.file(new URL('../../src/island/Island.tsx', import.meta.url)).text();
+    expect(src).toContain('island-morph-in');
+    expect(src).not.toContain("'Speaking' :");
+    const css = await Bun.file(new URL('../../src/index.css', import.meta.url)).text();
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.island-morph-in/);
   });
 });

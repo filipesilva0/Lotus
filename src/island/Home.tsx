@@ -5,6 +5,7 @@
 //   widgets     now playing · focus timer · next up · the shelf
 //   quick row   the buttons you pinned (Edit to change them)
 //   note box    ask Lotus, or keep a note in memory or on the task board
+import { brief } from './motion';
 import React, { useState } from 'react';
 import {
   ArrowUp, Brain, MicVocal, CalendarClock, CircleCheck, Clapperboard, Image as ImageIcon, ListPlus, MessageSquare, Mic, Music2,
@@ -81,19 +82,19 @@ export const Home: React.FC<HomeProps> = (p) => {
   if (editing) return <PinEditor all={p.allPins} chosen={p.pins.map((x) => x.id)} onDone={(ids) => { p.onPins(ids); setEditing(false); }} />;
 
   return (
-    <div className="px-3 pt-2.5 pb-3 flex flex-col gap-2.5">
+    <div className="p-3 flex flex-col gap-2">
       {/* Header */}
       <div className="flex items-center gap-2.5 pl-1">
         {p.head?.agent ? <AgentFace name={p.head.agent} size={32} animate={!p.head.done} mood={p.head.done ? undefined : 'thinking'} /> : <Mascot hue={p.hue} mood={p.mood} size={32} />}
         {p.onShowWork ? (
           <button type="button" onClick={p.onShowWork} title="Back to what Lotus is doing" className={`flex-1 min-w-0 text-left rounded-[10px] -my-1 py-1 px-1 -mx-1 hover:bg-[var(--is-raised)] ${focusRing}`}>
             <p className="text-[11px] leading-tight text-[var(--is-muted)]">{p.kicker} ›</p>
-            <p className="truncate text-[14px] font-semibold leading-snug text-[var(--is-text)]">{p.title}</p>
+            <p className="truncate text-[15px] font-semibold leading-snug text-[var(--is-text)]">{brief(p.title, 34)}</p>
           </button>
         ) : (
           <div className="flex-1 min-w-0">
             <p className="text-[11px] leading-tight text-[var(--is-muted)]">{p.kicker}</p>
-            <p className="truncate text-[14px] font-semibold leading-snug text-[var(--is-text)]">{p.title}</p>
+            <p className="truncate text-[15px] font-semibold leading-snug text-[var(--is-text)]">{brief(p.title, 34)}</p>
           </div>
         )}
         {p.head && <span className="flex items-center gap-1.5 text-[12px] font-semibold tabular-nums text-[var(--color-accent-vibrant)]">
@@ -168,7 +169,7 @@ export const Home: React.FC<HomeProps> = (p) => {
       )}
 
       {p.shelf.length > 0 && (
-        <button type="button" onClick={p.onOpenShelf} className={`rounded-[16px] bg-[var(--is-card)] hover:bg-[var(--is-raised)] px-3 py-2 flex items-center gap-2 text-left ${focusRing}`}>
+        <button type="button" onClick={p.onOpenShelf} className={`rounded-[20px] bg-[var(--is-card)] hover:bg-[var(--is-raised)] px-3 py-2 flex items-center gap-2 text-left ${focusRing}`}>
           <Inbox className="w-4 h-4 shrink-0 text-[var(--is-muted)]" />
           <span className="text-[12px] font-semibold text-[var(--is-text)]">Shelf</span>
           <span className="flex-1 min-w-0 truncate text-[12px] text-[var(--is-muted)]">{p.shelf.slice(0, 3).map((s) => s.name).join(', ')}{p.shelf.length > 3 ? ` and ${p.shelf.length - 3} more` : ''}</span>

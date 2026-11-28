@@ -11,7 +11,7 @@ export type Who = 'lotus' | 'song' | 'you' | 'them';
 export interface PromptLine { key: string; text: string; /** When it becomes the current line (ms, Date.now() clock). */ at: number; who: Who }
 
 /** About this many characters fit on one teleprompter line. */
-export const LINE_CHARS = 44;
+export const LINE_CHARS = 34;
 
 /** Cuts text into short lines: at sentence and clause ends first, then by words. */
 export function toLines(text: string, max = LINE_CHARS): string[] {

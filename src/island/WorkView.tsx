@@ -52,7 +52,7 @@ export const WorkView: React.FC<WorkViewProps> = (p) => {
   const pct = p.head.progress != null && !p.head.done ? Math.round(p.head.progress * 100) : null;
   const talking = p.voice !== 'idle';
   return (
-    <div className="px-3 pt-2.5 pb-3 flex flex-col gap-2.5" aria-label="What Lotus is doing">
+    <div className="p-3 flex flex-col gap-2" aria-label="What Lotus is doing">
       <div className="flex items-center gap-2 pl-1 h-7">
         <LotusMark size={18} />
         <p className="flex-1 min-w-0 truncate text-[11px] font-semibold text-[var(--is-muted)]">
@@ -67,7 +67,7 @@ export const WorkView: React.FC<WorkViewProps> = (p) => {
           ? <AgentFace name={p.head.agent} size={44} animate={!p.head.done} mood={p.head.done ? undefined : 'thinking'} />
           : <Mascot hue={p.hue} mood={p.mood} size={44} />}
         <div className="flex-1 min-w-0">
-          <p className="text-[16px] font-semibold leading-snug text-[var(--is-text)] line-clamp-2">{talking ? p.voiceLine : p.head.label}</p>
+          <p className="text-[16px] font-semibold leading-snug text-[var(--is-text)] line-clamp-1">{talking ? p.voiceLine : p.head.label}</p>
           {pct !== null && (
             <div className="mt-2 h-1.5 rounded-full bg-[var(--is-track)] overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progress">
               <div className="h-full rounded-full bg-[var(--color-accent-vibrant)]" style={{ width: `${pct}%`, transition: 'width .3s' }} />
@@ -80,7 +80,7 @@ export const WorkView: React.FC<WorkViewProps> = (p) => {
       </div>
 
       {p.others.length > 0 && (
-        <ul className="rounded-[16px] bg-[var(--is-card)] px-3 py-1.5 space-y-0.5" aria-label="Also running">
+        <ul className="rounded-[20px] bg-[var(--is-card)] px-3 py-1.5 space-y-0.5" aria-label="Also running">
           {p.others.slice(0, 4).map((a) => (
             <li key={a.id} className="h-7 flex items-center gap-2 text-[12px]">
               {a.agent ? <AgentFace name={a.agent} size={16} mood="thinking" /> : <span className="w-[52px] shrink-0 text-[11px] font-semibold text-[var(--is-muted)] truncate">{wordOf(a)}</span>}

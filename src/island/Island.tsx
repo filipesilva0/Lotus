@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, Mic, X } from 'lucide-react';
+import { AudioLines, Check, Mic, X } from 'lucide-react';
 import { emitEvent, invokeNative, onEvent } from '../lib/bus';
 import { applyThemeToDocument } from '../styles/theme';
 import { Mascot } from './Mascot';
@@ -57,11 +57,8 @@ type Ask = { runId: string; askId: string; question: string; options: string[] }
 type Perm = { runId: string; stepId: string; text: string; always?: string };
 type VoiceState = 'idle' | 'speaking' | 'listening' | 'transcribing';
 
-/** A spring with a little overshoot, like the Dynamic Island. */
-const ease = 'cubic-bezier(.34,1.36,.64,1)';
+import { CLOSE_MS, CONTENT_IN_DELAY_MS, CONTENT_IN_MS, CONTENT_OUT_MS, FOLD, OPEN_MS, SPRING, brief, concentric } from './motion';
 const DONE_MS = 4000;
-/** 0.23.1: how long closing takes (the island folds back into the top edge, then the window hides). */
-const CLOSE_MS = 260;
 /** 0.23.1: a woken island folds away this fast after the mouse leaves it (or never reaches it). */
 const FOLD_AFTER_LEAVE = 260, FOLD_UNTOUCHED = 1100;
 const reduceMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -74,6 +71,9 @@ const WIN = typeof navigator !== 'undefined' && /Win/.test(navigator.platform);
 const COMPACT = { w: 200, h: 34 };
 /** The teleprompter's last line stays this long after Lotus stops talking. */
 const SAY_LINGER = 2600;
+/** 0.24.3: the slim pill's glyph sits concentric with its round ends; so does the peek's face. */
+const PILL_INSET = concentric(34, 22);
+const PEEK_GLYPH = 32, PEEK_INSET = concentric(56, 32);
 /** 0.24.1: room around the glass pill inside its window (px). */
 const GLASS_PAD = 2;
 
@@ -503,6 +503,8 @@ export const Island: React.FC = () => {
   });
 
   // ── Window size and visibility ───────────────────────────────────────────
+  // When the island changes what it shows while open (slim → peek → menu), the new content eases in too.
+  const morphKey = `${mode}-${view}-${mode === 'pill' && !peek ? 'c' : 'x'}-${workView ? 'w' : ''}`;
   const content = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState(0);
@@ -515,7 +517,7 @@ export const Island: React.FC = () => {
     setMeasured(Math.ceil(el.scrollHeight));
     return () => ro.disconnect();
     // The content exists only once the window is open, so measure again then (0.23.1).
-  }, [measuredMode, mode, view, workView, phase === 'closed']);
+  }, [measuredMode, mode, view, workView, phase === 'closed', morphKey]);
 
   const top = 0;
   const dims = useMemo(() => {
@@ -570,7 +572,7 @@ export const Island: React.FC = () => {
     if (!shown) return;
     const p = prev.current;
     void invokeNative('island_resize', { width: Math.max(p.w, winW), height: Math.max(p.h, winH) });
-    const t = setTimeout(() => void invokeNative('island_resize', { width: winW, height: winH }), 420);
+    const t = setTimeout(() => void invokeNative('island_resize', { width: winW, height: winH }), OPEN_MS + 60);
     prev.current = { w: winW, h: winH };
     return () => clearTimeout(t);
   }, [winW, winH, shown]);
@@ -586,7 +588,7 @@ export const Island: React.FC = () => {
       return;
     }
     let raf = 0;
-    const until = performance.now() + 560;
+    const until = performance.now() + OPEN_MS + 140;
     const send = () => {
       const el = surface.current;
       if (el) {
@@ -603,7 +605,7 @@ export const Island: React.FC = () => {
     };
     send();
     // Animation frames stop in a hidden window: one last shape once the spring has settled.
-    const t = setTimeout(send, 600);
+    const t = setTimeout(send, OPEN_MS + 180);
     return () => { cancelAnimationFrame(raf); clearTimeout(t); };
   }, [wantGlass, phase, drawn.w, drawn.h, winW, winH, look.dark]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -624,10 +626,11 @@ export const Island: React.FC = () => {
 
   const line = voice === 'listening' ? 'Listening…' : voice === 'transcribing' ? 'Got it, writing it down…' : voice === 'speaking' ? 'Speaking…' : head ? head.label : '';
   // Compact trailing value: a number when there is one, else a word (Dynamic Island keeps it to one value).
-  const trailing = voice === 'speaking' ? 'Speaking' : voice === 'transcribing' ? '…' : head ? (head.done ? 'Done' : head.progress != null ? `${Math.round(head.progress * 100)}%` : running.length > 1 ? `${running.length}` : '')
+  // 0.24.3: one short value at most (a number or a time); words became symbols (Apple: compact = glanceable).
+  const trailing = voice !== 'idle' ? '' : head ? (head.done ? '' : head.progress != null ? `${Math.round(head.progress * 100)}%` : running.length > 1 ? `${running.length}` : '')
     : focus ? focusLabel(left) : '';
-  const kicker = voice !== 'idle' ? 'Voice' : head ? wordOf(head) : new Date(now).toLocaleString([], { weekday: 'long', hour: '2-digit', minute: '2-digit' });
-  const title = line || (focus ? `Focus · ${focusLabel(left)} left` : 'Nothing running right now');
+  const kicker = voice !== 'idle' ? 'Voice' : head ? wordOf(head) : new Date(now).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const title = line || (focus ? `Focus · ${focusLabel(left)} left` : 'All quiet');
   const announce = mode === 'clip' ? 'You copied some text. Lotus can explain, summarise, translate, fix or read it.'
     : mode === 'drop' ? 'Drop the file on Keep for later, Ask Lotus, Turn into, or Use in.'
       : mode === 'focus-done' ? 'Focus time is up.'
@@ -636,8 +639,9 @@ export const Island: React.FC = () => {
   const radius = pillRadius(drawn.h);
   const motion = reduceMotion();
   const closing = phase === 'closing';
-  const spring = closing ? 'cubic-bezier(.4,0,.9,.4)' : ease;
-  const dur = motion ? '.01s' : closing ? `${CLOSE_MS / 1000}s` : '.42s';
+  // 0.24.3: a real spring to open and morph (Apple keeps elements and morphs between sizes), a soft fold to close.
+  const spring = closing ? FOLD : SPRING;
+  const dur = motion ? '.01s' : closing ? `${CLOSE_MS / 1000}s` : `${OPEN_MS / 1000}s`;
   const surfaceStyle: React.CSSProperties = {
     ...(look.vars as React.CSSProperties),
     left: padX + (dims.w - drawn.w) / 2, top: padTop, width: drawn.w, height: drawn.h,
@@ -646,10 +650,20 @@ export const Island: React.FC = () => {
     opacity: small ? 0 : 1,
     transform: small && !motion ? 'translateY(-6px) scale(.96)' : 'none',
     transformOrigin: 'top center',
-    transition: ['width', 'height', 'border-radius', 'left', 'transform'].map((k) => `${k} ${dur} ${spring}`).concat(`opacity ${motion ? '.12s' : closing ? '.2s' : '.18s'} ease`).join(', '),
+    transition: ['width', 'height', 'border-radius', 'left', 'transform'].map((k) => `${k} ${dur} ${spring}`).concat(`opacity ${motion ? '.12s' : closing ? '.22s' : '.16s'} ease`).join(', '),
   };
   // The content shows once the island has room for it, and goes first when it closes.
-  const contentStyle: React.CSSProperties = { opacity: small ? 0 : 1, transition: small ? 'opacity .1s ease' : `opacity .2s ease ${motion ? 0 : 0.08}s` };
+  // 0.24.3: it eases in (fades up from a slight blur and 97 % size) just after the pill starts to grow,
+  // and leaves first when it folds. Reduce Motion: a plain fade.
+  const contentStyle: React.CSSProperties = motion
+    ? { opacity: small ? 0 : 1, transition: 'opacity .15s ease' }
+    : {
+      opacity: small ? 0 : 1, filter: small ? 'blur(6px)' : 'blur(0)', transform: small ? 'scale(.97)' : 'none', transformOrigin: 'top center',
+      transition: small
+        ? `opacity ${CONTENT_OUT_MS}ms ease, filter ${CONTENT_OUT_MS}ms ease, transform ${CONTENT_OUT_MS}ms ease`
+        : `opacity ${CONTENT_IN_MS}ms ease ${CONTENT_IN_DELAY_MS}ms, filter ${CONTENT_IN_MS}ms ease ${CONTENT_IN_DELAY_MS}ms, transform ${OPEN_MS}ms ${SPRING} ${CONTENT_IN_DELAY_MS / 2}ms`,
+    };
+
 
   return (
     <div className="w-screen h-screen flex justify-center items-start select-none overflow-hidden" style={look.vars as React.CSSProperties}>
@@ -660,28 +674,27 @@ export const Island: React.FC = () => {
             {/* What a screen reader hears: changes of state only, never the ticking timer. */}
             <p className="sr-only" aria-live="polite">{announce}</p>
             <div className="absolute inset-x-0 bottom-0" style={{ top: 0, ...contentStyle }}>
-              <div ref={content}>
+              <div ref={content} key={morphKey} className={motion || small ? '' : 'island-morph-in'}>
                 {mode === 'pill' && (compact ? (
-                  <div className="h-[34px] flex items-center justify-between pl-2 pr-2.5" title={line}>
+                  <div className="h-[34px] flex items-center justify-between" style={{ paddingInline: PILL_INSET }} title={line}>
                     <Mascot hue={hue} mood={mood} size={22} />
-                    <span className="flex items-center gap-1.5 text-[12px] font-semibold tabular-nums text-[var(--color-accent-vibrant)]">
-                      {voice === 'listening' ? <Mic className="w-3.5 h-3.5 animate-pulse" /> : <>{trailing}{voice === 'idle' && (head ? <Ring progress={head.progress ?? null} done={head.done} /> : focus ? <Ring progress={1 - left / focus.total} /> : null)}</>}
+                    <span className="flex items-center gap-1.5 text-[13px] font-semibold tabular-nums text-[var(--color-accent-vibrant)]">
+                      {voice === 'listening' ? <Mic className="w-4 h-4 animate-pulse" /> : voice !== 'idle' ? <AudioLines className="w-4 h-4" aria-label="Speaking" /> : <>{trailing}{head ? <Ring progress={head.progress ?? null} done={head.done} /> : focus ? <Ring progress={1 - left / focus.total} /> : null}</>}
                     </span>
                   </div>
                 ) : (
-                  <div className="px-4 py-2.5">
+                  // 0.24.3: one line (Apple: the expanded view shows the essentials, not a paragraph), the glyph
+                  // concentric with the round end, the full text in the tooltip and for screen readers.
+                  <div style={{ padding: PEEK_INSET }} title={title}>
                     <div className="flex items-center gap-3">
-                      {head?.agent && voice === 'idle' ? <AgentFace name={head.agent} size={34} animate={!head.done} mood={head.done ? undefined : 'thinking'} /> : <Mascot hue={hue} mood={mood} size={34} />}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[11px] leading-tight text-[var(--is-muted)]">{kicker}</p>
-                        <p className="truncate text-[14px] font-semibold leading-snug">{title}</p>
-                      </div>
-                      <span className="flex items-center gap-1.5 text-[12px] font-semibold tabular-nums text-[var(--color-accent-vibrant)]">
-                        {trailing && trailing !== 'Done' && trailing}
-                        {voice === 'listening' ? <Mic className="w-5 h-5 animate-pulse" /> : <Ring progress={head?.progress ?? null} done={head?.done} size={22} />}
+                      {head?.agent && voice === 'idle' ? <AgentFace name={head.agent} size={PEEK_GLYPH} animate={!head.done} mood={head.done ? undefined : 'thinking'} /> : <Mascot hue={hue} mood={mood} size={PEEK_GLYPH} />}
+                      <p className="flex-1 min-w-0 truncate text-[15px] font-semibold leading-snug">{brief(title, 30)}</p>
+                      <span className="flex items-center gap-1.5 pr-1 text-[13px] font-semibold tabular-nums text-[var(--color-accent-vibrant)]">
+                        {trailing}
+                        {voice === 'listening' ? <Mic className="w-5 h-5 animate-pulse" /> : voice !== 'idle' ? <AudioLines className="w-5 h-5" aria-label="Speaking" /> : <Ring progress={head?.progress ?? null} done={head?.done} size={22} />}
                       </span>
                     </div>
-                    {agentRows.slice(0, 4).map((a) => <div key={a.id} className="h-6 pl-[46px] flex items-center gap-2 text-[12px] text-[var(--is-muted)]"><AgentFace name={a.agent} size={16} mood="thinking" /><span className="flex-1 truncate">{a.label}</span><Ring progress={a.progress ?? null} /></div>)}
+                    {agentRows.length > 0 && <p className="mt-1 truncate text-[12px] text-[var(--is-muted)]" style={{ paddingLeft: PEEK_GLYPH + 12 }}>{agentRows.length === 1 ? brief(agentRows[0].label, 34) : `and ${agentRows.length} more working`}</p>}
                   </div>
                 ))}
 
