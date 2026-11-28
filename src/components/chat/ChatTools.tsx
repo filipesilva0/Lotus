@@ -1,0 +1,139 @@
+// 0.25: the Chat page's extra tray tools: Style (personality and reply style for this chat), Export,
+// and the sign that shows which rules files this chat follows.
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Download, FileCode2, Palette, ScrollText } from 'lucide-react';
+import type { Personality, ReplyStyle } from '../../types/lotus';
+import { REPLY_STYLES, replyStyleLabel } from '../../chat/replyStyle';
+import { EXPORT_FORMATS, type ExportFormat } from '../../chat/exportChat';
+import { Btn, TextArea, cx } from '../common/ui';
+import { Modal } from '../common/Modal';
+import { Toggle } from '../common/Toggle';
+import { isEditableRule, NEW_RULES_TEMPLATE } from '../../chat/rulesFiles';
+
+/** A tray button whose menu opens upwards, like the model menu. */
+const TrayMenu: React.FC<{ icon: React.ReactNode; label: string; tip: string; width?: number; children: (close: () => void) => React.ReactNode; active?: boolean }> = ({ icon, label, tip, width = 300, children, active }) => {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu" data-tip={open ? undefined : tip} data-tip-wrap=""
+        className={cx('tip h-7 inline-flex items-center gap-1.5 px-2 rounded-[8px] text-[13px] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)] focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)] max-w-[240px]',
+          active ? 'text-[var(--color-accent-vibrant)]' : 'text-[var(--color-text-muted)]', open && 'bg-[var(--hover)]')}>
+        {icon}<span className="truncate">{label}</span>
+      </button>
+      {open && (
+        <div role="menu" style={{ width }} className="material-frosted absolute bottom-full left-0 mb-2 max-h-[420px] overflow-y-auto p-1 rounded-[10px] z-30">
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const Item: React.FC<{ on?: boolean; onClick: () => void; title: string; hint?: string; icon?: React.ReactNode }> = ({ on, onClick, title, hint, icon }) => (
+  <button type="button" role="menuitemradio" aria-checked={on} onClick={onClick}
+    className={cx('w-full flex items-start gap-2 px-2.5 py-1.5 rounded-[6px] text-left text-[13px] focus:outline-none focus-visible:bg-[var(--hover)]', on ? 'bg-[var(--color-accent-pastel)]' : 'hover:bg-[var(--hover)]')}>
+    <span className="w-4 shrink-0 mt-0.5">{icon ?? (on && <Check className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" />)}</span>
+    <span className="min-w-0"><span className="block">{title}</span>{hint && <span className="block text-[12px] text-[var(--color-text-muted)]">{hint}</span>}</span>
+  </button>
+);
+const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-semibold text-[var(--color-text-muted)]">{children}</p>;
+
+/** Style: the personality and how replies are written, for this chat. */
+export const StyleMenu: React.FC<{
+  personalities: Personality[]; personalityId: string; onPersonality: (id: string) => void;
+  style: ReplyStyle; styleIsDefault: boolean; onStyle: (s: ReplyStyle | undefined) => void; onManage: () => void;
+}> = ({ personalities, personalityId, onPersonality, style, styleIsDefault, onStyle, onManage }) => {
+  const p = personalities.find((x) => x.id === personalityId);
+  const label = [p?.name, style !== 'normal' ? replyStyleLabel(style) : ''].filter(Boolean).join(' · ') || 'Style';
+  return (
+    <TrayMenu icon={<Palette className="w-4 h-4" />} label={label} active={!!p || style !== 'normal'} width={320}
+      tip="Personality and reply style for this chat">
+      {(close) => (<>
+        <Heading>Reply style</Heading>
+        {REPLY_STYLES.map((s) => <Item key={s.id} on={style === s.id} title={s.label + (styleIsDefault && style === s.id ? ' (default)' : '')} hint={s.hint} onClick={() => { onStyle(s.id); close(); }} />)}
+        <div role="separator" className="my-1 mx-2 h-px bg-[var(--sep)]" />
+        <Heading>Personality</Heading>
+        <Item on={!p} title="Just the soul" hint="Who the assistant is in Assistant → Soul, nothing added" onClick={() => { onPersonality(''); close(); }} />
+        {personalities.map((x) => <Item key={x.id} on={x.id === personalityId} title={x.name} hint={x.prompt.length > 70 ? `${x.prompt.slice(0, 70)}…` : x.prompt} onClick={() => { onPersonality(x.id); close(); }} />)}
+        <div role="separator" className="my-1 mx-2 h-px bg-[var(--sep)]" />
+        <button type="button" onClick={() => { close(); onManage(); }} className="w-full px-2.5 py-1.5 rounded-[6px] text-left text-[13px] hover:bg-[var(--hover)]">Make or change personalities…</button>
+      </>)}
+    </TrayMenu>
+  );
+};
+
+/** Export: Markdown, Word, PDF or a copied page. */
+export const ExportMenu: React.FC<{ onExport: (f: ExportFormat) => void; disabled?: boolean }> = ({ onExport, disabled }) => (
+  disabled ? null : (
+    <TrayMenu icon={<Download className="w-4 h-4" />} label="Export" tip="Save this chat as Markdown, Word or PDF, or copy it as a tidy page" width={300}>
+      {(close) => (<>
+        <Heading>Export this chat</Heading>
+        {EXPORT_FORMATS.map((f) => <Item key={f.id} title={f.label} hint={f.hint} icon={<FileCode2 className="w-3.5 h-3.5 text-[var(--color-text-muted)]" />} onClick={() => { close(); onExport(f.id); }} />)}
+      </>)}
+    </TrayMenu>
+  )
+);
+
+/** The rules files this chat follows; opens the rules editor. */
+export const RulesChip: React.FC<{ sign: string; onOpen: () => void }> = ({ sign, onOpen }) => (
+  <button type="button" onClick={onOpen} data-tip="This chat follows these rules files from its folder. Click to read or edit them." data-tip-wrap=""
+    className="tip h-7 inline-flex items-center gap-1.5 px-2 rounded-[8px] text-[13px] text-[var(--color-accent-vibrant)] hover:bg-[var(--hover)] max-w-[200px]">
+    <ScrollText className="w-4 h-4 shrink-0" /><span className="truncate">{sign}</span>
+  </button>
+);
+
+/** 0.25: read and edit a chat folder's rules files, or start an AGENTS.md. Saving writes the file in the folder. */
+export const RulesEditor: React.FC<{
+  open: boolean; onClose: () => void; folder: string;
+  files: { rel: string; kind: 'soul' | 'rules' | 'memory'; content: string }[]; off: string[];
+  onToggle: (rel: string) => void; onSave: (rel: string, content: string) => Promise<void>;
+}> = ({ open, onClose, folder, files, off, onToggle, onSave }) => {
+  const rules = files.filter((f) => f.kind === 'rules');
+  const [rel, setRel] = useState<string>('');
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: 'error' | 'ok'; text: string } | null>(null);
+  const current = rules.find((f) => f.rel === rel);
+  const pick = (r: string) => { setRel(r); setDraft(rules.find((f) => f.rel === r)?.content ?? NEW_RULES_TEMPLATE); setMsg(null); };
+  useEffect(() => { if (open) pick(rules[0]?.rel ?? 'AGENTS.md'); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const editable = isEditableRule(rel);
+  const dirty = draft !== (current?.content ?? '');
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try { await onSave(rel, draft); setMsg({ tone: 'ok', text: current ? `Saved ${rel}.` : `Created ${rel}. Lotus follows it from your next message.` }); }
+    catch (e) { setMsg({ tone: 'error', text: (e as Error).message }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal open={open} onClose={onClose} title="Rules for this folder" wide
+      footer={<>
+        {msg && <span role={msg.tone === 'error' ? 'alert' : 'status'} className={cx('mr-auto self-center text-[12px]', msg.tone === 'error' ? 'text-[var(--c-red)]' : 'text-[var(--c-green)]')}>{msg.text}</span>}
+        <Btn variant="ghost" onClick={onClose}>Close</Btn>
+        <Btn variant="primary" disabled={!editable || !dirty || busy} loading={busy} onClick={() => void save()}>{current ? 'Save' : 'Create File'}</Btn>
+      </>}>
+      <p className="text-[12px] text-[var(--color-text-muted)] mb-3 leading-snug">Rules files in <span className="font-medium text-[var(--color-text-main)]">{folder}</span> are read before every reply in chats that use this folder. Switch one off to ignore it in this chat only.</p>
+      <div className="flex flex-wrap gap-1.5 mb-3" role="tablist" aria-label="Rules files">
+        {rules.map((f) => (
+          <span key={f.rel} className={cx('inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-[8px] text-[12px]', f.rel === rel ? 'bg-[var(--color-accent-pastel)] text-[var(--color-accent-vibrant)]' : 'bg-[var(--hover)]')}>
+            <button type="button" role="tab" aria-selected={f.rel === rel} onClick={() => pick(f.rel)} className={cx(off.includes(f.rel) && 'line-through opacity-60')}>{f.rel}</button>
+            <Toggle checked={!off.includes(f.rel)} onChange={() => onToggle(f.rel)} ariaLabel={`Use ${f.rel} in this chat`} size="sm" />
+          </span>
+        ))}
+        {!rules.some((f) => f.rel === 'AGENTS.md') && (
+          <button type="button" role="tab" aria-selected={rel === 'AGENTS.md' && !current} onClick={() => pick('AGENTS.md')}
+            className={cx('h-7 px-2.5 rounded-[8px] text-[12px] border border-dashed border-[var(--sep)]', rel === 'AGENTS.md' && !current && 'bg-[var(--color-accent-pastel)]')}>+ New AGENTS.md</button>
+        )}
+      </div>
+      {!editable && <p className="mb-2 text-[12px] text-[var(--color-text-muted)]">Lotus reads this file but doesn't edit it here. Open it in your editor to change it.</p>}
+      <TextArea value={draft} onChange={(e) => setDraft(e.target.value)} readOnly={!editable} rows={14} aria-label={`Contents of ${rel}`} className="font-mono !text-[12px]" />
+    </Modal>
+  );
+};

@@ -4,6 +4,7 @@
  * Copyright 2026 filipesilva0. See LICENSE.
  */
 
+import { InlineEditHost } from './components/common/InlineEdit';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ViewMode, LotusSettings, Appearance } from './types/lotus';
 import { LeftRail, VIEW_TITLES } from './components/rail/LeftRail';
@@ -597,6 +598,7 @@ export default function App() {
       {panel}
       <AccountModal open={accountView !== null} view={accountView ?? 'signin'} onView={setAccountView} onClose={() => setAccountView(null)} sessions={chat.sessions} engines={eng.engines} />
       <AlertHost />
+      <InlineEditHost />
       <CoreNotice />
       <CrashReportCard settings={settings} />
       <SettingsModal isOpen={isSettingsOpen} pane={settingsPane} onClose={closeSettings} models={models} settings={settings} onUpdateSettings={(n) => setSettings((s) => ({ ...s, ...n }))} updates={updates} />

@@ -25,6 +25,23 @@ import type { LibraryTab } from '../library/LibraryPane';
 import type { ResearchApi } from '../../research/store';
 import { ResearchView } from '../research/ResearchWorkspace';
 import { THINK_LEVELS, thinkFromCommand, thinkLabel, thinkLevelOf } from '../../chat/thinkLevel';
+import { ExportMenu, RulesChip, RulesEditor, StyleMenu } from '../chat/ChatTools';
+import { allPersonalities } from '../../chat/personalities';
+import { REPLY_STYLES, replyStyleOf } from '../../chat/replyStyle';
+import { allTemplates, cleanTemplateName, expandTemplate, templateNameProblem } from '../../chat/templates';
+import { rulesSign } from '../../chat/rulesFiles';
+import { seesImages } from '../../chat/vision';
+import { runExport } from '../../chat/exportRun';
+import type { ExportFormat } from '../../chat/exportChat';
+import { SLASH } from '../chat/Composer';
+import { PromptNotice } from '../common/PromptBox';
+import { useAssistantName } from '../../lib/identity';
+import { useBuiltins } from '../../lib/builtins';
+import { rpc } from '../../lib/core';
+import { revealPath } from '../../lib/open';
+import { isTauri } from '../../lib/http';
+import { uid } from '../../lib/persist';
+import type { ReplyStyle } from '../../types/lotus';
 
 export interface ModelOption { id: string; name: string; tag: string }
 
@@ -45,6 +62,13 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
   const [starter, setStarter] = useState<{ text: string; nonce: number } | null>(null);
   const installedPlugins = usePlugins();
   const pluginCmds = useMemo(() => pluginCommands(installedPlugins), [installedPlugins]);
+  // 0.25: saved command templates (/summarise…), personalities, reply style, export, rules.
+  const templates = useMemo(() => allTemplates(settings.commandTemplates), [settings.commandTemplates]);
+  const personalities = useMemo(() => allPersonalities(settings.personalities), [settings.personalities]);
+  const assistantName = useAssistantName();
+  const builtinState = useBuiltins();
+  const [toolNote, setToolNote] = useState<{ text: string; path?: string; error?: boolean } | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const { active: session } = chat;
   const { right: showInspector, setRight: setShowInspector } = usePanels();
   const [tab, setTab] = usePersisted<InspectorTab>('lotus.chat.tab.v1', 'artifacts');
@@ -54,6 +78,27 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
   const project = useProjectContext(session.folder);
   useEffect(() => { chat.setProjectContext(session.id, project.files); }, [session.id, project.files]); // eslint-disable-line react-hooks/exhaustive-deps
   const memOn = memoryOnFor(session);
+  const style = replyStyleOf(session.replyStyle, settings.replyStyle);
+  const sees = seesImages({ backend: settings.llmBackend, model: settings.selectedModel, builtinModels: builtinState.models, caps: hw.caps });
+  const sign = rulesSign(project.files, session.folderOff);
+  useEffect(() => setToolNote(null), [session.id]);
+
+  const doExport = async (f: ExportFormat) => {
+    setToolNote(null);
+    try { setToolNote(await runExport(session, f, assistantName)); }
+    catch (e) { setToolNote({ text: `Couldn’t export: ${(e as Error).message}`, error: true }); }
+  };
+  const setStyle = (v: ReplyStyle | undefined) => chat.patchSession(session.id, (s) => ({ ...s, replyStyle: v }));
+  const saveTemplate = (rawName: string): string => {
+    const name = cleanTemplateName(rawName);
+    const last = [...session.messages].reverse().find((m) => m.role === 'user' && m.content.trim());
+    if (!last) return 'Send a message first: /save keeps the last message you sent as a command.';
+    const taken = [...SLASH.map((c) => c.name), ...pluginCmds.map((c) => c.name), ...templates.map((t) => t.name)];
+    const problem = templateNameProblem(name, taken);
+    if (problem) return problem;
+    onSettings({ commandTemplates: [...(settings.commandTemplates ?? []), { id: uid('tpl'), name, prompt: last.content.trim(), help: last.content.replace(/\s+/g, ' ').trim().slice(0, 50) }] });
+    return `Saved as /${name}. Type /${name} to send it again; add text after it and it goes at the end. Change it in Assistant › Commands.`;
+  };
 
   // Deep research: a task opens in place of the conversation. `pending` waits one render for a new task to exist.
   const [openResearch, setOpenResearch] = usePersisted<string | null>('lotus.chat.research.v1', null);
@@ -94,6 +139,11 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
   };
 
   const onCommand = (name: string, arg: string): string | void => {
+    const tpl = templates.find((t) => t.name === name);
+    if (tpl) {
+      void onSend(expandTemplate(tpl.prompt, arg), []).then((errs) => { if (errs.length) console.warn(errs.join(' ')); });
+      return;
+    }
     const pc = pluginCmds.find((c) => c.name === name);
     if (pc) {
       const text = expandCommand(pc.prompt, arg);
@@ -121,6 +171,18 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
       case 'seed': if (arg === 'off') { onSettings({ seed: null }); return 'Seed unlocked.'; } else { const v = parseInt(arg, 10); if (!Number.isFinite(v) || v < 0) return 'Use a whole number, or “off”.'; onSettings({ seed: v }); return `Seed locked to ${v}`; }
       case 'system': if (!arg) return 'Add the new system prompt after /system.'; onSettings({ systemPrompt: arg }); return 'System prompt updated.';
       case 'pin': chat.patchSession(session.id, (s) => ({ ...s, pinned: !s.pinned })); return;
+      case 'export': {
+        const f = ({ md: 'md', markdown: 'md', word: 'docx', docx: 'docx', pdf: 'pdf', page: 'html', html: 'html', copy: 'html' } as Record<string, ExportFormat>)[arg.toLowerCase() || 'md'];
+        if (!f) return 'Use /export md, word, pdf or page.';
+        if (!session.messages.length) return 'This chat is empty, so there is nothing to export.';
+        void doExport(f); return;
+      }
+      case 'style': {
+        const st = REPLY_STYLES.find((x) => x.id === arg.toLowerCase());
+        if (!st) return `Use /style ${REPLY_STYLES.map((x) => x.id).join(', ')}.`;
+        setStyle(st.id); return `Reply style for this chat: ${st.label}. ${st.hint}.`;
+      }
+      case 'save': return saveTemplate(arg);
     }
   };
 
@@ -164,12 +226,20 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
     if (chat.activeId === id) { const next = chat.sessions.find((x) => x.id !== id && !hiddenChats.has(x.id)); if (next) selectChat(next.id); else chat.newChat(); }
     offerUndo('Conversation deleted', () => { unhideChat(id); setOpenResearch(null); chatRef.current.setActiveId(id); }, () => { chatRef.current.deleteChat(id); unhideChat(id); });
   };
+  const deleteChats = (ids: string[]) => {
+    const keep = ids.filter((id) => chat.sessions.some((x) => x.id === id));
+    if (!keep.length) return;
+    setHiddenChats((h) => { const n = new Set(h); keep.forEach((id) => n.add(id)); return n; });
+    if (keep.includes(chat.activeId)) { const next = chat.sessions.find((x) => !keep.includes(x.id) && !hiddenChats.has(x.id)); if (next) selectChat(next.id); else chat.newChat(); }
+    const unhide = () => setHiddenChats((h) => { const n = new Set(h); keep.forEach((id) => n.delete(id)); return n; });
+    offerUndo(`${keep.length} conversations deleted`, unhide, () => { keep.forEach((id) => chatRef.current.deleteChat(id)); unhide(); });
+  };
   useEffect(() => () => flushUndo(), []);
 
   return (
     <div className="flex-1 min-h-0 flex bg-[var(--color-bg-panel)] overflow-hidden">
       <ChatSidebar sessions={chat.sessions.filter((x) => !hiddenChats.has(x.id))} activeId={chat.activeId} folders={chat.folders} onFolders={chat.setFolders}
-        onSelect={selectChat} onNew={() => { setOpenResearch(null); chat.newChat(); }} onDelete={deleteChat} onPatch={chat.patchSession}
+        onSelect={selectChat} onNew={() => { setOpenResearch(null); chat.newChat(); }} onDelete={deleteChat} onDeleteMany={deleteChats} onPatch={chat.patchSession}
         research={{ projects: research.projects, openId: rp?.id ?? null, onOpen: (id) => { research.setActiveId(id); setOpenResearch(id); }, onNew: () => startResearch(), onDelete: research.remove }} />
 
       {rp ? (
@@ -190,20 +260,45 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
             onAnswer={(id, text) => void chat.answerPoll(id, text)}
             onInstall={(id, target, allow) => void chat.decideInstall(id, target, allow)}
             onImage={(id, proposal, yes) => { chat.decideImage(id, yes); if (yes) onCreateImage?.(proposal); }}
-            onStep={(id, step, allow, always) => chat.decideAgentStep(id, step, allow, always)} />
+            onStep={(id, step, allow, always) => chat.decideAgentStep(id, step, allow, always)}
+            onRewind={chat.rewindTo} onCancelRewind={chat.cancelRewind} onBranch={(id) => { chat.branchChat(id); }}
+            allSessions={chat.sessions.filter((x) => !hiddenChats.has(x.id))} onOpenChat={selectChat} />
         )}
         <Composer model={settings.selectedModel} streaming={chat.isStreaming} disabled={offline} sendOnEnter={settings.sendOnEnter}
           models={models} onModel={(id) => onSettings({ selectedModel: id })} onOpenModels={onOpenModels}
-          onAttachFolder={attachFolder} folder={session.folder ?? null} onClearFolder={() => chat.patchSession(session.id, (x) => ({ ...x, folder: undefined, folderOff: [] }))} extraCommands={pluginCmds.map((c) => ({ name: c.name, args: c.args || undefined, help: c.help }))}
+          onAttachFolder={attachFolder} folder={session.folder ?? null} onClearFolder={() => chat.patchSession(session.id, (x) => ({ ...x, folder: undefined, folderOff: [] }))} extraCommands={[...templates.map((t) => ({ name: t.name, args: '[text]', help: t.help, kind: 'template' as const })), ...pluginCmds.map((c) => ({ name: c.name, args: c.args || undefined, help: c.help }))]}
+          seesImages={sees}
+          trayExtra={<>
+            <StyleMenu personalities={personalities} personalityId={session.personalityId ?? ''} onPersonality={(id) => chat.patchSession(session.id, (s) => ({ ...s, personalityId: id || undefined }))}
+              style={style} styleIsDefault={!session.replyStyle} onStyle={setStyle} onManage={() => onOpenLibrary('personalities')} />
+            <ExportMenu disabled={!session.messages.length} onExport={(f) => void doExport(f)} />
+            {session.folder && isTauri && <RulesChip sign={sign ?? 'Add Rules'} onOpen={() => setRulesOpen(true)} />}
+          </>}
           thinkLevel={thinkLevelOf(session)} onThinkLevel={(l) => chat.patchSession(session.id, (s) => ({ ...s, thinkLevel: l, thinking: l !== 'off' }))}
           webOn={!!session.webSearch} onToggleWeb={() => chat.patchSession(session.id, (s) => ({ ...s, webSearch: !s.webSearch }))}
           memoryOn={memOn} incognito={!!session.incognito} onToggleMemory={toggleMemory}
           onToggleIncognito={() => chat.patchSession(session.id, (s) => ({ ...s, incognito: !s.incognito }))}
           contextUsed={frac} contextTitle={`Context: ${used.exact ? '' : 'about '}${used.n.toLocaleString()} of ${numCtx.toLocaleString()} tokens used${used.exact ? ' (measured by the model server)' : ' (estimated)'}${settings.autoScale ? '. Context is sized to free video memory.' : ''}`}
           onOpenLibrary={onOpenLibrary} onResearch={(q) => startResearch(q)}
-          above={offline ? (settings.llmBackend === 'builtin' ? <BuiltinNotice kind="chat" purpose="to chat" className="mb-2 px-1" /> : <EngineNotice id="ollama" purpose="to chat" className="mb-2 px-1" />) : undefined}
+          above={<>
+            {offline && (settings.llmBackend === 'builtin' ? <BuiltinNotice kind="chat" purpose="to chat" className="mb-2 px-1" /> : <EngineNotice id="ollama" purpose="to chat" className="mb-2 px-1" />)}
+            {toolNote && (
+              <PromptNotice tone={toolNote.error ? 'error' : 'info'}>
+                {toolNote.text}
+                {toolNote.path && isTauri && <button type="button" className="ml-2 font-medium text-[var(--color-accent-vibrant)] hover:underline" onClick={() => void revealPath(toolNote.path!).catch(() => undefined)}>Show in Folder</button>}
+                {toolNote.path && <button type="button" className="ml-2 font-medium text-[var(--color-accent-vibrant)] hover:underline" onClick={() => void rpc('chat_export_open', { path: toolNote.path }).catch(() => undefined)}>Open</button>}
+                <button type="button" aria-label="Dismiss" className="ml-2 opacity-70 hover:opacity-100" onClick={() => setToolNote(null)}>×</button>
+              </PromptNotice>
+            )}
+          </>}
           mentions={mentions} prefill={starter && (!prefill || starter.nonce > prefill.nonce) ? starter : prefill} onSend={onSend} onCommand={onCommand} onStop={chat.stop} />
       </div>
+
+      {session.folder && (
+        <RulesEditor open={rulesOpen} onClose={() => setRulesOpen(false)} folder={session.folder} files={project.files} off={session.folderOff ?? []}
+          onToggle={(rel) => chat.patchSession(session.id, (s) => ({ ...s, folderOff: s.folderOff?.includes(rel) ? s.folderOff.filter((r) => r !== rel) : [...(s.folderOff ?? []), rel] }))}
+          onSave={async (rel, content) => { await rpc('rules_write', { root: session.folder, rel, content }); await project.refresh(); }} />
+      )}
 
       {showInspector && (
         <ChatInspector tab={tab} onTab={setTab} session={session} settings={settings} onSettings={onSettings}

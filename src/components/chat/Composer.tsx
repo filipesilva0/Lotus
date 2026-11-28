@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, X, FileText, Navigation, AtSign, Globe, FolderOpen, Puzzle, BookOpen, BrainCircuit, EyeOff, FlaskConical } from 'lucide-react';
+import { Plus, X, FileText, Navigation, AtSign, Globe, FolderOpen, Puzzle, BookOpen, BrainCircuit, EyeOff, FlaskConical, Bookmark, ImageOff } from 'lucide-react';
+import { visionWarning } from '../../chat/vision';
+import { Btn } from '../common/ui';
 import { IconBtn, cx } from '../common/ui';
 import { EdgeMeter, ModeButton, PromptDock, PromptNotice, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayRow, TrayToggle } from '../common/PromptBox';
 import { AttachmentChips, DictateButton, callTalk, ModelMenu, ThinkMenu, useAttachments } from '../common/PromptParts';
@@ -27,11 +29,14 @@ export const SLASH: SlashCommand[] = [
   { name: 'pin', help: 'Pin or unpin this chat' },
   { name: 'plugins', help: 'Open your plugins (create one with Lotus)' },
   { name: 'library', help: 'Read the skills, memory and soul Lotus uses' },
+  { name: 'export', args: '[md|word|pdf|page]', help: 'Export this chat (Markdown, Word, PDF, or copy as a page)' },
+  { name: 'style', args: '<normal|concise|explanatory|learning|proactive>', help: 'Set how replies are written in this chat' },
+  { name: 'save', args: '<name>', help: 'Save the last message you sent as a /command' },
 ];
 
 export interface ComposerModel { id: string; name: string; tag: string }
 /** A slash command added by a plugin (shown with the built-ins). */
-export interface ExtraCommand { name: string; args?: string; help: string }
+export interface ExtraCommand { name: string; args?: string; help: string; /** 0.25: a saved command template (not a plugin). */ kind?: 'template' }
 
 interface Props {
   model: string; streaming: boolean; disabled?: boolean; sendOnEnter: boolean;
@@ -59,9 +64,14 @@ interface Props {
   onStop: () => void;
   /** Notices shown above the box (engine not running…), in the same place on every page. */
   above?: React.ReactNode;
+  /** 0.25: more tray tools (Style, Export, the rules sign). */
+  trayExtra?: React.ReactNode;
+  /** 0.25: whether the chat model reads pictures (false = warn before sending some; null = unknown). */
+  seesImages?: boolean | null;
 }
 
-export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEnter, models, onModel, onOpenModels, onAttachFolder, folder, onClearFolder, extraCommands = [], thinkLevel, onThinkLevel, webOn, onToggleWeb, memoryOn, incognito, onToggleMemory, onToggleIncognito, contextUsed, contextTitle, onOpenLibrary, onResearch, mentions, prefill, onSend, onCommand, onStop, above }) => {
+export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEnter, models, onModel, onOpenModels, onAttachFolder, folder, onClearFolder, extraCommands = [], thinkLevel, onThinkLevel, webOn, onToggleWeb, memoryOn, incognito, onToggleMemory, onToggleIncognito, contextUsed, contextTitle, onOpenLibrary, onResearch, mentions, prefill, onSend, onCommand, onStop, above, trayExtra, seesImages }) => {
+  const [visionAsk, setVisionAsk] = useState<number | null>(null);
   const [text, setText] = useState('');
   const name = useAssistantName();
   const [researchMode, setResearchMode] = useState(false);
@@ -92,6 +102,7 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
   const menu = slashItems.length ? 'slash' : atItems.length ? 'at' : null;
   useEffect(() => setSel(0), [menu, slashQ, atQ]);
 
+  useEffect(() => setVisionAsk(null), [files.length, model]);
   const addFiles = att.add;
   // Drop files anywhere on the Chat page, or paste them (Ctrl/Cmd+V): all of them are attached.
   const drag = useFileIntake(addFiles, { enabled: !disabled });
@@ -116,6 +127,10 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
       if (t.length < 8) { setNotice('Write the research question in a sentence or two.'); return; }
       onResearch(t); setResearchMode(false); setText(''); return;
     }
+    // 0.25: pictures to a model that can't see them: ask first.
+    const pics = files.filter((f) => f.type.startsWith('image/')).length;
+    if (pics && seesImages === false && visionAsk === null) { setVisionAsk(pics); return; }
+    setVisionAsk(null);
     const errs = await onSend(t, files);
     if (errs.length) setNotice(errs.join(' '));
     setText(''); att.clear();
@@ -152,7 +167,7 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
             {menu === 'slash' ? slashItems.map((c, i) => (
               <button key={c.name} role="option" aria-selected={i === sel} type="button" onMouseDown={(e) => { e.preventDefault(); pick(i); }}
                 className={cx('w-full flex items-baseline gap-2 px-2.5 py-1.5 rounded-[6px] text-left text-[13px]', i === sel && 'bg-[var(--color-accent-fill)] text-white')}>
-                {!SLASH.some((b) => b.name === c.name) && <Puzzle className="w-3 h-3 self-center shrink-0 opacity-70" aria-label="Plugin command" />}<span className="font-medium">/{c.name}</span>{c.args && <span className="opacity-70 text-[12px]">{c.args}</span>}<span className="ml-auto text-[12px] opacity-70 truncate">{c.help}</span>
+                {(c as ExtraCommand).kind === 'template' ? <Bookmark className="w-3 h-3 self-center shrink-0 opacity-70" aria-label="Saved command" /> : !SLASH.some((b) => b.name === c.name) && <Puzzle className="w-3 h-3 self-center shrink-0 opacity-70" aria-label="Plugin command" />}<span className="font-medium">/{c.name}</span>{c.args && <span className="opacity-70 text-[12px]">{c.args}</span>}<span className="ml-auto text-[12px] opacity-70 truncate">{c.help}</span>
               </button>
             )) : atItems.map((m, i) => (
               <button key={m.kind + m.id} role="option" aria-selected={i === sel} type="button" onMouseDown={(e) => { e.preventDefault(); pick(i); }}
@@ -165,6 +180,14 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
 
         {above}
         {notice && <PromptNotice tone="error">{notice}</PromptNotice>}
+        {visionAsk !== null && (
+          <div role="alert" className="mb-2 px-1 flex items-center gap-2 text-[12px] leading-snug">
+            <ImageOff className="w-4 h-4 shrink-0 text-[var(--c-orange)]" />
+            <span className="flex-1">{visionWarning(model, visionAsk)}</span>
+            <Btn size="sm" variant="ghost" onClick={() => setVisionAsk(null)}>Cancel</Btn>
+            <Btn size="sm" onClick={() => void submit()}>Send Anyway</Btn>
+          </div>
+        )}
 
         {/* The box sits on a tray: the tray holds per-chat context actions and the memory / incognito toggles. */}
         <PromptShell drag={drag} tray={<TrayRow
@@ -177,6 +200,7 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
             ) : trayBtn(() => { if (isTauri) void attachFolder(); else dirInput.current?.click(); }, <FolderOpen className="w-4 h-4" />, 'Choose Folder', isTauri ? `Let ${name} work in a folder: it opens, searches and edits the files it needs (saving asks first)` : "Attach a folder: its text and code files join this chat's context")}
             {trayBtn(() => onOpenLibrary('skills'), <BookOpen className="w-4 h-4" />, 'Skills', `The skills, memory and soul ${name} uses (Assistant page)`)}
             {trayBtn(() => onOpenLibrary('plugins'), <Puzzle className="w-4 h-4" />, 'Plugins', 'Your plugins and their / commands')}
+            {trayExtra}
           </>}
           status={<>
             {trayToggle(memoryOn, onToggleMemory, <BrainCircuit className="w-4 h-4" />,

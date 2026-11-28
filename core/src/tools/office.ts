@@ -7,7 +7,7 @@
 
 import {
   AlignmentType, BorderStyle, Document, ExternalHyperlink, HeadingLevel, LevelFormat, Packer, Paragraph, ShadingType,
-  Table, TableCell, TableRow, TextRun, WidthType,
+  Table, TableCell, TableRow, TextRun, WidthType, ImageRun,
 } from 'docx';
 import PptxGenJS from 'pptxgenjs';
 import { strToU8, zipSync } from 'fflate';
@@ -48,11 +48,47 @@ function wordTable(rows: Inline[][][]): Table {
 }
 
 /** Markdown → a .docx file. The first # heading becomes the document title. */
-export async function markdownToDocx(md: string, title = ''): Promise<Uint8Array> {
-  const blocks = parseBlocks(md);
+/** 0.25: width and height of a PNG, JPEG, GIF or WebP from its header (null when unknown). */
+export function imageSize(b: Uint8Array): { w: number; h: number; type: 'png' | 'jpg' | 'gif' | 'bmp' } | null {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length > 24 && b[0] === 0x89 && b[1] === 0x50) return { w: dv.getUint32(16), h: dv.getUint32(20), type: 'png' };
+  if (b.length > 10 && b[0] === 0x47 && b[1] === 0x49) return { w: dv.getUint16(6, true), h: dv.getUint16(8, true), type: 'gif' };
+  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
+    for (let i = 2; i + 9 < b.length;) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const marker = b[i + 1];
+      const len = dv.getUint16(i + 2);
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { w: dv.getUint16(i + 7), h: dv.getUint16(i + 5), type: 'jpg' };
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+
+const IMG_LINE = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/;
+
+/**
+ * Markdown → .docx. 0.25: a line that is only a picture (`![name](key)`) becomes the picture when
+ * `images[key]` holds its bytes (PNG, JPEG or GIF), scaled to fit the page; otherwise its name in italics.
+ */
+export async function markdownToDocx(md: string, title = '', images: Record<string, Uint8Array> = {}): Promise<Uint8Array> {
+  const pics: { key: string; alt: string }[] = [];
+  const marked = md.split('\n').map((l) => { const m = IMG_LINE.exec(l.trim()); if (!m) return l; pics.push({ key: m[2], alt: m[1] }); return `LOTUSIMG${pics.length - 1}`; }).join('\n');
+  const blocks = parseBlocks(marked);
   const children: (Paragraph | Table)[] = [];
   let lists = 0;
   blocks.forEach((b, i) => {
+    const pic = b.type === 'para' ? /^LOTUSIMG(\d+)$/.exec(plain(b.text).trim()) : null;
+    if (pic) {
+      const p = pics[Number(pic[1])];
+      const bytes = images[p.key];
+      const size = bytes ? imageSize(bytes) : null;
+      if (bytes && size && size.w > 0 && size.h > 0) {
+        const scale = Math.min(1, 560 / size.w, 640 / size.h);
+        children.push(new Paragraph({ spacing: { after: 120 }, children: [new ImageRun({ type: size.type, data: bytes, transformation: { width: Math.round(size.w * scale), height: Math.round(size.h * scale) }, altText: { name: p.alt || 'picture', title: p.alt || 'picture', description: p.alt || 'picture' } })] }));
+      } else children.push(new Paragraph({ children: [new TextRun({ text: `[picture: ${p.alt || p.key}]`, italics: true, color: MUTED })] }));
+      return;
+    }
     switch (b.type) {
       case 'heading':
         children.push(new Paragraph({ heading: i === 0 && b.level === 1 ? HeadingLevel.TITLE : HEADINGS[b.level - 1], children: runs(b.text) }));

@@ -25,7 +25,8 @@ import { Db, schemaVersion, SCHEMA_VERSION } from './db';
 import { KvChange, kvAll, kvApply, kvMigrate } from './kv';
 import * as mem from './memory';
 import { deleteMedia, listMedia, MAX_MEDIA, MediaKind, mimeFor, newImageFolder, resolveMedia, saveMedia } from './media';
-import { AgentService, type StartArgs } from './agent/service';
+import { AgentService, openCommand, type StartArgs } from './agent/service';
+import { exportChat, writeRules } from './chatFiles';
 import { BoardService, boardRpc } from './scheduler';
 import { readHardware } from './hardware';
 import { Builtins } from './engines/manager';
@@ -135,6 +136,15 @@ function agentRpc(agent: AgentService, o: CoreOptions, method: string, a: Json):
     case 'work_artifact': return { found: true, value: agent.artifactText(str(a.workId), str(a.file)) };
     case 'work_open': return { found: true, value: agent.artifactOpen(str(a.workId), str(a.file)) };
     case 'work_dir': return { found: true, value: agent.workDir(str(a.workId)) };
+    // 0.25: Chat's export, and the rules editor.
+    case 'chat_export': return { found: true, value: exportChat(o.studio, { title: str(a.title), format: str(a.format), markdown: str(a.markdown) }) };
+    case 'chat_export_open': {
+      const p = str(a.path);
+      if (!p.startsWith(join(o.studio, 'Exports'))) throw new Error('Lotus only opens its own exports.');
+      Bun.spawn(openCommand(p), { stdout: 'ignore', stderr: 'ignore' });
+      return { found: true, value: true };
+    }
+    case 'rules_write': return { found: true, value: writeRules(str(a.root), str(a.rel), str(a.content)) };
     // 0.9.5: a new folder under Images/ for one generation, named from its prompt or title.
     case 'media_folder': return { found: true, value: { dir: newImageFolder(o.studio, str(a.name)) } };
     default: return { found: false };
@@ -372,6 +382,7 @@ export function startServer(o: CoreOptions): CoreServer {
             const bd = boardRpc(board, method, args);
             if (bd.found) return json(req, { result: bd.value ?? null });
             const r = agentRpc(agent, o, method, args);
+            if (r.value instanceof Promise) r.value = await r.value;
             if (!r.found) return fail(req, 404, `The core has no method called ${method}.`);
             return json(req, { result: r.value ?? null });
           }

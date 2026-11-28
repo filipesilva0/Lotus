@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { BookOpen, Brain, Flower2, Puzzle } from 'lucide-react';
+import { Bookmark, BookOpen, Brain, Flower2, Puzzle, Smile } from 'lucide-react';
+import { CommandsPane, PersonalitiesPane } from '../library/AssistantLists';
 import { LotusSettings } from '../../types/lotus';
 import { usePersisted } from '../../lib/persist';
 import { useAssistantName } from '../../lib/identity';
@@ -10,17 +11,19 @@ import { MemoryPane } from '../library/MemoryPane';
 import { SkillsView } from '../tasks/SkillsView';
 
 export type AssistantTab = LibraryTab;
-const TABS: AssistantTab[] = ['memory', 'soul', 'skills', 'plugins'];
+const TABS: AssistantTab[] = ['memory', 'soul', 'personalities', 'commands', 'skills', 'plugins'];
 
 /** The sections of the Assistant page, in sidebar order. Exported for tests and screenshots. */
 export const ASSISTANT_SECTIONS: { id: AssistantTab; label: string; hint: string }[] = [
   { id: 'memory', label: 'Memory', hint: 'Long-term, short-term and chat notes' },
-  { id: 'soul', label: 'Soul', hint: 'Its name and personality' },
+  { id: 'soul', label: 'Soul', hint: 'Its name and who it is' },
+  { id: 'personalities', label: 'Personalities', hint: 'How it behaves in a chat, and reply style' },
+  { id: 'commands', label: 'Commands', hint: 'Saved prompts you run with /' },
   { id: 'skills', label: 'Skills', hint: 'Procedures it has learned' },
   { id: 'plugins', label: 'Plugins', hint: 'Extra abilities you add' },
 ];
 const ICONS: Record<AssistantTab, React.ReactNode> = {
-  memory: <Brain className="w-4 h-4" />, soul: <Flower2 className="w-4 h-4" />, skills: <BookOpen className="w-4 h-4" />, plugins: <Puzzle className="w-4 h-4" />,
+  memory: <Brain className="w-4 h-4" />, personalities: <Smile className="w-4 h-4" />, commands: <Bookmark className="w-4 h-4" />, soul: <Flower2 className="w-4 h-4" />, skills: <BookOpen className="w-4 h-4" />, plugins: <Puzzle className="w-4 h-4" />,
 };
 
 /**
@@ -62,6 +65,8 @@ export const AssistantWorkspace: React.FC<{ settings: LotusSettings; onSettings:
         {tab === 'skills' && skillView === 'yours' && <SkillsView settings={settings} onSettings={onSettings} />}
         {tab === 'skills' && skillView === 'all' && <LibraryPane tab="skills" settings={settings} onSettings={onSettings} folder={folder} />}
         {tab === 'memory' && <MemoryPane folder={folder} />}
+        {tab === 'personalities' && <PersonalitiesPane settings={settings} onSettings={onSettings} />}
+        {tab === 'commands' && <CommandsPane settings={settings} onSettings={onSettings} />}
         {(tab === 'soul' || tab === 'plugins') && <LibraryPane tab={tab} settings={settings} onSettings={onSettings} folder={folder} />}
       </div>
     </div>
