@@ -14,7 +14,7 @@ import { count } from '../../lib/plural';
 import { openExternal } from '../../lib/open';
 import { copyText } from '../../lib/copyText';
 
-export type LibraryTab = 'skills' | 'memory' | 'soul' | 'plugins';
+export type LibraryTab = 'skills' | 'memory' | 'soul' | 'plugins' | 'personalities' | 'commands';
 
 /** One readable document in the left list. */
 interface Doc {

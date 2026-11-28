@@ -56,7 +56,8 @@ describe('Tasks and Assistant pages', () => {
   });
   test('Assistant holds memory, soul, skills and plugins', () => {
     const a = read('components/workspaces/AssistantWorkspace.tsx');
-    expect(a).toContain("const TABS: AssistantTab[] = ['memory', 'soul', 'skills', 'plugins'];");
+    // 0.25 added Personalities and Commands after Soul.
+    expect(a).toContain("const TABS: AssistantTab[] = ['memory', 'soul', 'personalities', 'commands', 'skills', 'plugins'];");
     expect(a).toMatch(/LibraryPane/);
     expect(a).toMatch(/SkillsView/);
   });

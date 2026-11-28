@@ -8,7 +8,7 @@
 //   - voice: the voice models in the catalog, or a model name Voicebox itself offers (checked at install time).
 // Pure functions only, so the harness can test them without a DOM.
 
-import type { EngineId } from '../services/engineConfig';
+import type { EngineId } from '../services/engineIds';
 import { DICTATION_PICK, IMAGE_PICKS, VOICE_PICKS, ImagePick, VoicePick } from '../setup/catalog';
 import { CHAT_MODELS } from '../models/library';
 

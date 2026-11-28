@@ -8,6 +8,9 @@ import { RepoId } from '../research/types';
 import { reportActivity } from '../lib/bus';
 import { uid, usePersisted } from '../lib/persist';
 import { addBranch, switchBranch } from '../chat/branching';
+import { appendAfterRewind, branchFrom, rewindIndex } from '../chat/rewind';
+import { findPersonality, personalityBlock } from '../chat/personalities';
+import { replyStyleBlock, replyStyleOf } from '../chat/replyStyle';
 import { contextItemFromText, contextPayload, detectMemory, estimateTokens, newSession, TEXT_EXT } from '../chat/helpers';
 import { readPage, searchWebFull, webContextBlock, WebResult } from '../chat/webSearch';
 import { planSearch } from '../chat/searchPlan';
@@ -236,7 +239,8 @@ export function useChat(settings: LotusSettings) {
         projectFiles: proj, projectOff: session0.folderOff, budgetChars: Math.floor(budget * 0.5), canSearch: s.agentTools !== false && agentAvailable(),
       });
       usedSkillIds = recall.usedSkills.map((k) => k.id);
-      let system = `${s.systemPrompt}\n\nToday's date is ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Format replies with GitHub Flavored Markdown when it helps (tables, task lists, code blocks).`;
+      // 0.25: the chat's personality and reply style go right after the soul.
+      let system = `${s.systemPrompt}${personalityBlock(findPersonality(s.personalities, session0.personalityId))}${replyStyleBlock(replyStyleOf(session0.replyStyle, s.replyStyle))}\n\nToday's date is ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Format replies with GitHub Flavored Markdown when it helps (tables, task lists, code blocks).`;
       system += CHOICES_INSTRUCTIONS;
       // 0.15.1: the install and image instructions (about 2,500 characters) only go with messages that
       // need them; on an 8 GB card every token of the system prompt delays the first word.
@@ -446,7 +450,8 @@ export function useChat(settings: LotusSettings) {
         ? (() => { const t = text.replace(/\s+/g, ' ').trim().slice(0, 40) || refs[0]?.name || 'New conversation'; return { title: t, autoTitle: t }; })()
         : {}),
       context: [...(x.context ?? []), ...ctx],
-      messages: [...x.messages, user, ai],
+      // 0.25: after "Go back to here", the new message starts another version at that point.
+      messages: appendAfterRewind(x.messages, x.rewindAt, [user, ai]), rewindAt: undefined,
     }));
     void start(sid, ai.id, genOpts(s, model, text, o.forceFiles));
     return errors;
@@ -459,7 +464,7 @@ export function useChat(settings: LotusSettings) {
     if (abort.current) { abort.current.abort(); await run.current?.catch(() => undefined); }
     const user = ref.current.find((x) => x.id === s.id)!.messages[j - 1];
     const ai: ChatMessage = { id: `assistant-${Date.now()}`, role: 'assistant', content: '', timestamp: now(), isStreaming: true };
-    patchSession(s.id, (x) => ({ ...x, messages: addBranch(x.messages, j - 1, [user, ai]) }));
+    patchSession(s.id, (x) => ({ ...x, messages: addBranch(x.messages, j - 1, [user, ai]), rewindAt: undefined }));
     void start(s.id, ai.id, genOpts(s, setRef.current.selectedModel, user.content));
   }, [activeId, patchSession, start]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -471,7 +476,7 @@ export function useChat(settings: LotusSettings) {
     const old = ref.current.find((x) => x.id === s.id)!.messages[i];
     const user: ChatMessage = { ...old, id: `user-${Date.now()}`, content: text, branch: undefined };
     const ai: ChatMessage = { id: `assistant-${Date.now()}`, role: 'assistant', content: '', timestamp: now(), isStreaming: true };
-    patchSession(s.id, (x) => ({ ...x, messages: addBranch(x.messages, i, [user, ai]) }));
+    patchSession(s.id, (x) => ({ ...x, messages: addBranch(x.messages, i, [user, ai]), rewindAt: undefined }));
     void start(s.id, ai.id, genOpts(s, setRef.current.selectedModel, text));
   }, [activeId, patchSession, start]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -507,8 +512,26 @@ export function useChat(settings: LotusSettings) {
 
   const switchTo = useCallback((msgId: string, dir: -1 | 1) => {
     if (abort.current) abort.current.abort();
-    patchSession(activeId, (x) => { const i = x.messages.findIndex((m) => m.id === msgId); return i < 0 ? x : { ...x, messages: switchBranch(x.messages, i, dir) }; });
+    patchSession(activeId, (x) => { const i = x.messages.findIndex((m) => m.id === msgId); return i < 0 ? x : { ...x, messages: switchBranch(x.messages, i, dir), rewindAt: undefined }; });
   }, [activeId, patchSession]);
+
+  /** 0.25: "Go back to here": show the chat up to this message; nothing is deleted. */
+  const rewindTo = useCallback((msgId: string) => {
+    if (abort.current) abort.current.abort();
+    patchSession(activeId, (x) => { const at = rewindIndex(x.messages, msgId); return at === null ? { ...x, rewindAt: undefined } : { ...x, rewindAt: at }; });
+  }, [activeId, patchSession]);
+  const cancelRewind = useCallback(() => patchSession(activeId, (x) => ({ ...x, rewindAt: undefined })), [activeId, patchSession]);
+
+  /** 0.25: a new chat with this chat's messages up to `msgId`. */
+  const branchChat = useCallback((msgId: string) => {
+    const s = ref.current.find((x) => x.id === activeId);
+    const extra = s && branchFrom(s, msgId);
+    if (!extra) return null;
+    const b = newSession(s.model || setRef.current.selectedModel, extra);
+    mutate((p) => [b, ...p]); setActiveId(b.id);
+    void memoryStore.index(indexable(b, b.messages));
+    return b;
+  }, [activeId, mutate]);
 
   const rateMemory = useCallback((msgId: string, verdict: 'confirmed' | 'forgotten') => {
     const m = ref.current.flatMap((s) => s.messages).find((x) => x.id === msgId);
@@ -549,7 +572,8 @@ export function useChat(settings: LotusSettings) {
 
   // ── Threads, folders, context ────────────────────────────────────────────
   const newChat = useCallback((extra: Partial<ChatSession> = {}) => {
-    const s = newSession(setRef.current.selectedModel, extra);
+    const d = setRef.current.defaultPersonality;
+    const s = newSession(setRef.current.selectedModel, { ...(d ? { personalityId: d } : {}), ...extra });
     mutate((p) => [s, ...p]); setActiveId(s.id); return s;
   }, [mutate]);
 
@@ -587,7 +611,7 @@ export function useChat(settings: LotusSettings) {
 
   return {
     sessions, active, activeId: active?.id ?? '', setActiveId, folders, setFolders, memory, setMemory, isStreaming, raw,
-    send, answerPoll, decideInstall, decideImage, decideAgentStep, stop, regenerate, editMessage, switchTo, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
+    send, answerPoll, decideInstall, decideImage, decideAgentStep, stop, regenerate, editMessage, switchTo, rewindTo, cancelRewind, branchChat, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
     patchSession, addContext, patchContext, estimateTokens, toggleMemory, setProjectContext,
   };
 }

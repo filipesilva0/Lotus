@@ -96,11 +96,24 @@ export interface ChatSession {
   folderOff?: string[];
   /** Title Lotus set itself (first words, then the auto-rename). A different title was set by the user and is never replaced. */
   autoTitle?: string;
+  /** 0.25: "Go back to here": the chat shows only the first `rewindAt` messages; the next message starts a new version there. */
+  rewindAt?: number;
+  /** 0.25: this chat was branched from another one, at that chat's message `msgId`. */
+  branchOf?: { id: string; msgId: string; title: string };
+  /** 0.25: the personality for this chat ('' or missing = the default soul only). See chat/personalities.ts. */
+  personalityId?: string;
+  /** 0.25: how replies are written in this chat; missing = the default in Settings (chat/replyStyle.ts). */
+  replyStyle?: ReplyStyle;
 }
+
+export type ReplyStyle = 'normal' | 'concise' | 'explanatory' | 'learning' | 'proactive';
+export interface Personality { id: string; name: string; prompt: string; builtin?: boolean }
+/** 0.25: a saved prompt run with a slash, like /summarise. `{input}` is replaced by what follows the command. */
+export interface CommandTemplate { id: string; name: string; prompt: string; help: string; builtin?: boolean }
 
 export interface ContextChunk { id: string; text: string; on: boolean }
 export interface ContextItem { id: string; name: string; kind: 'file' | 'source'; url?: string; chunks: ContextChunk[] }
-export interface ChatFolder { id: string; name: string }
+export interface ChatFolder { id: string; name: string; /** 0.25: one of chat/folders.ts FOLDER_COLOURS. */ color?: string }
 export interface MemoryItem {
   id: string; text: string; kind: 'memory' | 'instruction'; ts: number;
   /** 'user' = the user said "remember…"; 'auto' = Lotus learned it from a conversation. */
@@ -212,6 +225,14 @@ export interface LotusSettings {
   computerUse?: boolean;
   /** Session 16: let the agent drive its own Chrome window (Settings → Tools). */
   browserUse?: boolean;
+  /** 0.25: how replies are written unless a chat picks its own style. */
+  replyStyle?: ReplyStyle;
+  /** 0.25: personalities you made (the ready-made ones live in chat/personalities.ts). */
+  personalities?: Personality[];
+  /** 0.25: personality for new chats ('' = none). */
+  defaultPersonality?: string;
+  /** 0.25: saved slash commands (/summarise…) you made or changed. */
+  commandTemplates?: CommandTemplate[];
   /** Session 16: read agent questions, permission requests and "done" aloud. */
   voiceNotify?: boolean;
   /** Session 16: after reading a question aloud, listen for the spoken answer. */
