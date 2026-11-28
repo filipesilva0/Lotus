@@ -37,6 +37,8 @@ import { pluginSystemBlock } from '../plugins/store';
 import { noteChatSuccess } from '../lib/pro';
 import { kv, storeMode } from '../lib/store';
 import { agentAvailable, decideStep, runAgent, type AgentStep } from '../lib/agent';
+import { combineRequest, finished, keepAnswer, laneHistory, settleCompare, stopCompare, type CompareAnswer, type CompareTarget } from '../chat/compare';
+import { runAnswers, streamTarget } from '../chat/compareRun';
 
 const SESSIONS_KEY = 'lotus.sessions.v1';
 const ACTIVE_KEY = 'lotus.activeSession.v1';
@@ -61,7 +63,8 @@ function load(): ChatSession[] {
   try {
     const raw = JSON.parse(kv.getItem(SESSIONS_KEY) || '[]') as ChatSession[];
     const t = Date.now();
-    return raw.map((s, i) => ({ ...s, ts: s.ts ?? t - i * 60_000 }));
+    // 0.29: a comparison that was running when Lotus closed shows as stopped.
+    return raw.map((s, i) => ({ ...s, ts: s.ts ?? t - i * 60_000, messages: (s.messages ?? []).map((m) => (m.compare ? stopCompare(m) : m)) }));
   } catch { return []; }
 }
 
@@ -453,11 +456,165 @@ export function useChat(settings: LotusSettings) {
         : {}),
       context: [...(x.context ?? []), ...ctx],
       // 0.25: after "Go back to here", the new message starts another version at that point.
-      messages: appendAfterRewind(x.messages, x.rewindAt, [user, ai]), rewindAt: undefined,
+      // 0.29: a comparison nobody picked from keeps its combined reply (or first answer) first.
+      messages: appendAfterRewind(settleCompare(x.messages), x.rewindAt, [user, ai]), rewindAt: undefined,
     }));
     void start(sid, ai.id, genOpts(s, model, text, o.forceFiles));
     return errors;
   }, [activeId, patchSession, start]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── 0.29 Compare and combine ──────────────────────────────────────────
+  /** The system prompt for a comparison answer: the soul, the personality, the reply style and the chat's files. */
+  const compareSystem = (session: ChatSession, personalityId: string) => {
+    const s = setRef.current;
+    const budget = Math.max(4000, hardware.get().plan.contextBudgetTokens * 4);
+    let system = `${s.systemPrompt}${personalityBlock(findPersonality(s.personalities, personalityId || session.personalityId))}${replyStyleBlock(replyStyleOf(session.replyStyle, s.replyStyle))}\n\nToday's date is ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Format replies with GitHub Flavored Markdown when it helps (tables, task lists, code blocks).`;
+    system += contextPayload(session.context, undefined, Math.max(2000, budget - system.length));
+    return system;
+  };
+  const toTurns = (ms: ChatMessage[]): ChatTurn[] => ms.filter((m) => m.content || m.images?.length).map((m) => ({ role: m.role === 'system' ? 'system' : m.role, content: m.content, images: m.images }) as ChatTurn);
+
+  /** Starts a comparison (or a side-by-side turn): Stop and the busy state work as for any reply. */
+  const beginRun = () => {
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    setIsStreaming(true);
+    agentPool.setForegroundBusy(true);
+    reportActivity({ id: 'main-chat', kind: 'chat', label: 'Comparing answers' });
+    return ctrl;
+  };
+  const endRun = (ctrl: AbortController) => {
+    if (abort.current === ctrl) { abort.current = null; setIsStreaming(false); agentPool.setForegroundBusy(false); }
+    reportActivity({ id: 'main-chat', kind: 'chat', label: 'Done', done: true });
+  };
+
+  const compareGen = useCallback(async (sid: string, aiId: string, targets: CompareTarget[], combiner: CompareTarget | null, question: string) => {
+    const ctrl = beginRun();
+    const s0 = ref.current.find((x) => x.id === sid)!;
+    const idx = s0.messages.findIndex((m) => m.id === aiId);
+    const history = toTurns(s0.messages.slice(0, idx));
+    const patchCompare = (fn: (c: NonNullable<ChatMessage['compare']>) => NonNullable<ChatMessage['compare']>) => patchMsg(sid, aiId, (m) => (m.compare ? { compare: fn(m.compare) } : {}));
+    const patchA = (i: number, p: Partial<CompareAnswer>) => patchCompare((c) => ({ ...c, answers: c.answers.map((a, k) => (k === i ? { ...a, ...p } : a)) }));
+    let content = '';
+    try {
+      await runAnswers(targets, (t) => [{ role: 'system', content: compareSystem(s0, t.personalityId) }, ...history], { patch: patchA }, ctrl.signal, {
+        canPair: storeMode() === 'core', currentUrl: setRef.current.llamacppUrl, onHow: (how) => patchCompare((c) => ({ ...c, how })),
+      });
+      // Mixture of agents: one model reads every answer and writes one reply from the best parts.
+      if (combiner && !ctrl.signal.aborted) {
+        const now = ref.current.find((x) => x.id === sid)?.messages.find((m) => m.id === aiId);
+        const done = finished(now?.compare);
+        if (done.length < 2) patchCompare((c) => ({ ...c, combine: c.combine && { ...c.combine, status: 'error', error: 'Combining needs at least two answers, and fewer than two finished.' } }));
+        else {
+          patchCompare((c) => ({ ...c, combine: c.combine && { ...c.combine, status: 'loading' } }));
+          const turns: ChatTurn[] = [{ role: 'system', content: compareSystem(s0, combiner.personalityId) }, ...history.slice(0, -1), { role: 'user', content: combineRequest(question, done.map((a) => a.content)) }];
+          const numCtx = Math.min(32768, Math.max(8192, Math.ceil(turns.reduce((n, t) => n + t.content.length, 0) / 3.5 / 4096 + 1) * 4096));
+          content = await streamTarget(combiner, turns, { numCtx, signal: ctrl.signal, currentUrl: setRef.current.llamacppUrl }, {
+            onThinking: () => patchCompare((c) => ({ ...c, combine: c.combine && { ...c.combine, status: 'thinking' } })),
+            onToken: (acc) => { patchMsg(sid, aiId, { content: acc }); patchCompare((c) => (c.combine?.status === 'writing' ? c : { ...c, combine: c.combine && { ...c.combine, status: 'writing' } })); },
+            onStats: (st) => patchMsg(sid, aiId, { tokensPerSec: st.tokensPerSec, durationMs: st.durationMs }),
+          });
+          patchCompare((c) => ({ ...c, combine: c.combine && { ...c.combine, status: content.trim() ? 'done' : 'error', error: content.trim() ? undefined : 'The model gave an empty reply.' } }));
+        }
+      }
+    } catch (e) {
+      const msg = (e as Error).message;
+      patchCompare((c) => ({ ...c, combine: c.combine && c.combine.status !== 'done' ? { ...c.combine, status: ctrl.signal.aborted ? 'stopped' : 'error', error: ctrl.signal.aborted ? undefined : msg } : c.combine }));
+    } finally {
+      patchMsg(sid, aiId, { isStreaming: false, interrupted: ctrl.signal.aborted || undefined });
+      if (ctrl.signal.aborted) patchMsg(sid, aiId, (m) => (m.compare ? { compare: stopCompare({ ...m, compare: m.compare }).compare } : {}));
+      endRun(ctrl);
+    }
+    if (!ctrl.signal.aborted && content) autoRename(sid, aiId, content);
+  }, [patchMsg, autoRename]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Ask once, get two or three answers (and, with a combiner, one reply made from them). */
+  const sendCompare = useCallback(async (text: string, o: { files?: File[]; targets: CompareTarget[]; combiner?: CompareTarget | null }): Promise<string[]> => {
+    const sid = (ref.current.find((s) => s.id === activeId) ?? ref.current[0]).id;
+    if (abort.current) { abort.current.abort(); await run.current?.catch(() => undefined); }
+    const { images, refs, ctx, errors } = await readFiles(o.files ?? []);
+    if (!text.trim() && !images.length) return errors;
+    if (o.targets.length < 2) return [...errors, 'Pick at least two models or presets to compare in Compare.'];
+    const stamp = Date.now();
+    const user: ChatMessage = { id: `user-${stamp}`, role: 'user', content: text, timestamp: now(), images: images.length ? images : undefined, files: refs.length ? refs : undefined };
+    const ai: ChatMessage = {
+      id: `assistant-${stamp}`, role: 'assistant', content: '', timestamp: now(), isStreaming: true,
+      compare: {
+        answers: o.targets.map((t) => ({ key: t.key, label: t.label, where: t.where, model: t.model, remote: t.remote, content: '', status: 'waiting' })),
+        ...(o.combiner ? { combine: { label: o.combiner.label, where: o.combiner.where, status: 'waiting' as const } } : {}),
+      },
+    };
+    patchSession(sid, (x) => ({
+      ...x, updatedAt: 'Just now', ts: stamp, model: o.targets[0].model,
+      ...(x.messages.length === 0 || x.title === 'New conversation'
+        ? (() => { const t = text.replace(/\s+/g, ' ').trim().slice(0, 40) || 'Compare'; return { title: t, autoTitle: t }; })()
+        : {}),
+      context: [...(x.context ?? []), ...ctx],
+      messages: appendAfterRewind(settleCompare(x.messages), x.rewindAt, [user, ai]), rewindAt: undefined,
+    }));
+    const p = compareGen(sid, ai.id, o.targets, o.combiner ?? null, text);
+    run.current = p;
+    return errors;
+  }, [activeId, patchSession, compareGen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Keep one answer of the last comparison (or the combined reply); the others stay as its other versions. */
+  const keepCompared = useCallback((msgId: string, choice: number | 'combined') => {
+    patchSession(activeId, (s) => ({ ...s, messages: keepAnswer(s.messages, msgId, choice) }));
+  }, [activeId, patchSession]);
+
+  // ── 0.29 Two chats side by side ───────────────────────────────────────
+  /** A new side-by-side chat with these two models (presets, 'current' or 'model:<id>'). */
+  const newSplit = useCallback((picks: [string, string], labels: [string, string]) => {
+    const s = newSession(setRef.current.selectedModel, { title: `${labels[0]} and ${labels[1]}`.slice(0, 60), autoTitle: '', split: { picks, labels } });
+    mutate((p) => [s, ...p]); setActiveId(s.id); return s;
+  }, [mutate]);
+
+  /** One message to both sides; each side answers from its own conversation. */
+  const sendSplit = useCallback(async (text: string, targets: [CompareTarget, CompareTarget], files: File[] = []): Promise<string[]> => {
+    const sid = (ref.current.find((s) => s.id === activeId) ?? ref.current[0]).id;
+    if (abort.current) { abort.current.abort(); await run.current?.catch(() => undefined); }
+    const { images, refs, ctx, errors } = await readFiles(files);
+    if (!text.trim() && !images.length) return errors;
+    const stamp = Date.now();
+    const user: ChatMessage = { id: `user-${stamp}`, role: 'user', content: text, timestamp: now(), images: images.length ? images : undefined, files: refs.length ? refs : undefined };
+    const ids = [`assistant-${stamp}-l`, `assistant-${stamp}-r`];
+    const replies: ChatMessage[] = targets.map((t, k) => ({ id: ids[k], role: 'assistant', content: '', timestamp: now(), isStreaming: true, lane: k as 0 | 1, from: `${t.label} · ${t.where}` }));
+    patchSession(sid, (x) => ({ ...x, updatedAt: 'Just now', ts: stamp, context: [...(x.context ?? []), ...ctx], messages: [...x.messages, user, ...replies] }));
+    const p = (async () => {
+      const ctrl = beginRun();
+      const s0 = ref.current.find((x) => x.id === sid)!;
+      const upto = s0.messages.findIndex((m) => m.id === ids[0]);
+      const before = s0.messages.slice(0, upto);
+      try {
+        await runAnswers(targets, (t, k) => [{ role: 'system', content: compareSystem(s0, t.personalityId) }, ...toTurns(laneHistory(before, k as 0 | 1))], {
+          patch: (k, a) => patchMsg(sid, ids[k], (m) => ({
+            ...(a.content !== undefined ? { content: a.content } : {}),
+            ...(a.tokensPerSec ? { tokensPerSec: a.tokensPerSec } : {}),
+            ...('note' in a ? { wait: a.note } : {}),
+            ...(a.status === 'done' || a.status === 'error' || a.status === 'stopped' ? { isStreaming: false, wait: undefined, interrupted: a.status === 'stopped' || undefined } : {}),
+            ...(a.status === 'error' ? { content: m.content ? `${m.content}\n\n_(${a.error})_` : `Couldn't get a reply. ${a.error ?? ''}`.trim() } : {}),
+          })),
+        }, ctrl.signal, { canPair: storeMode() === 'core', currentUrl: setRef.current.llamacppUrl });
+      } finally {
+        ids.forEach((id) => patchMsg(sid, id, (m) => (m.isStreaming ? { isStreaming: false, wait: undefined, interrupted: true } : {})));
+        endRun(ctrl);
+      }
+    })();
+    run.current = p;
+    return errors;
+  }, [activeId, patchSession, patchMsg]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Carry on with one side as an ordinary chat (its model becomes the chat's model). */
+  const splitToChat = useCallback((lane: 0 | 1, model: string) => {
+    const s = ref.current.find((x) => x.id === activeId);
+    if (!s?.split) return null;
+    const label = s.split.labels?.[lane] ?? model;
+    const msgs = laneHistory(s.messages, lane).map(({ lane: _l, ...m }) => ({ ...m, isStreaming: false }));
+    const c = newSession(model, { title: `${s.title} (${label})`.slice(0, 80), messages: msgs, personalityId: s.personalityId });
+    mutate((p) => [c, ...p]); setActiveId(c.id);
+    if (memoryOnFor(c)) void memoryStore.index(indexable(c, c.messages));
+    return c;
+  }, [activeId, mutate]);
 
   const regenerate = useCallback(async (msgId: string) => {
     const s = ref.current.find((x) => x.id === activeId) ?? ref.current[0];
@@ -584,7 +741,7 @@ export function useChat(settings: LotusSettings) {
   // a folder, attached files or a title you typed are kept.
   useEffect(() => {
     if (!ref.current.some((x) => x.id === activeId)) return;
-    const blank = (x: ChatSession) => x.id !== activeId && !x.messages.length && !x.pinned && !x.folderId && !x.folder && !x.context?.length && (!x.title || x.title === 'New conversation');
+    const blank = (x: ChatSession) => x.id !== activeId && !x.messages.length && !x.pinned && !x.folderId && !x.folder && !x.context?.length && (!x.title || x.title === 'New conversation' || !!x.split);
     if (ref.current.some(blank)) mutate((p) => p.filter((x) => !blank(x)));
   }, [activeId, mutate]);
 
@@ -613,7 +770,7 @@ export function useChat(settings: LotusSettings) {
 
   return {
     sessions, active, activeId: active?.id ?? '', setActiveId, folders, setFolders, memory, setMemory, isStreaming, raw,
-    send, answerPoll, decideInstall, decideImage, decideAgentStep, stop, regenerate, editMessage, switchTo, rewindTo, cancelRewind, branchChat, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
+    send, sendCompare, keepCompared, newSplit, sendSplit, splitToChat, answerPoll, decideInstall, decideImage, decideAgentStep, stop, regenerate, editMessage, switchTo, rewindTo, cancelRewind, branchChat, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
     patchSession, addContext, patchContext, estimateTokens, toggleMemory, setProjectContext,
   };
 }

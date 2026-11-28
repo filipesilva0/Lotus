@@ -25,7 +25,11 @@ import type { LibraryTab } from '../library/LibraryPane';
 import type { ResearchApi } from '../../research/store';
 import { ResearchView } from '../research/ResearchWorkspace';
 import { THINK_LEVELS, thinkFromCommand, thinkLabel, thinkLevelOf, type ThinkLevel } from '../../chat/thinkLevel';
-import { ExportMenu, LeavesPcNote, PresetMenu, RulesChip, RulesEditor, StyleMenu } from '../chat/ChatTools';
+import { CompareMenu, ExportMenu, LeavesPcNote, PresetMenu, RulesChip, RulesEditor, StyleMenu, type CompareOption } from '../chat/ChatTools';
+import { cleanCompare, howItRuns, MAX_ANSWERS, pairCandidate, resolvePick, resolvePicks, type CompareSettings, type ResolveCtx } from '../../chat/compare';
+import { SplitView } from '../chat/SplitView';
+import { prettyModelName } from '../../models/names';
+import { GitCompareArrows } from 'lucide-react';
 import { applyPreset, cleanPresets, leavesPc, presetFromCurrent, presetStillOn, presetWhere, type ModelPreset } from '../../chat/presets';
 import { providerFor, serviceSettings } from '../../services/cloud';
 import { allPersonalities } from '../../chat/personalities';
@@ -104,6 +108,38 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
     if (idea) chat.patchSession(session.id, (s) => ({ ...s, thinkLevel: idea.thinkLevel, thinking: idea.thinkLevel !== 'off' }));
   };
 
+  // 0.29: Compare (two or three answers side by side, optionally combined) and two chats side by side.
+  const cmp = cleanCompare(settings.compare);
+  const setCmp = (p: Partial<CompareSettings>) => onSettings({ compare: { ...cmp, ...p } });
+  const rctx: ResolveCtx = {
+    presets, selectedModel: settings.selectedModel, llmBackend: settings.llmBackend, llamacppUrl: settings.llamacppUrl, temperature: settings.temperature,
+    think: thinkLevelOf(session), personalityId: session.personalityId, ollamaUrl: engineUrl('ollama'), serviceName,
+  };
+  const compareOptions: CompareOption[] = [
+    ...(settings.selectedModel ? [{ pick: 'current', label: `Chosen now: ${prettyModelName(settings.selectedModel) || settings.selectedModel}`, hint: resolvePick('current', rctx)?.where ?? '' }] : []),
+    ...presets.map((p) => { const t = resolvePick(`preset:${p.id}`, rctx); return { pick: `preset:${p.id}`, label: p.name, hint: `${prettyModelName(p.model) || p.model} · ${t?.where ?? ''}`, cloud: !!t?.remote }; }),
+    ...models.filter((m) => m.id !== settings.selectedModel).slice(0, 12).map((m) => { const t = resolvePick(`model:${m.id}`, rctx); return { pick: `model:${m.id}`, label: prettyModelName(m.id) || m.id, hint: `Model · ${t?.where ?? ''}`, cloud: !!t?.remote }; }),
+  ];
+  const cmpTargets = resolvePicks(cmp.picks.filter((p) => compareOptions.some((o) => o.pick === p)), rctx);
+  const cmpCombiner = cmp.combine ? resolvePick(cmp.combiner, rctx) ?? resolvePick('current', rctx) : null;
+  const cmpHow = cmpTargets.length >= 2 ? `${howItRuns(cmpTargets, null)}${pairCandidate(cmpTargets) ? ' If your graphics card has room for two built-in models, Lotus runs them at the same time.' : ''}` : '';
+  const compareOn = !!session.compareOn && !session.split && cmpTargets.length >= 2;
+  const splitTargets = session.split ? [resolvePick(session.split.picks[0], rctx), resolvePick(session.split.picks[1], rctx)] as const : null;
+  const startSplit = () => {
+    const two = cmpTargets.slice(0, 2);
+    if (two.length < 2) return;
+    setOpenResearch(null);
+    chat.newSplit([two[0].key, two[1].key], [two[0].label, two[1].label]);
+  };
+  const continueSide = (lane: 0 | 1) => {
+    const t = splitTargets?.[lane];
+    if (!t) return;
+    // The side's model (or preset) becomes what is chosen, so the new chat carries on with it.
+    if (t.key.startsWith('preset:')) { const p = presets.find((x) => `preset:${x.id}` === t.key); if (p) { const a = applyPreset(p); onSettings({ ...a.settings, ...(p.backend === 'llamacpp' && p.url ? serviceSettings(p.url) : {}) }); } }
+    else if (t.key.startsWith('model:')) onSettings({ selectedModel: t.model, activePresetId: '' });
+    chat.splitToChat(lane, t.model);
+  };
+
   const doExport = async (f: ExportFormat) => {
     setToolNote(null);
     try { setToolNote(await runExport(session, f, assistantName)); }
@@ -156,6 +192,11 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
       const tag = `@${m.label}`;
       if (t.includes(tag)) { t = t.replace(tag, '').replace(/\s{2,}/g, ' ').trim(); if (m.kind === 'model') modelOverride = m.id; else forceFiles.push(m.label); }
     }
+    if (session.split) {
+      if (!splitTargets?.[0] || !splitTargets[1]) return ['One side’s preset or model is gone, so this side-by-side chat can’t continue. Start a new one from Compare.'];
+      return chat.sendSplit(t, [splitTargets[0], splitTargets[1]], files);
+    }
+    if (compareOn && !modelOverride) return chat.sendCompare(t, { files, targets: cmpTargets, combiner: cmpCombiner });
     return chat.send(t, { files, modelOverride, forceFiles });
   };
 
@@ -270,7 +311,9 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
       <div className="flex-1 min-w-0 flex flex-col min-h-0">
         {session.incognito && <p className="px-6 pt-3 text-[12px] text-[var(--color-text-muted)] flex items-center gap-1.5"><EyeOff className="w-3.5 h-3.5" />Incognito: this conversation isn't saved and creates no memories.</p>}
         {!session.incognito && session.memoryOff && <p className="px-6 pt-3 text-[12px] text-[var(--color-text-muted)] flex items-center gap-1.5"><BrainCircuit className="w-3.5 h-3.5" />Memory paused: this chat doesn't recall past conversations, facts or skills, and nothing new is learned.</p>}
-        {session.messages.length === 0 ? (
+        {session.split ? (
+          <SplitView session={session} targets={[splitTargets?.[0] ?? null, splitTargets?.[1] ?? null]} isStreaming={chat.isStreaming} autoScroll={settings.autoScroll} onContinue={continueSide} />
+        ) : session.messages.length === 0 ? (
           <div className="flex-1 flex"><Empty icon={<Sparkles className="w-5 h-5" />} title="What can I help with?" className="flex-1"
             body={`Chatting with ${settings.selectedModel || 'a local model'} on this computer. Local models can make mistakes, so check important facts. Type / for commands or @ to mention a model or file.`}
             action={<Starters id="chat" groups={CHAT_STARTERS} className="max-w-[640px]" onPick={(text) => setStarter({ text, nonce: Date.now() })} />} /></div>
@@ -283,13 +326,17 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
             onImage={(id, proposal, yes) => { chat.decideImage(id, yes); if (yes) onCreateImage?.(proposal); }}
             onStep={(id, step, allow, always, change) => chat.decideAgentStep(id, step, allow, always, change)}
             onRewind={chat.rewindTo} onCancelRewind={chat.cancelRewind} onBranch={(id) => { chat.branchChat(id); }}
-            allSessions={chat.sessions.filter((x) => !hiddenChats.has(x.id))} onOpenChat={selectChat} />
+            allSessions={chat.sessions.filter((x) => !hiddenChats.has(x.id))} onOpenChat={selectChat} onKeep={chat.keepCompared} />
         )}
         <Composer model={settings.selectedModel} streaming={chat.isStreaming} disabled={offline} sendOnEnter={settings.sendOnEnter}
           models={models} onModel={(id) => onSettings({ selectedModel: id })} onOpenModels={onOpenModels}
           onAttachFolder={attachFolder} folder={session.folder ?? null} onClearFolder={() => chat.patchSession(session.id, (x) => ({ ...x, folder: undefined, folderOff: [] }))} extraCommands={[...templates.map((t) => ({ name: t.name, args: '[text]', help: t.help, kind: 'template' as const })), ...pluginCmds.map((c) => ({ name: c.name, args: c.args || undefined, help: c.help }))]}
           seesImages={sees}
           trayExtra={<>
+            {!session.split && <CompareMenu on={!!session.compareOn} onToggle={(on) => chat.patchSession(session.id, (s) => ({ ...s, compareOn: on || undefined }))}
+              options={compareOptions} picks={cmp.picks} onPicks={(picks) => { setCmp({ picks }); if (picks.length < 2 && session.compareOn) chat.patchSession(session.id, (s) => ({ ...s, compareOn: undefined })); }}
+              combine={cmp.combine} onCombine={(combine) => setCmp({ combine })} combiner={cmp.combiner} onCombiner={(combiner) => setCmp({ combiner })}
+              how={cmpHow} onSplit={startSplit} max={MAX_ANSWERS} />}
             <PresetMenu presets={presets} activeId={presetOn} where={(p) => presetWhere(p, serviceName)} onPick={pickPreset} onSave={savePreset}
               onManage={() => window.dispatchEvent(new CustomEvent('lotus:open-settings', { detail: 'models' }))} />
             <StyleMenu personalities={personalities} personalityId={session.personalityId ?? ''} onPersonality={(id) => chat.patchSession(session.id, (s) => ({ ...s, personalityId: id || undefined }))}
@@ -304,7 +351,19 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
           contextUsed={frac} contextTitle={`Context: ${used.exact ? '' : 'about '}${used.n.toLocaleString()} of ${numCtx.toLocaleString()} tokens used${used.exact ? ' (measured by the model server)' : ' (estimated)'}${settings.autoScale ? '. Context is sized to free video memory.' : ''}`}
           onOpenLibrary={onOpenLibrary} onResearch={(q) => startResearch(q)}
           above={<>
-            {cloudService && <LeavesPcNote service={cloudService} onLocal={() => onSettings({ llmBackend: 'builtin', activePresetId: '' })} />}
+            {compareOn && (
+              <p role="note" className="mb-2 px-1 flex items-center gap-1.5 text-[12px]">
+                <GitCompareArrows className="w-3.5 h-3.5 shrink-0 text-[var(--color-accent-vibrant)]" aria-hidden="true" />
+                <span>Compare is on: <span className="font-medium">{cmpTargets.map((t) => t.label).join(', ')}</span> answer each message{cmpCombiner ? `, and ${cmpCombiner.label} combines them` : ''}.{cmpTargets.some((t) => t.remote) ? ' Cloud answers leave this PC.' : ''}</span>
+                <button type="button" className="shrink-0 whitespace-nowrap font-medium text-[var(--color-accent-vibrant)] hover:underline" onClick={() => chat.patchSession(session.id, (s) => ({ ...s, compareOn: undefined }))}>Turn Off</button>
+              </p>
+            )}
+            {session.split && (
+              <p role="note" className="mb-2 px-1 text-[12px] text-[var(--color-text-muted)]">
+                Side by side: each message goes to both sides.{splitTargets && (splitTargets[0]?.remote || splitTargets[1]?.remote) ? <span className="text-[var(--c-orange)]"> Messages to {[splitTargets[0], splitTargets[1]].filter((t) => t?.remote).map((t) => t!.where.replace(/^Cloud: /, '')).join(' and ')} leave this PC.</span> : ' Everything stays on this PC.'}
+              </p>
+            )}
+            {cloudService && !session.split && <LeavesPcNote service={cloudService} onLocal={() => onSettings({ llmBackend: 'builtin', activePresetId: '' })} />}
             {offline && (settings.llmBackend === 'builtin' ? <BuiltinNotice kind="chat" purpose="to chat" className="mb-2 px-1" /> : <EngineNotice id="ollama" purpose="to chat" className="mb-2 px-1" />)}
             {toolNote && (
               <PromptNotice tone={toolNote.error ? 'error' : 'info'}>
