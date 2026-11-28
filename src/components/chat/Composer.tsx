@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, X, FileText, Navigation, AtSign, Globe, FolderOpen, Puzzle, BookOpen, BrainCircuit, EyeOff, FlaskConical } from 'lucide-react';
 import { IconBtn, cx } from '../common/ui';
 import { EdgeMeter, ModeButton, PromptDock, PromptNotice, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayRow, TrayToggle } from '../common/PromptBox';
-import { AttachmentChips, DictateButton, ModelMenu, ThinkMenu, useAttachments } from '../common/PromptParts';
+import { AttachmentChips, DictateButton, callTalk, ModelMenu, ThinkMenu, useAttachments } from '../common/PromptParts';
 import type { ThinkLevel } from '../../chat/thinkLevel';
 import { useAssistantName } from '../../lib/identity';
 import { isTauri } from '../../lib/http';
@@ -208,7 +208,7 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
               {folderBusy && <span className="ml-1 text-[12px] text-[var(--color-text-muted)] animate-pulse" role="status">Reading folder…</span>}
               </>}
               picker={<ModelMenu model={model} models={models} onModel={onModel} onOpenModels={onOpenModels} title={model ? `Model for this chat (${model})` : 'Model for this chat'} onPicked={() => ta.current?.focus()} />}
-              mic={<DictateButton onText={(said) => setText((p) => (p ? `${p} ${said}` : said))} onNotice={setNotice} />}
+              mic={<DictateButton talk={callTalk} onText={(said) => setText((p) => (p ? `${p} ${said}` : said))} onNotice={setNotice} />}
               send={streaming && !steer
                 ? <SendButton stop onClick={onStop} label="Stop the reply" />
                 : <SendButton disabled={!hasText || disabled} onClick={() => void submit()} label={steer ? 'Steer the reply' : 'Send'}

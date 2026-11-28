@@ -12,6 +12,7 @@ import { StoriesView, newStory } from './studio/StoriesView';
 import { SttEmpty, SttProgress, TranscriptCard } from './studio/SttView';
 import { CallView, PastCall } from './studio/CallView';
 import type { MenuModel } from '../common/PromptParts';
+import { DictateButton, callTalk } from '../common/PromptParts';
 import { MicPicker } from '../common/MicPicker';
 import { saveCalls, startCall, useCall, useSavedCalls } from '../../voice/call';
 import { transcribeLong, useSttJob } from '../../voice/stt';
@@ -327,6 +328,7 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
                       {busy && <span role="status" className="ml-1 text-[12px] text-[var(--color-text-muted)] animate-pulse">{busy}</span>}
                     </>}
                     picker={<VoicePicker options={studio.options} value={voice} onPick={studio.setSelected} onNewVoice={() => { go('voices'); setVoiceSel(null); }} onGetVoices={onOpenModels} />}
+                    mic={<DictateButton talk={callTalk} onText={(said) => setText((p) => (p ? `${p} ${said}` : said))} onNotice={setError} />}
                     send={<SendButton disabled={!text.trim() || !voice || !engineOk || !!busy} onClick={() => void speakNow()} label="Speak" tip="Speak (Enter)" icon={<Volume2 className="w-4 h-4" />} />} />
                 </>) : (
                   <div className="flex items-center gap-2 px-2.5 pt-3 pb-2.5">

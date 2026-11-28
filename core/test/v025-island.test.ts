@@ -116,7 +116,7 @@ describe('live captions', () => {
   });
 });
 
-describe('0.24.2 island motion and text', () => {
+describe('0.24.3 island motion and text', () => {
   test('brief cuts at a word and drops quotes', async () => {
     const { brief } = await import('../../src/island/motion');
     expect(brief('All quiet')).toBe('All quiet');

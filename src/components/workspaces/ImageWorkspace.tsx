@@ -12,6 +12,7 @@ import { DEFAULT_PARAMS, Gallery, ImageParams } from '../../hooks/useGallery';
 import { comfy, ComfyStats, dimensionsFor } from '../../services/comfyService';
 import { engineUrl } from '../../services/engineConfig';
 import { usePanels } from '../../lib/panels';
+import { DictateButton, callTalk } from '../common/PromptParts';
 import { VramMeter, ModeButton, PickerButton, PromptDock, PromptNotice, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayNote, TrayRow } from '../common/PromptBox';
 import { prettyModelName } from '../../models/names';
 import { usePersisted, uid } from '../../lib/persist';
@@ -358,6 +359,7 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
                 )} className="w-[300px] !p-3">
                   {() => <LoraPicker available={loraList} value={loras} comfyUp={comfyUp} onChange={(next) => set({ loras: next })} onGetMore={onOpenModels} />}
                 </Popover>}
+                mic={<DictateButton talk={callTalk} onText={(said) => setPrompt((p) => (p ? `${p} ${said}` : said))} onNotice={setNotice} />}
                 picker={builtin ? (
                   <Popover up align="right" className="w-[300px]" trigger={(o, t) => (
                     <PickerButton open={o} onClick={t} title="Image model" text={profile?.name || 'No image model'}

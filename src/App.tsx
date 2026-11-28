@@ -44,6 +44,7 @@ import { emitEvent, invokeNative, onEvent } from './lib/bus';
 import { coreFetch } from './lib/core';
 import { handFiles } from './lib/fileDrop';
 import { callState, startCall } from './voice/call';
+import { START_CALL_EVENT } from './components/common/PromptParts';
 import { KEY_PETAL_HUE, LOTUS_LOOK, petal } from './agents/avatars';
 import { WelcomeSetup } from './components/setup/WelcomeSetup';
 import { loadSetup } from './setup/state';
@@ -407,7 +408,10 @@ export default function App() {
     void onEvent<string>('chat:prefill', (text) => { setCurrentView('chat'); setPrefill({ text, nonce: Date.now() }); }).then((u) => offs.push(u));
     void onEvent<{ role: 'user' | 'assistant'; content: string }[]>('chat:import', (msgs) => { chat.importMessages(msgs); setCurrentView('chat'); }).then((u) => offs.push(u));
     // 0.23: the island's Call button, and files sent from its shelf to a page.
-    void onEvent('main:call', () => { setCurrentView('voice'); if (callState().phase === 'idle') startCall({ memory: true }); }).then((u) => offs.push(u));
+    const call = () => { setCurrentView('voice'); if (callState().phase === 'idle') startCall({ memory: true }); };
+    void onEvent('main:call', call).then((u) => offs.push(u));
+    // 0.24.2: "Talk hands-free" in the mic menu on Chat, Images and Voice starts the same call.
+    window.addEventListener(START_CALL_EVENT, call); offs.push(() => window.removeEventListener(START_CALL_EVENT, call));
     void onEvent<{ page: string; names: string[] }>('main:files', (h) => {
       const page = pageFromName(h?.page);
       if (page) setCurrentView(page);
