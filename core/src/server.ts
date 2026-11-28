@@ -10,6 +10,7 @@
 //   GET    /v1/media/<path>              the file (token may be passed as ?t= for <img>/<audio>)
 //   DELETE /v1/media/<path>
 //   GET    /v1/media-list?kind=image
+//   GET    /v1/image-tool/<id>           a downloaded helper model (0.30: the background remover's ONNX file)
 //   GET    /v1/video-preview?projectId=&file=   the Video editor's preview copy of a file (0.22)
 //   GET    /v1/work-file?workId=&file=   a video, sound or picture from a Work job's folder (0.21)
 //   POST   /v1/work-file?workId=&name=   raw bytes → saved in that folder (videos, pictures, sound only)
@@ -31,6 +32,7 @@ import { BoardService, boardRpc } from './scheduler';
 import { readHardware } from './hardware';
 import { Builtins } from './engines/manager';
 import { builtinRpc } from './engines/rpc';
+import { isImageTool } from '../../src/images/tools';
 import { kvGet } from './kv';
 import { webSearchRpc } from './tools/web';
 import { Licence, type LicenceOptions } from './licence';
@@ -336,6 +338,13 @@ export function startServer(o: CoreOptions): CoreServer {
           const full = video.previewPath(url.searchParams.get('projectId') ?? '', url.searchParams.get('file') ?? '');
           if (!full) return fail(req, 404, 'That file is no longer in the project.');
           return new Response(Bun.file(full), { headers: { 'content-type': /\.webm$/i.test(full) ? 'video/webm' : /\.(mp4|mov|m4v|mkv|avi)$/i.test(full) ? 'video/mp4' : mimeFor(full), 'cache-control': 'no-store', ...cors(req) } });
+        }
+        // 0.30: a helper model the Images page runs itself (the background remover's ONNX file).
+        if (url.pathname.startsWith('/v1/image-tool/') && req.method === 'GET') {
+          const id = decodeURIComponent(url.pathname.slice('/v1/image-tool/'.length));
+          const t = isImageTool(id) ? builtins.imageTools()[id] : null;
+          if (!t?.have) return fail(req, 404, 'That helper model is not downloaded yet.');
+          return new Response(Bun.file(t.path), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', ...cors(req) } });
         }
         if (url.pathname.startsWith('/v1/media/')) {
           const rel = decodeURIComponent(url.pathname.slice('/v1/media/'.length));

@@ -5,7 +5,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { offerUndo, flushUndo } from '../common/Alerts';
 import { useCommand } from '../../lib/commands';
 import { BuiltinNotice, EngineNotice } from '../common/EngineNotice';
-import { SlidersHorizontal, Palette, Boxes, Plus, ArrowUp, Check, ChevronDown, Sparkles, ChevronLeft, ChevronRight, Copy, Download, Dices, ImageIcon, Layers, Paintbrush, Shuffle, Square, Trash2, X, ZoomIn, MoveDiagonal, Maximize2 } from 'lucide-react';
+import { SlidersHorizontal, Palette, Boxes, Plus, ArrowUp, Check, ChevronDown, Sparkles, ChevronLeft, ChevronRight, Copy, Download, Dices, ImageIcon, Layers, Paintbrush, Shuffle, Square, Trash2, X, ZoomIn, MoveDiagonal, Maximize2, Star, Scissors, Repeat, LayoutGrid, Images, Expand, Grid2x2, Wand2 } from 'lucide-react';
+import { ExtendDialog, GridDialog, RemixDialog, RoundsDialog, TilePreview } from '../images/ImageTools';
+import { GalleryView } from '../images/GalleryView';
+import { CHECKER } from '../../images/canvas';
+import { gridLimit, hiresPlan, maxMegapixels, slowNote } from '../../images/edit';
+import { useBuiltins } from '../../lib/builtins';
 import { GeneratedImage } from '../../types/lotus';
 import { ChatFolder } from '../../types/lotus';
 import { DEFAULT_PARAMS, Gallery, ImageParams } from '../../hooks/useGallery';
@@ -61,6 +66,11 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
   const [notice, setNotice] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [maskOpen, setMaskOpen] = useState(false);
+  // 0.30 tools.
+  const [tool, setTool] = useState<null | 'extend' | 'remix' | 'rounds' | 'grid' | 'tile'>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [seedCopied, setSeedCopied] = useState(false);
+  const machine = useBuiltins().machine;
   const [viewing, setViewing] = useState(false);
   const [sel, setSel] = useState(0);
   const [styleName, setStyleName] = useState('');
@@ -102,6 +112,8 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
   const nativeRes = useMemo(() => (profile ? sizeFor('1:1', profile) : dimensionsFor('1:1', params.checkpoint)).width, [params.checkpoint, profile]);
   const customSize = !ASPECTS.includes(params.aspect);
   const resFit = resolutionFit(params.resolution ?? 0, nativeRes);
+  // 0.30 Hires fix: the size it ends at, lowered when this computer hasn't the memory for more.
+  const hires = hiresPlan(dims.width, dims.height, params.hiresScale ?? 2, machine);
 
   // ── Prompt deck: / commands and @Style ────────────────────────────────────
   const slashQ = /^\/(\w*)$/.exec(prompt)?.[1];
@@ -222,7 +234,9 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
 
       <ImageSidebar busyId={g.busy ? g.busyId : null} sessions={g.sessions.filter((s) => !hiddenGen.has(s.id))} activeId={g.activeId} folders={folders} onFolders={setFolders} onSelect={g.setActiveId} onNew={newImage} onDelete={deleteGen} onPatch={g.patch} />
 
-      <div className="flex-1 min-w-0 flex flex-col min-h-0">
+      <div className="relative flex-1 min-w-0 flex flex-col min-h-0">
+        {galleryOpen && <GalleryView sessions={g.sessions.filter((x) => !hiddenGen.has(x.id))} onClose={() => setGalleryOpen(false)}
+          onFavourite={g.toggleFavourite} onOpen={(sid, i) => { g.setActiveId(sid); g.patch(sid, (x) => ({ ...x, index: i })); setGalleryOpen(false); }} />}
         {g.error && <div className="px-6 pt-3"><Banner tone="error" action={<IconBtn label="Dismiss" onClick={() => g.setError(null)}><X className="w-3.5 h-3.5" /></IconBtn>}>{g.error}</Banner></div>}
 
         {/* Canvas */}
@@ -231,7 +245,7 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
             action={<Starters id="images" groups={IMAGE_STARTERS} className="max-w-[640px]" onPick={pickStarter} />} />}
           {(cur || busyHere) && (
             <div className="relative group flex-1 min-h-0 w-full flex items-center justify-center">
-              {cur && <img src={cur.url} alt={cur.prompt} draggable={false} onClick={() => { if (!busyHere) setViewing(true); }}
+              {cur && <img src={cur.url} alt={cur.prompt} draggable={false} onClick={() => { if (!busyHere) setViewing(true); }} style={cur.kind === 'nobg' ? CHECKER : undefined}
                 className={cx('max-w-full max-h-full object-contain rounded-[12px] shadow-[0_0_0_0.5px_var(--sep),var(--shadow-1)]', busyHere ? 'opacity-40 blur-[1px]' : 'cursor-zoom-in')} />}
               {!cur && <div className="rounded-[12px] bg-[var(--hover)] shadow-[inset_0_0_0_0.5px_var(--sep)]" style={{ aspectRatio: `${dims.width}/${dims.height}`, height: '60%', maxWidth: '100%' }} />}
 
@@ -258,24 +272,31 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
                   <button type="button" className={actionBtn} onClick={() => setViewing(true)}><Maximize2 className="w-3.5 h-3.5" />Full screen</button>
                   <button type="button" className={actionBtn} onClick={download}><Download className="w-3.5 h-3.5" />Download</button>
                   <Popover up={false} trigger={(_o, t) => <button type="button" className={actionBtn} onClick={t} disabled={!cur.blob}><ZoomIn className="w-3.5 h-3.5" />Upscale</button>}>
-                    {(close) => (<><MenuItem onClick={() => { close(); void g.upscale(cur, 2); }}>×2 (Lanczos)</MenuItem><MenuItem onClick={() => { close(); void g.upscale(cur, 4); }}>×4 (Lanczos)</MenuItem></>)}
+                    {(close) => (<>
+                      <p className="px-2.5 pt-1.5 text-[12px] text-[var(--color-text-muted)]">AI upscaler (sharp new detail)</p>
+                      <MenuItem onClick={() => { close(); void g.upscale(cur, 2, 'photo'); }}>×2 for photos</MenuItem>
+                      <MenuItem onClick={() => { close(); void g.upscale(cur, 4, 'photo'); }}>×4 for photos</MenuItem>
+                      <MenuItem onClick={() => { close(); void g.upscale(cur, 2, 'drawing'); }}>×2 for drawings and anime</MenuItem>
+                      <MenuItem onClick={() => { close(); void g.upscale(cur, 4, 'drawing'); }}>×4 for drawings and anime</MenuItem>
+                      <p className="px-2.5 pt-1.5 text-[12px] text-[var(--color-text-muted)]">Plain resize (instant, softer)</p>
+                      <MenuItem onClick={() => { close(); void g.upscale(cur, 2, 'plain'); }}>×2 plain</MenuItem>
+                      <MenuItem onClick={() => { close(); void g.upscale(cur, 4, 'plain'); }}>×4 plain</MenuItem>
+                      {slowNote(machine, 'the AI upscaler') && <p className="px-2.5 py-1.5 max-w-[240px] text-[12px] leading-snug text-[var(--color-text-muted)]">{slowNote(machine, 'the AI upscaler')}</p>}
+                    </>)}
                   </Popover>
                   <button type="button" className={actionBtn} onClick={() => void g.variation(cur, params)} disabled={!comfyUp || !cur.blob}><Shuffle className="w-3.5 h-3.5" />Variations</button>
                   <Popover trigger={(_o, t) => <button type="button" className={actionBtn} onClick={t} disabled={!comfyUp || !cur.blob}><Paintbrush className="w-3.5 h-3.5" />Edit</button>}>
-                    {(close) => {
-                      const [w, h] = cur.dimensions.split('×').map(Number);
-                      const out = (pad: { left: number; top: number; right: number; bottom: number }) => { close(); void g.outpaint(cur, pad, prompt.trim() || cur.prompt, params); };
-                      return (<>
-                        <MenuItem onClick={() => { close(); setMaskOpen(true); }}>Inpaint: paint an area…</MenuItem>
-                        <p className="px-2.5 pt-1.5 text-[12px] text-[var(--color-text-muted)]">Outpaint: extend by 25%</p>
-                        <MenuItem onClick={() => out({ left: w / 4, top: 0, right: 0, bottom: 0 })}>Left</MenuItem>
-                        <MenuItem onClick={() => out({ left: 0, top: 0, right: w / 4, bottom: 0 })}>Right</MenuItem>
-                        <MenuItem onClick={() => out({ left: 0, top: h / 4, right: 0, bottom: 0 })}>Top</MenuItem>
-                        <MenuItem onClick={() => out({ left: 0, top: 0, right: 0, bottom: h / 4 })}>Bottom</MenuItem>
-                        <MenuItem onClick={() => out({ left: w / 8, top: h / 8, right: w / 8, bottom: h / 8 })}>All sides</MenuItem>
-                      </>);
-                    }}
+                    {(close) => (<>
+                      <MenuItem onClick={() => { close(); setMaskOpen(true); }}><Paintbrush className="w-3.5 h-3.5" />Paint Over an Area…</MenuItem>
+                      <MenuItem onClick={() => { close(); setTool('extend'); }}><Expand className="w-3.5 h-3.5" />Extend the Canvas…</MenuItem>
+                      <MenuItem onClick={() => { close(); setTool('remix'); }}><Wand2 className="w-3.5 h-3.5" />Remix From This Picture…</MenuItem>
+                      <MenuItem onClick={() => { close(); setTool('rounds'); }}><Repeat className="w-3.5 h-3.5" />Refine in Rounds…</MenuItem>
+                      <div className="my-1 border-t border-[var(--sep)]" />
+                      <MenuItem onClick={() => { close(); void g.removeBg(cur); }}><Scissors className="w-3.5 h-3.5" />Remove Background</MenuItem>
+                      {cur.seamless && <MenuItem onClick={() => { close(); setTool('tile'); }}><Grid2x2 className="w-3.5 h-3.5" />Tiled Preview</MenuItem>}
+                    </>)}
                   </Popover>
+                  <button type="button" className={actionBtn} aria-pressed={!!cur.favourite} onClick={() => g.toggleFavourite(g.active.id, cur.id)}><Star className="w-3.5 h-3.5" fill={cur.favourite ? 'currentColor' : 'none'} />{cur.favourite ? 'Favourite' : 'Star'}</button>
                   <button type="button" className={actionBtn} onClick={copyPrompt}>{copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}Copy prompt</button>
                 </div>
               )}
@@ -322,8 +343,10 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
               tray={<TrayRow actions={<>
                 <TrayButton onClick={() => { setTab('params'); setShowInspector(true); }} icon={<SlidersHorizontal className="w-4 h-4" />} label="Parameters" title="Canvas, images per run, negative prompt, sampling" />
                 <TrayButton onClick={() => { setTab('styles'); setShowInspector(true); }} icon={<Palette className="w-4 h-4" />} label="Styles" title="Saved styles you can call with @ in the prompt" />
+                <TrayButton onClick={() => setTool('grid')} icon={<LayoutGrid className="w-4 h-4" />} label="Grid" title="Compare two settings in a labelled grid" />
+                <TrayButton onClick={() => setGalleryOpen(true)} icon={<Images className="w-4 h-4" />} label="Gallery" title="Every picture you made: search, filter by model, favourites" />
                 <TrayButton onClick={onOpenModels} icon={<Boxes className="w-4 h-4" />} label="Models" title="Get checkpoints and LoRAs" />
-                </>} status={<TrayNote>{dims.width}×{dims.height} · {params.count} image{params.count > 1 ? 's' : ''}{params.seed !== null ? ` · seed ${params.seed}` : ''}</TrayNote>} />}>
+                </>} status={<TrayNote>{dims.width}×{dims.height}{params.hires && !refs.length ? ` → ${hires.width}×${hires.height}` : ''} · {params.count} image{params.count > 1 ? 's' : ''}{params.seed !== null ? ` · seed ${params.seed}` : ''}{params.seamless ? ' · seamless' : ''}</TrayNote>} />}>
               {/* Video memory in use, as a thin bar along the top edge (numbers in the tip). */}
               <VramMeter fallback={stats && stats.vramTotalGb ? { device: stats.device ?? undefined, totalGb: stats.vramTotalGb, freeGb: stats.vramFreeGb } : null} />
               {(refs.length > 0 || drag) && (
@@ -450,6 +473,21 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
                     {(lists.schedulers.length ? lists.schedulers : [params.scheduler]).map((s) => <option key={s}>{s}</option>)}</select></label>
                 </div>
               </Section>
+              <Section title="Sharper big images (Hires fix)" hint="Makes the picture at the model's own size, enlarges it, then redraws the details. Sharper than asking for a big size straight away, and about twice as slow.">
+                <label className="flex items-center gap-2 text-[13px] mb-2"><input type="checkbox" checked={!!params.hires} onChange={(e) => set({ hires: e.target.checked })} />Use Hires fix</label>
+                {params.hires && (<>
+                  <SliderField label="Enlarge by" value={params.hiresScale ?? 2} min={1.25} max={3} step={0.25} onChange={(v) => set({ hiresScale: v })} format={(v) => `×${v}`} />
+                  <SliderField label="Redraw strength" value={params.hiresStrength ?? 0.35} min={0.15} max={0.7} step={0.05} onChange={(v) => set({ hiresStrength: v })} format={(v) => `${Math.round(v * 100)}%`} hint="Higher adds more new detail but can change the picture." />
+                  <p className="text-[12px] text-[var(--color-text-muted)] tabular-nums">Ends at {hires.width}×{hires.height}.{hires.lowered ? ` Lowered to ×${hires.scale}: this computer can draw about ${maxMegapixels(machine)} megapixels at once.` : ''}</p>
+                  {hires.scale <= 1 && <p className="text-[12px] text-[var(--color-text-muted)]">This size is already as big as this computer can redraw. Pick a smaller resolution to use Hires fix.</p>}
+                  {refs.length > 0 && <p className="text-[12px] text-[var(--color-text-muted)]">Not used while a start picture is attached.</p>}
+                  {slowNote(machine, 'Hires fix') && <p className="text-[12px] text-[var(--color-text-muted)]">{slowNote(machine, 'Hires fix')}</p>}
+                </>)}
+              </Section>
+              <Section title="Seamless pattern" hint="Patterns and textures that repeat with no seams, for wallpapers, game textures and fabric.">
+                <label className={cx('flex items-center gap-2 text-[13px]', !builtin && 'opacity-50')}><input type="checkbox" disabled={!builtin} checked={!!params.seamless && builtin} onChange={(e) => set({ seamless: e.target.checked })} />Make it tile seamlessly</label>
+                {!builtin && <p className="mt-1 text-[12px] text-[var(--color-text-muted)]">Needs Lotus's own image engine (Settings → Engines).</p>}
+              </Section>
               <Section title="Seed">
                 <div className="flex items-center gap-1.5 text-[12px]">
                   {params.seed === null ? <span className="text-[var(--color-text-muted)] flex-1">Random each run</span> : <div className="flex-1"><Stepper label="Seed" value={params.seed} min={0} max={2 ** 31 - 1} onChange={(v) => set({ seed: v })} /></div>}
@@ -481,7 +519,10 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
             {tab === 'details' && (cur ? (
               <Section title="This image" action={<Btn size="sm" variant="ghost" onClick={() => reuse(cur)}>Reuse Settings</Btn>}>
                 <p className="text-[12px] leading-snug mb-2">{cur.prompt}</p>
-                <KV k="Type" v={cur.kind ?? 'txt2img'} /><KV k="Size" v={cur.dimensions} /><KV k="Seed" v={cur.seed} /><KV k="Steps" v={cur.steps} /><KV k="CFG" v={cur.cfg} />
+                {cur.note && <p className="text-[12px] text-[var(--color-text-muted)] mb-2">{cur.note}</p>}
+                <KV k="Type" v={cur.kind ?? 'txt2img'} /><KV k="Size" v={cur.dimensions} /><KV k="Seed" v={<span className="inline-flex items-center gap-1 tabular-nums">{cur.seed}
+                  <button type="button" className="h-5 px-1.5 rounded-[5px] text-[11px] font-medium text-[var(--color-accent-vibrant)] hover:bg-[var(--hover)]" onClick={() => { void copyText(String(cur.seed)); setSeedCopied(true); setTimeout(() => setSeedCopied(false), 1500); }}>{seedCopied ? 'Copied' : 'Copy'}</button>
+                  <button type="button" className="h-5 px-1.5 rounded-[5px] text-[11px] font-medium text-[var(--color-accent-vibrant)] hover:bg-[var(--hover)]" onClick={() => set({ seed: cur.seed })} title="Lock this seed for the next pictures">{params.seed === cur.seed ? 'Locked' : 'Use'}</button></span>} /><KV k="Steps" v={cur.steps} /><KV k="CFG" v={cur.cfg} />
                 {cur.sampler && <KV k="Sampler" v={cur.sampler} />}{cur.denoise !== undefined && <KV k="Strength" v={`${Math.round(cur.denoise * 100)}%`} />}
                 <KV k="Model" v={<span title={cur.checkpoint}>{prettyModelName(cur.checkpoint)}</span>} />{cur.loras?.length ? <KV k="LoRA" v={cur.loras.map((l) => `${l.name} ×${l.strength}`).join(', ')} mono /> : null}<KV k="Time" v={`${cur.generationTimeSec}s`} /><KV k="Made" v={cur.timestamp} />
                 {cur.negativePrompt && <KV k="Negative" v={cur.negativePrompt} />}
@@ -492,7 +533,14 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
         </InspectorPane>
       )}
 
-      {cur && <MaskEditor open={maskOpen} src={cur.url} onClose={() => setMaskOpen(false)} onDone={(png) => { setMaskOpen(false); void g.inpaint(cur, png, prompt.trim() || cur.prompt, params); }} />}
+      {cur && <MaskEditor open={maskOpen} src={cur.url} showStrength={builtin} onClose={() => setMaskOpen(false)} onDone={(png, mask, strength) => { setMaskOpen(false); void g.inpaint(cur, png, prompt.trim() || cur.prompt, params, mask, strength); }} />}
+      {cur && tool === 'extend' && (() => { const [w, h] = cur.dimensions.split('×').map(Number); return (
+        <ExtendDialog open width={w} height={h} src={cur.url} machine={machine} onClose={() => setTool(null)} onExtend={(share) => { setTool(null); void g.outpaint(cur, share, prompt.trim() || cur.prompt, params); }} />); })()}
+      {cur && tool === 'remix' && <RemixDialog open src={cur.url} prompt={prompt.trim()} onClose={() => setTool(null)} onRemix={(strength) => { setTool(null); void g.remix(cur, expand(prompt.trim()).p || cur.prompt, { ...params, negative: expand(prompt.trim()).neg }, strength); }} />}
+      {cur && tool === 'rounds' && <RoundsDialog open machine={machine} onClose={() => setTool(null)} onRun={(n, a, b) => { setTool(null); void g.loopback(cur, expand(prompt.trim()).p || cur.prompt, params, n, a, b); }} />}
+      {cur && tool === 'tile' && <TilePreview open src={cur.url} onClose={() => setTool(null)} />}
+      {tool === 'grid' && <GridDialog open limit={gridLimit(machine)} machine={machine} samplers={lists.samplers} prompt={prompt} onClose={() => setTool(null)}
+        onRun={(x, xs, y, ys) => { setTool(null); const { p, neg } = expand(prompt.trim()); void g.grid(p, { ...params, negative: neg, profile: profile?.id ?? params.profile }, x, xs, y, ys, refs[0]?.blob); }} />}
       {viewing && cur && (
         <ImageViewer
           images={g.active.versions.map((v) => ({ id: v.id, url: v.url, alt: v.prompt, name: `lotus-${v.seed}-${v.id}.png` }))}

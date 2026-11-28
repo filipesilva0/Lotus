@@ -20,6 +20,10 @@
 //   image_builtin { profile, prompt, … dir?, refs?, genId } → { images: MediaRow[], references, dir, … }   events { type: 'builtin-image', genId, step, total }
 //                                               (0.9.5: everything goes in Images/<dir>/ as Reference N and Output N)
 //   image_cancel { genId }
+//   image_tools                                 → { [id]: { have, bytes } }   (0.30: AI upscaler, background remover)
+//   image_tool_ensure { id, genId? }            downloads a helper model once; events { type: 'image-tool', id, genId, done, total }
+//   image_upscale { path | data, model: 'photo' | 'drawing', dir?, name?, genId } → { image: MediaRow, dir, sec }   (×4, Real-ESRGAN)
+//   image_builtin also takes start, mask (painting over / extending) and seamless (0.30)
 //   tts_builtin { voice, text, speaker?, speed?, reference?, referenceText?, steps? } → MediaRow (audio)   (reference: a media path, for cloning voices)
 //   stt_builtin { model, path, language?, warm? } → { text }    (path: a media file, e.g. Audio/2026-11/x.wav; warm: keep Whisper loaded)
 //   stt_warm    { model, language? }             → boolean     (loads Whisper ahead of a call)
@@ -30,7 +34,7 @@
 //   gsv_remove  {}       removes the one Lotus installed (a folder you picked is only forgotten)
 //   tts_gptsovits { dir, text, reference, referenceText?, language?, speed? } → MediaRow (audio)
 
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Db } from '../db';
 import { cleanDir, newImageFolder, resolveMedia, saveMedia } from '../media';
 import type { BuiltinId } from './assets';
@@ -43,6 +47,7 @@ import { comfyDesktopConfigDir, linkComfy } from './comfyLink';
 import { GptSovits } from './gptsovits';
 import { gsvOffer } from './gsvInstall';
 import { join } from 'node:path';
+import { isImageTool, type ImageToolId } from '../../../src/images/tools';
 
 type Json = Record<string, unknown>;
 const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
@@ -61,6 +66,12 @@ export interface ImageArgs {
   dir?: string;
   /** Reference images: a saved media path, or { data: base64, mime }. */
   refs?: (string | { data: string; mime?: string })[];
+  /** 0.30: the picture to start from on every model (painting over part of it, extending it), saved as a Reference. */
+  start?: string | { data: string; mime?: string };
+  /** 0.30: with `start`, the area to redraw (white) and to keep (black), as a PNG. */
+  mask?: string | { data: string; mime?: string };
+  /** 0.30: a pattern that repeats with no seams. */
+  seamless?: boolean;
 }
 
 /** Reference images as bytes, from saved files or uploads. */
@@ -98,13 +109,29 @@ export async function builtinImage(b: Builtins, db: Db, studio: string, a: Image
     if (!references.includes(path)) references.push(path);
   }
   const refFiles = references.map((r) => resolveMedia(studio, r)!);
-  const init = !multi ? refFiles[0] : undefined;
+  let init = !multi ? refFiles[0] : undefined;
+  // 0.30: an explicit start picture (painting over or extending) is used on every model, with its mask.
+  let mask: string | undefined;
+  const cleanup: string[] = [];
+  if (a.start) {
+    const [st] = refBytes(studio, [a.start]);
+    const path = (await saveMedia(db, studio, st.body, st.mime, 'Reference', new Date(), { dir, numbered: true, reuse: true })).path;
+    if (!references.includes(path)) references.push(path);
+    init = resolveMedia(studio, path)!;
+    if (a.mask) {
+      const [mk] = refBytes(studio, [a.mask]);
+      mkdirSync(join(studio, 'Engines'), { recursive: true });
+      mask = join(studio, 'Engines', `mask-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.png`);
+      writeFileSync(mask, mk.body);
+      cleanup.push(mask);
+    }
+  }
   const t0 = Date.now();
   const files = await b.generateImage(p, {
     prompt: a.prompt, negative: a.negative, width: size.width, height: size.height, seed, count: Math.max(1, Math.min(4, a.count ?? 1)),
     steps: s.locked ? s.steps : (a.steps ?? s.steps), cfg: s.locked ? s.cfg : (a.cfg ?? s.cfg), sampler: s.locked ? s.sampler : (a.sampler ?? s.sampler), scheduler: s.locked ? s.scheduler : (a.scheduler ?? s.scheduler),
-    init, strength: init ? a.strength : undefined, refs: multi ? refFiles : undefined,
-  }, { signal: o.signal, onProgress: o.onProgress, loras: a.loras });
+    init, strength: init ? a.strength : undefined, refs: multi ? refFiles : undefined, mask,
+  }, { signal: o.signal, onProgress: o.onProgress, loras: a.loras, seamless: a.seamless === true }).finally(() => { for (const f of cleanup) { try { rmSync(f, { force: true }); } catch { /* temp */ } } });
   const images = [];
   for (const f of files) images.push(await saveMedia(db, studio, readFileSync(f), 'image/png', 'Output', new Date(), { dir, numbered: true }));
   b.cleanOutputs(files);
@@ -157,6 +184,54 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
       } finally { imageRuns.delete(genId); }
     }
     case 'image_cancel': { imageRuns.get(str(a.genId))?.abort(); return { found: true, value: true }; }
+    // 0.30: helper models (AI upscaler, background remover), downloaded the first time a tool needs one.
+    case 'image_tools': {
+      const t = b.imageTools();
+      return { found: true, value: Object.fromEntries(Object.entries(t).map(([k, v]) => [k, { have: v.have, bytes: v.bytes }])) };
+    }
+    case 'image_tool_ensure': {
+      const id = str(a.id);
+      if (!isImageTool(id)) throw new Error(`Unknown image tool ${a.id}.`);
+      const genId = str(a.genId);
+      const ctrl = new AbortController();
+      if (genId) imageRuns.set(genId, ctrl);
+      try {
+        await b.ensureImageTool(id, { signal: ctrl.signal, onProgress: (done, total) => broadcast({ type: 'image-tool', id, genId, done, total }) });
+        return { found: true, value: true };
+      } finally { if (genId) imageRuns.delete(genId); }
+    }
+    // 0.30: makes a picture 4× bigger with Real-ESRGAN and saves it in the generation's folder.
+    case 'image_upscale': {
+      const model: ImageToolId = str(a.model) === 'drawing' ? 'esrgan-drawing' : 'esrgan-photo';
+      const genId = str(a.genId) || `u${Date.now().toString(36)}`;
+      const ctrl = new AbortController();
+      imageRuns.set(genId, ctrl);
+      const tmp: string[] = [];
+      try {
+        const t0 = Date.now();
+        const weights = await b.ensureImageTool(model, { signal: ctrl.signal, onProgress: (done, total) => broadcast({ type: 'image-tool', id: model, genId, done, total }) });
+        let input = str(a.path) ? resolveMedia(studio, str(a.path)) : null;
+        if (str(a.path) && (!input || !existsSync(input))) throw new Error('That picture is missing or outside the Lotus Studio folder.');
+        if (!input) {
+          const [body] = refBytes(studio, [{ data: str(a.data), mime: 'image/png' }]);
+          if (!body?.body.length) throw new Error('Pick a picture to upscale.');
+          const dirTmp = join(studio, 'Engines');
+          mkdirSync(dirTmp, { recursive: true });
+          input = join(dirTmp, `upscale-in-${Date.now().toString(36)}.png`);
+          writeFileSync(input, body.body);
+          tmp.push(input);
+        }
+        const out = await b.upscaleImage(input, weights, { signal: ctrl.signal, onProgress: (step, total) => broadcast({ type: 'builtin-image', genId, step, total }) });
+        const want = cleanDir(str(a.dir));
+        const dir = want && existsSync(join(studio, 'Images', want)) ? want : newImageFolder(studio, str(a.name) || 'Upscaled');
+        const image = await saveMedia(db, studio, readFileSync(out), 'image/png', 'Output', new Date(), { dir, numbered: true });
+        b.cleanOutputs([out]);
+        return { found: true, value: { image, dir, sec: Math.round((Date.now() - t0) / 100) / 10 } };
+      } finally {
+        imageRuns.delete(genId);
+        for (const f of tmp) { try { rmSync(f, { force: true }); } catch { /* temp */ } }
+      }
+    }
     case 'tts_builtin': {
       let ref: { audio: string; text?: string; steps?: number } | undefined;
       if (str(a.reference)) {

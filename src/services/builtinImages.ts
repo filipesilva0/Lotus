@@ -16,7 +16,13 @@ export interface BuiltinImageInput {
   references?: (Blob | string)[];
   /** The generation's folder under Images/ (0.9.5); the core makes one when it is missing. */
   dir?: string;
+  /** 0.30: start from this picture on every model, redrawing only the white part of `mask`. */
+  start?: Blob | string; mask?: Blob;
+  /** 0.30: a pattern that repeats with no seams. */
+  seamless?: boolean;
 }
+
+const asRef = async (r: Blob | string) => (typeof r === 'string' ? r : { data: await fileToBase64(r), mime: r.type || 'image/png' });
 
 export type BuiltinBatch = ComfyBatch & { items: { blob: Blob; url: string; file: string }[]; dir?: string };
 
@@ -29,13 +35,41 @@ export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInpu
     // References go to the core with the request; it saves them in the generation's folder as
     // "Reference 1", "Reference 2", … next to "Output 1", "Output 2", ….
     const refs = await Promise.all([...(i.reference ? [i.reference] : []), ...(i.references ?? [])].slice(0, 8)
-      .map(async (r) => (typeof r === 'string' ? r : { data: await fileToBase64(r), mime: r.type || 'image/png' })));
+      .map(asRef));
     const r = await rpc<{ images: SavedMedia[]; seed: number; sec: number; dir: string }>('image_builtin', {
       genId, profile, prompt: i.prompt, negative: i.negative, width: i.width, height: i.height, seed: i.seed ?? null, count: i.count ?? 1,
       steps: i.steps, cfg: i.cfg, sampler: i.sampler, scheduler: i.scheduler, loras: i.loras ?? [], refs, strength: i.strength, dir: i.dir,
+      start: i.start ? await asRef(i.start) : undefined, mask: i.mask ? await asRef(i.mask) : undefined, seamless: i.seamless === true,
     });
     const items = await Promise.all(r.images.map(async (m) => { const blob = await loadMedia(m.path); return { blob, url: URL.createObjectURL(blob), file: m.path }; }));
     return { items, seed: r.seed, promptId: genId, generationTimeSec: r.sec, dir: r.dir };
+  } catch (e) {
+    if (o.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+    throw e;
+  } finally {
+    off();
+    o.signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/**
+ * Makes a picture 4× bigger with Real-ESRGAN in Lotus's engine (0.30). The upscaler model (18 or
+ * 64 MB) is downloaded the first time; `onNote` tells how far that download is.
+ */
+export async function builtinUpscale(src: Blob | string, model: 'photo' | 'drawing', o: { signal: AbortSignal; dir?: string; name?: string; onNote?: (text: string) => void; onStep?: (step: number, total: number) => void }): Promise<{ blob: Blob; url: string; file: string; dir: string; sec: number }> {
+  const genId = `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const off = onCoreEvent((e) => {
+    if (e.type === 'image-tool' && e.genId === genId && e.total) o.onNote?.(`Downloading the AI upscaler (once): ${Math.round((e.done / e.total) * 100)}%`);
+    if (e.type === 'builtin-image' && e.genId === genId) o.onStep?.(e.step, e.total);
+  });
+  const onAbort = () => void rpc('image_cancel', { genId }).catch(() => undefined);
+  o.signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const r = await rpc<{ image: SavedMedia; dir: string; sec: number }>('image_upscale', {
+      genId, model, dir: o.dir, name: o.name, ...(typeof src === 'string' ? { path: src } : { data: await fileToBase64(src) }),
+    });
+    const blob = await loadMedia(r.image.path);
+    return { blob, url: URL.createObjectURL(blob), file: r.image.path, dir: r.dir, sec: r.sec };
   } catch (e) {
     if (o.signal.aborted) throw new DOMException('Stopped', 'AbortError');
     throw e;

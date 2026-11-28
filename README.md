@@ -82,7 +82,10 @@ Text to image and image to image on your own GPU.
 - Each model is kept with the exact VAE and text encoders it needs, so SD 1.5, SDXL, SD 3.5, FLUX and Qwen-Image models have everything they need.
 - Paste or drop reference images, stack **LoRAs**, save prompt styles and recall them with `@`.
 - Every generation gets its own folder in `Lotus Studio/Images`, with `Reference 1, 2…` and `Output 1, 2…` inside.
-- With ComfyUI you also get inpaint, outpaint and upscale.
+- **Edit on Lotus's own engine** (0.30): paint over and replace part of a picture, extend the canvas by any amount, remix from a picture with a strength slider, and refine in rounds.
+- **AI upscaler** (Real-ESRGAN, ×2 or ×4, photos or drawings) and **one-click background removal** (BiRefNet), both downloaded once the first time.
+- **Hires fix** for sharper big images, **seamless patterns** with a tiled preview, **settings grids** with labels, seeds you can copy or reuse in one click, and a **gallery** with search, a model filter and favourites.
+- Sized for every PC: Lotus checks the graphics card and offers what fits, and warns before slow work on a computer without one. ComfyUI users keep inpaint and outpaint there too.
 
 ### <img src="docs/assets/petal-voice.svg" width="16" height="16"> Voice
 

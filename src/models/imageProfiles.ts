@@ -223,7 +223,28 @@ export interface SdRun {
   init?: string; strength?: number;
   /** Reference images for models that take several (FLUX.2), passed as --ref-image each. */
   refs?: string[];
+  /** 0.30: paint over part of the start image. White in the mask is redrawn, black is kept. */
+  mask?: string;
+  /** 0.30: the switches that make a seamless, repeating pattern on this sd-cli build (sdcppSeamless). */
+  seamless?: string[];
 }
+
+/**
+ * The switches this sd-cli build uses for patterns that repeat with no seams (0.30). sd.cpp has
+ * named them differently over time (--circular, then --circularx/--circulary), so the --help text
+ * decides. Empty: this build can't make them.
+ */
+export function sdcppSeamless(help: string): string[] {
+  if (/--circular(?![-\w])/.test(help)) return ['--circular'];
+  if (help.includes('--circularx') && help.includes('--circulary')) return ['--circularx', '--circulary'];
+  if (help.includes('--circular-x') && help.includes('--circular-y')) return ['--circular-x', '--circular-y'];
+  return [];
+}
+
+/** sd-cli on its own upscales a picture with a Real-ESRGAN model (`-M upscale`, 0.30). */
+export const sdcppHasUpscale = (help: string) => /\bupscale\b/.test(help) && help.includes('--upscale-model');
+/** sd-cli takes a mask for painting over part of a picture (0.30). */
+export const sdcppHasMask = (help: string) => /--mask\b/.test(help);
 
 /** sd.cpp sampler names differ from ComfyUI's; unknown ones fall back to euler. */
 export function sdcppSampler(comfyName: string): string {
@@ -271,6 +292,8 @@ export function sdcppArgs(p: ImageProfile, run: SdRun, path: (folder: ImageFolde
   add('-s', run.seed);
   add('-b', Math.max(1, Math.min(4, run.count)));
   if (run.init) { add('-i', run.init); add('--strength', run.strength ?? 0.65); }
+  if (run.init && run.mask) add('--mask', run.mask);
+  if (run.seamless?.length) args.push(...run.seamless);
   if (FAMILIES[p.family].refImages) for (const r of (run.refs ?? []).slice(0, 8)) add('-r', r);
   // Split models are big: run the attention in flash mode, and on smaller GPUs keep weights in RAM
   // until each part is needed and decode the image in tiles.

@@ -2,11 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GeneratedImage } from '../types/lotus';
 import { comfy, ComfyBatch, dimensionsFor, LoraUse, TxtToImageInput } from '../services/comfyService';
 import { idbGet, idbGetLocal, idbSet } from '../lib/idb';
-import { loadMedia, rpc, saveMedia } from '../lib/core';
+import { deleteMedia, loadMedia, rpc, saveMedia } from '../lib/core';
+import { builtinsNow } from '../lib/builtins';
+import { axisLabel, extendPlan, GRID_AXES, gridLimit, gridPlan, hiresPlan, loopbackPlan, maxMegapixels, noSides, slowNote, upscalePlan, type GridAxis, type Sides } from '../images/edit';
+import { composeGrid, extendCanvas, resizeBlob } from '../images/canvas';
+import { removeBackground } from '../images/removeBg';
 import { kv, storeMode } from '../lib/store';
 import { reportActivity } from '../lib/bus';
 import { uid } from '../lib/persist';
-import { builtinGenerate } from '../services/builtinImages';
+import { builtinGenerate, builtinUpscale } from '../services/builtinImages';
 import { settingsFor, sizeFor, type ImageProfile } from '../models/imageProfiles';
 
 export interface GenSession {
@@ -25,7 +29,22 @@ export interface ImageParams {
   profile?: string;
   /** Resolution next to the aspect ratio (0.9.6): side of a square of the same area; 0 or missing = the model's own. */
   resolution?: number;
+  /** 0.30 Hires fix: make it at the model's size, enlarge by `hiresScale`, redraw at `hiresStrength`. */
+  hires?: boolean; hiresScale?: number; hiresStrength?: number;
+  /** 0.30: patterns and textures that repeat with no seams (Lotus's engine). */
+  seamless?: boolean;
 }
+
+/** One pass's pictures; each can carry its own details (a round's strength, a grid cell's settings). */
+export type PassResult = Omit<ComfyBatch, 'items' | 'promptId'> & { promptId?: string; items: { blob: Blob; url: string; file?: string; meta?: Partial<GeneratedImage> }[]; dir?: string };
+interface PassOpts {
+  reference?: Blob | string; references?: Blob[]; strength?: number; width?: number; height?: number;
+  /** undefined: the seed in the parameters; null: a new random one. */
+  seed?: number | null; count?: number;
+  start?: Blob | string; mask?: Blob; seamless?: boolean; dir?: string;
+}
+const axisName = (a: GridAxis) => GRID_AXES.find((x) => x.id === a)!.label;
+const imageSize = async (b: Blob): Promise<[number, number]> => { const bmp = await createImageBitmap(b); const r: [number, number] = [bmp.width, bmp.height]; bmp.close(); return r; };
 
 export const DEFAULT_PARAMS: ImageParams = {
   checkpoint: '', aspect: '1:1', count: 1, negative: 'lowres, blurry, distorted, text, watermark',
@@ -199,7 +218,7 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
   const removeVersion = useCallback((id: string, vid: string) => patch(id, (s) => { const versions = s.versions.filter((v) => v.id !== vid); return { ...s, versions, index: Math.min(s.index, Math.max(0, versions.length - 1)) }; }), [patch]);
 
   /** Runs one ComfyUI job and files the results into the active session as new versions. */
-  const run = useCallback(async (what: GeneratedImage['kind'], title: string, meta: Omit<GeneratedImage, 'id' | 'url' | 'blob' | 'seed' | 'generationTimeSec' | 'timestamp' | 'kind'>, job: (onTick: (ms: number, q: boolean) => void, signal: AbortSignal, onStep: (step: number, total: number) => void) => Promise<Omit<ComfyBatch, 'items'> & { items: { blob: Blob; url: string; file?: string }[]; dir?: string }>) => {
+  const run = useCallback(async (what: GeneratedImage['kind'], title: string, meta: Omit<GeneratedImage, 'id' | 'url' | 'blob' | 'seed' | 'generationTimeSec' | 'timestamp' | 'kind'>, job: (onTick: (ms: number, q: boolean) => void, signal: AbortSignal, onStep: (step: number, total: number) => void, note: (text: string) => void) => Promise<PassResult>) => {
     const sid = activeRef.current;
     const c = new AbortController(); ctrl.current = c;
     setBusy(true); setBusyId(sid); setError(null); setLabel(title); setStep(null);
@@ -210,9 +229,10 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
         (step, total) => {
           // sd-cli also draws bars while it loads the model (hundreds of tensors); only sampling steps count.
           if (total > 200) return;
-          setStep({ step, total }); reportActivity({ id, kind: 'image', label: `${step}/${total}`, progress: step / total }); });
+          setStep({ step, total }); reportActivity({ id, kind: 'image', label: `${step}/${total}`, progress: step / total }); },
+        (text) => { setLabel(text); setStep(null); });
       // Images from the built-in engine are already files in Lotus Studio/Images (`file`), so they are not saved twice.
-      const made: GeneratedImage[] = r.items.map((it, k) => ({ ...meta, id: `${id}-${k}`, url: it.url, blob: it.blob, file: it.file, seed: r.seed, generationTimeSec: r.generationTimeSec, timestamp: stamp(), kind: what }));
+      const made: GeneratedImage[] = r.items.map((it, k) => ({ ...meta, id: `${id}-${k}`, url: it.url, blob: it.blob, file: it.file, seed: r.seed, generationTimeSec: r.generationTimeSec, timestamp: stamp(), kind: what, ...it.meta }));
       patch(sid, (s) => ({
         ...s, ts: Date.now(), title: s.versions.length ? s.title : meta.prompt.slice(0, 40) || 'Untitled', dir: r.dir ?? s.dir,
         versions: [...s.versions, ...made], index: s.versions.length,
@@ -236,68 +256,244 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
 
   /** The image setup a run uses with the built-in engine (the picked one, else the first complete one). */
   const profileFor = (p: ImageParams) => profiles.find((x) => x.id === p.profile) ?? profiles[0];
-  const builtinRun = (what: GeneratedImage['kind'], title: string, prompt: string, p: ImageParams, o: { reference?: Blob | string; references?: Blob[]; strength?: number; width?: number; height?: number } = {}) => {
-    const prof = profileFor(p);
-    if (!prof) { setError('No image model is ready. Get one in Settings → Models, or finish its setup there.'); return Promise.resolve(); }
+  const noProfile = () => { setError('No image model is ready. Get one in Settings → Models, or finish its setup there.'); return Promise.resolve(); };
+  /** The steps, guidance and size a run really uses (some models lock their sampling). */
+  const runSettings = (p: ImageParams, o: { width?: number; height?: number } = {}) => {
+    const prof = engine === 'builtin' ? profileFor(p) : undefined;
+    if (!prof) {
+      const d = dimensionsFor(p.aspect, p.checkpoint, p.resolution);
+      return { prof, width: o.width ?? d.width, height: o.height ?? d.height, steps: p.steps, cfg: p.cfg, sampler: p.sampler, model: p.checkpoint };
+    }
     const st = settingsFor(prof);
     const size = o.width && o.height ? { width: o.width, height: o.height } : sizeFor(p.aspect, prof, p.resolution);
-    const steps = st.locked ? st.steps : p.steps, cfg = st.locked ? st.cfg : p.cfg;
-    setInfo({ width: size.width, height: size.height, checkpoint: prof.name, steps, sampler: st.locked ? st.sampler : p.sampler });
-    return run(what, title, { prompt, negativePrompt: p.negative, steps, cfg, dimensions: `${size.width}×${size.height}`, checkpoint: prof.name, profile: prof.id, sampler: p.sampler, loras: p.loras?.length ? p.loras.filter((l) => l.name) : undefined, denoise: o.reference || o.references?.length ? (o.strength ?? p.denoise) : undefined },
-      (_tick, signal, onStep) => builtinGenerate(prof, { prompt, negative: p.negative, ...size, seed: p.seed ?? undefined, count: p.count, steps, cfg, sampler: p.sampler, scheduler: p.scheduler, loras: p.loras?.filter((l) => l.name), reference: o.reference, references: o.references, strength: o.strength, dir: ref.current.find((x) => x.id === activeRef.current)?.dir }, { signal, onStep }));
+    return { prof, ...size, steps: st.locked ? st.steps : p.steps, cfg: st.locked ? st.cfg : p.cfg, sampler: st.locked ? st.sampler : p.sampler, model: prof.name };
   };
-  const needsComfy = (what: string) => { setError(`${what} needs ComfyUI for now. Switch Images to ComfyUI in Settings → Engines, or use Variations.`); return Promise.resolve(); };
+  const metaFor = (prompt: string, p: ImageParams, r: ReturnType<typeof runSettings>, extra: Partial<GeneratedImage> = {}) => ({
+    prompt, negativePrompt: p.negative, steps: r.steps, cfg: r.cfg, dimensions: `${r.width}×${r.height}`, checkpoint: r.model, profile: r.prof?.id, sampler: r.sampler,
+    loras: p.loras?.length ? p.loras.filter((l) => l.name) : undefined, ...extra,
+  });
+
+  /**
+   * One pass of either engine (0.30), so the tools that chain passes (sharper big images, rounds,
+   * grids) work the same on Lotus's engine and on ComfyUI. `dir` keeps every pass of one job in the
+   * same generation folder.
+   */
+  const pass = async (prompt: string, p: ImageParams, o: PassOpts, signal: AbortSignal, onStep: (step: number, total: number) => void): Promise<PassResult> => {
+    const r = runSettings(p, o);
+    setInfo({ width: r.width, height: r.height, checkpoint: r.model, steps: r.steps, sampler: r.sampler });
+    const seed = o.seed === undefined ? p.seed ?? undefined : o.seed ?? undefined;
+    if (engine === 'builtin') {
+      if (!r.prof) throw new Error('No image model is ready. Get one in Settings → Models, or finish its setup there.');
+      return builtinGenerate(r.prof, {
+        prompt, negative: p.negative, width: r.width, height: r.height, seed, count: o.count ?? p.count, steps: r.steps, cfg: r.cfg, sampler: p.sampler, scheduler: p.scheduler,
+        loras: p.loras?.filter((l) => l.name), reference: o.reference, references: o.references, strength: o.strength, start: o.start, mask: o.mask, seamless: o.seamless,
+        dir: o.dir ?? ref.current.find((x) => x.id === activeRef.current)?.dir,
+      }, { signal, onStep });
+    }
+    if (o.seamless) throw new Error('Seamless patterns need Lotus’s own image engine. Switch Images to Lotus in Settings → Engines.');
+    const inp: TxtToImageInput = { prompt, negativePrompt: p.negative, checkpoint: p.checkpoint, steps: p.steps, cfg: p.cfg, width: r.width, height: r.height, seed, sampler: p.sampler, scheduler: p.scheduler, count: o.count ?? p.count, loras: p.loras?.filter((l) => l.name) };
+    const from = o.start ?? o.reference ?? o.references?.[0];
+    if (!from) return comfy.txt2img({ ...inp, signal });
+    const blob = typeof from === 'string' ? await loadMedia(from) : from;
+    return comfy.img2img({ ...inp, signal }, blob, o.strength ?? p.denoise);
+  };
+  const dropFiles = (items: { file?: string }[]) => { if (core) for (const it of items) if (it.file) void deleteMedia(it.file).catch(() => undefined); };
+  const sourceOf = (img: GeneratedImage): Blob | string => img.file ?? img.blob!;
+  const sizeOf = (img: GeneratedImage) => { const [w, h] = img.dimensions.split('×').map(Number); return { w, h }; };
+  const machine = () => builtinsNow().machine;
 
   /**
    * Makes images from the prompt. With reference images: FLUX.2 (built-in engine) uses all of them;
    * other models start from the first one (image to image). They are kept in the generation's folder.
+   * 0.30: Hires fix (make it small, enlarge, redraw the details) and seamless patterns.
    */
   const generate = (prompt: string, p: ImageParams, references: Blob[] = []) => {
     const reference = references[0];
-    if (engine === 'builtin') return builtinRun(reference ? 'img2img' : 'txt2img', 'Generating', prompt, p, { references, strength: reference ? p.denoise : undefined });
-    if (reference && core) {
+    if (engine === 'builtin' && !profileFor(p)) return noProfile();
+    if (reference && core && engine !== 'builtin') {
       const sid = activeRef.current;
       void dirFor(sid, prompt).then((dir) => saveMedia(reference, 'Reference', { dir, numbered: true, reuse: true })).catch(() => undefined);
     }
-    const inp = input(prompt, p);
-    return run(reference ? 'img2img' : 'txt2img', 'Generating', { ...metaOf(prompt, p, inp.width, inp.height), denoise: reference ? p.denoise : undefined },
-      (tick, signal) => (reference ? comfy.img2img({ ...inp, signal, onTick: tick }, reference, p.denoise) : comfy.txt2img({ ...inp, signal, onTick: tick })));
+    const r = runSettings(p);
+    const seamless = !!p.seamless;
+    if (p.hires && !reference) {
+      const plan = hiresPlan(r.width, r.height, p.hiresScale ?? 2, machine());
+      const strength = p.hiresStrength ?? 0.35;
+      if (plan.scale <= 1) { setError('This computer doesn’t have the graphics memory for a bigger picture at this size. Turn off Hires fix, or pick a smaller resolution.'); return Promise.resolve(); }
+      const big = runSettings(p, { width: plan.width, height: plan.height });
+      return run('hires', 'Sharper big image', metaFor(prompt, p, big, { denoise: strength, seamless: seamless || undefined, note: `Hires fix ×${plan.scale}${plan.lowered ? ' (lowered to fit this computer)' : ''}` }), async (_t, signal, onStep, note) => {
+        note('Making it at the model’s size');
+        const first = await pass(prompt, p, { seamless }, signal, onStep);
+        const out: PassResult = { items: [], seed: first.seed, generationTimeSec: first.generationTimeSec, dir: first.dir };
+        for (let k = 0; k < first.items.length; k++) {
+          note(first.items.length > 1 ? `Redrawing the details (${k + 1} of ${first.items.length})` : 'Redrawing the details at the bigger size');
+          const enlarged = await resizeBlob(first.items[k].blob, plan.width, plan.height);
+          const second = await pass(prompt, p, { start: enlarged, strength, width: plan.width, height: plan.height, seed: first.seed + k, count: 1, seamless, dir: first.dir }, signal, onStep);
+          out.items.push(...second.items);
+          out.generationTimeSec += second.generationTimeSec;
+        }
+        dropFiles(first.items);
+        return out;
+      });
+    }
+    return run(reference ? 'img2img' : 'txt2img', 'Generating', metaFor(prompt, p, r, { denoise: reference ? p.denoise : undefined, seamless: seamless || undefined }),
+      (_t, signal, onStep) => pass(prompt, p, { references, reference: engine === 'builtin' ? undefined : reference, strength: reference ? p.denoise : undefined, seamless }, signal, onStep));
   };
 
   /** Same prompt, new seeds, nudged from the chosen image (img2img at moderate denoise). */
   const variation = (img: GeneratedImage, p: ImageParams) => {
-    const [w, h] = img.dimensions.split('×').map(Number);
-    if (engine === 'builtin') return builtinRun('variation', 'Making variations', img.prompt, { ...p, seed: null, count: Math.min(p.count, 4), profile: img.profile ?? p.profile }, { reference: img.file ?? img.blob, strength: 0.55, width: w, height: h });
-    const inp = { ...input(img.prompt, { ...p, seed: null, count: Math.min(p.count, 4), checkpoint: img.checkpoint }, { width: w, height: h }) };
-    return run('variation', 'Making variations', { ...metaOf(img.prompt, p, w, h), checkpoint: img.checkpoint, denoise: 0.55 }, (tick, signal) => comfy.img2img({ ...inp, signal, onTick: tick }, img.blob!, 0.55));
+    const { w, h } = sizeOf(img);
+    const q: ImageParams = { ...p, seed: null, count: Math.min(p.count, 4), profile: img.profile ?? p.profile, checkpoint: engine === 'builtin' ? p.checkpoint : img.checkpoint };
+    if (engine === 'builtin' && !profileFor(q)) return noProfile();
+    const r = runSettings(q, { width: w, height: h });
+    return run('variation', 'Making variations', metaFor(img.prompt, q, r, { denoise: 0.55 }), (_t, signal, onStep) => pass(img.prompt, q, { start: sourceOf(img), strength: 0.55, width: w, height: h, seed: null }, signal, onStep));
   };
 
-  const upscale = (img: GeneratedImage, factor: 2 | 4) => {
-    if (engine === 'builtin') return needsComfy('Upscaling');
-    const [w, h] = img.dimensions.split('×').map(Number);
-    return run('upscale', `Upscaling ×${factor}`, { prompt: img.prompt, negativePrompt: img.negativePrompt, steps: img.steps, cfg: img.cfg, dimensions: `${w * factor}×${h * factor}`, checkpoint: img.checkpoint },
-      (tick, signal) => comfy.upscale(img.blob!, factor, signal, tick).then((r) => ({ ...r, seed: img.seed })));
+  /** 0.30: start from this picture with a new prompt (or the same one) and a chosen strength. */
+  const remix = (img: GeneratedImage, prompt: string, p: ImageParams, strength: number) => {
+    const { w, h } = sizeOf(img);
+    const q: ImageParams = { ...p, profile: img.profile ?? p.profile };
+    if (engine === 'builtin' && !profileFor(q)) return noProfile();
+    const r = runSettings(q, { width: w, height: h });
+    return run('img2img', 'Remixing', metaFor(prompt, q, r, { denoise: strength, note: 'Remix of a picture' }), (_t, signal, onStep) => pass(prompt, q, { start: sourceOf(img), strength, width: w, height: h }, signal, onStep));
   };
 
-  const inpaint = (img: GeneratedImage, maskedPng: Blob, prompt: string, p: ImageParams) => {
-    if (engine === 'builtin') return needsComfy('Inpainting');
-    const [w, h] = img.dimensions.split('×').map(Number);
+  /**
+   * Bigger pictures (0.30): an AI upscaler (Real-ESRGAN in Lotus's engine; it makes ×4, and ×2 is
+   * that result made half as big again), or a plain smooth resize, which works everywhere.
+   */
+  const upscale = (img: GeneratedImage, factor: 2 | 4, how: 'photo' | 'drawing' | 'plain' = 'plain') => {
+    const { w, h } = sizeOf(img);
+    const plan = upscalePlan(w, h, factor);
+    if (!plan.ok) { setError(plan.why); return Promise.resolve(); }
+    const label = how === 'plain' ? `Plain ×${factor}` : `AI ×${factor} (${how === 'photo' ? 'photos' : 'drawings'})`;
+    return run('upscale', `Upscaling ×${factor}`, { prompt: img.prompt, negativePrompt: img.negativePrompt, steps: img.steps, cfg: img.cfg, dimensions: `${plan.width}×${plan.height}`, checkpoint: img.checkpoint, profile: img.profile, note: label },
+      async (_t, signal, onStep, note) => {
+        const t0 = Date.now();
+        if (how === 'plain') {
+          const blob = await resizeBlob(img.blob!, plan.width, plan.height);
+          return { items: [{ blob, url: URL.createObjectURL(blob) }], seed: img.seed, generationTimeSec: Math.round((Date.now() - t0) / 100) / 10 };
+        }
+        const slow = slowNote(machine(), 'the AI upscaler');
+        note(slow ? 'AI upscaling on the processor' : 'AI upscaling');
+        const dir = ref.current.find((x) => x.id === activeRef.current)?.dir;
+        const r = await builtinUpscale(img.file ?? img.blob!, how, { signal, dir, name: img.prompt, onNote: note, onStep });
+        if (factor === 4) return { items: [r], seed: img.seed, generationTimeSec: r.sec, dir: r.dir };
+        const blob = await resizeBlob(r.blob, plan.width, plan.height);
+        dropFiles([r]);
+        return { items: [{ blob, url: URL.createObjectURL(blob) }], seed: img.seed, generationTimeSec: r.sec, dir: r.dir };
+      });
+  };
+
+  /**
+   * Paint over and replace part of a picture. Lotus's engine takes a black-and-white mask (white is
+   * redrawn); ComfyUI reads the painted area from the picture's transparency.
+   */
+  const inpaint = (img: GeneratedImage, maskedPng: Blob, prompt: string, p: ImageParams, mask?: Blob, strength = 1) => {
+    const { w, h } = sizeOf(img);
+    if (engine === 'builtin') {
+      const q: ImageParams = { ...p, count: 1, profile: img.profile ?? p.profile };
+      if (!profileFor(q)) return noProfile();
+      if (!mask) { setError('Paint the area to change first.'); return Promise.resolve(); }
+      const r = runSettings(q, { width: w, height: h });
+      return run('inpaint', 'Repainting', metaFor(prompt, q, r, { denoise: strength }), (_t, signal, onStep) => pass(prompt, q, { start: sourceOf(img), mask, strength, width: w, height: h, count: 1 }, signal, onStep));
+    }
     const inp = input(prompt, { ...p, checkpoint: img.checkpoint, count: 1 }, { width: w, height: h });
     return run('inpaint', 'Inpainting', { ...metaOf(prompt, p, w, h), checkpoint: img.checkpoint }, (tick, signal) => comfy.inpaint({ ...inp, signal, onTick: tick }, maskedPng));
   };
 
-  const outpaint = (img: GeneratedImage, pad: { left: number; top: number; right: number; bottom: number }, prompt: string, p: ImageParams) => {
-    if (engine === 'builtin') return needsComfy('Extending the canvas');
-    const [w, h] = img.dimensions.split('×').map(Number);
-    const nw = w + pad.left + pad.right, nh = h + pad.top + pad.bottom;
-    const inp = input(prompt, { ...p, checkpoint: img.checkpoint, count: 1 }, { width: nw, height: nh });
-    return run('outpaint', 'Extending canvas', { ...metaOf(prompt, p, nw, nh), checkpoint: img.checkpoint }, (tick, signal) => comfy.outpaint({ ...inp, signal, onTick: tick }, img.blob!, pad));
+  /** Extend the canvas outward by any share of each side (0.30; ComfyUI got a fixed 25% before). */
+  const outpaint = (img: GeneratedImage, share: Sides, prompt: string, p: ImageParams) => {
+    const { w, h } = sizeOf(img);
+    if (noSides(share)) return Promise.resolve();
+    const plan = extendPlan(w, h, share);
+    const limit = maxMegapixels(machine());
+    if (plan.width * plan.height > limit * 1.5e6) { setError(`${plan.width}×${plan.height} is more than this computer can draw at once (about ${limit} megapixels). Extend less, or extend in two steps and upscale at the end.`); return Promise.resolve(); }
+    if (engine === 'builtin') {
+      const q: ImageParams = { ...p, count: 1, profile: img.profile ?? p.profile };
+      if (!profileFor(q)) return noProfile();
+      const r = runSettings(q, { width: plan.width, height: plan.height });
+      return run('outpaint', 'Extending the canvas', metaFor(prompt, q, r, { note: 'Canvas extended' }), async (_t, signal, onStep) => {
+        const { image, mask } = await extendCanvas(img.blob!, plan.pad, plan.width, plan.height);
+        return pass(prompt, q, { start: image, mask, strength: 1, width: plan.width, height: plan.height, count: 1 }, signal, onStep);
+      });
+    }
+    const inp = input(prompt, { ...p, checkpoint: img.checkpoint, count: 1 }, { width: plan.width, height: plan.height });
+    return run('outpaint', 'Extending canvas', { ...metaOf(prompt, p, plan.width, plan.height), checkpoint: img.checkpoint }, (tick, signal) => comfy.outpaint({ ...inp, signal, onTick: tick }, img.blob!, plan.pad));
   };
+
+  /** 0.30: refine in rounds (loopback). Each round starts from the last result and changes a little more. */
+  const loopback = (img: GeneratedImage, prompt: string, p: ImageParams, rounds: number, startStrength: number, grow: number) => {
+    const { w, h } = sizeOf(img);
+    const q: ImageParams = { ...p, count: 1, profile: img.profile ?? p.profile };
+    if (engine === 'builtin' && !profileFor(q)) return noProfile();
+    const plan = loopbackPlan(rounds, startStrength, grow);
+    const r = runSettings(q, { width: w, height: h });
+    return run('loopback', `Refining in ${plan.length} rounds`, metaFor(prompt, q, r), async (_t, signal, onStep, note) => {
+      let from: Blob | string = sourceOf(img);
+      const out: PassResult = { items: [], seed: img.seed, generationTimeSec: 0 };
+      const baseSeed = q.seed ?? Math.floor(Math.random() * 2 ** 31);
+      for (let i = 0; i < plan.length; i++) {
+        note(`Round ${i + 1} of ${plan.length} (strength ${Math.round(plan[i] * 100)}%)`);
+        const one = await pass(prompt, q, { start: from, strength: plan[i], width: w, height: h, seed: baseSeed + i, count: 1, dir: out.dir }, signal, onStep);
+        out.dir ??= one.dir; out.seed = one.seed; out.generationTimeSec += one.generationTimeSec;
+        out.items.push(...one.items.map((it) => ({ ...it, meta: { denoise: plan[i], seed: one.seed, note: `Round ${i + 1} of ${plan.length}` } })));
+        from = one.items[0].file ?? one.items[0].blob;
+      }
+      return out;
+    });
+  };
+
+  /**
+   * 0.30: compare two settings in a labelled grid. Every picture uses the same seed, so only the
+   * settings differ. The grid comes first, then each picture on its own.
+   */
+  const grid = (prompt: string, p: ImageParams, xAxis: GridAxis, xs: (number | string)[], yAxis: GridAxis | null, ys: (number | string)[], reference?: Blob) => {
+    const plan = gridPlan(xAxis, xs, yAxis, ys, gridLimit(machine()));
+    if ('error' in plan) { setError(plan.error); return Promise.resolve(); }
+    if (!reference && (xAxis === 'denoise' || yAxis === 'denoise')) { setError('Start-picture strength only changes something when a start picture is attached. Add one with + in the prompt box, or pick another setting.'); return Promise.resolve(); }
+    if (engine === 'builtin' && !profileFor(p)) return noProfile();
+    const r = runSettings(p);
+    const seed = p.seed ?? Math.floor(Math.random() * 2 ** 31);
+    const title = `${axisName(xAxis)}${yAxis ? ` × ${axisName(yAxis)}` : ''}`;
+    return run('grid', `Grid: ${title}`, metaFor(prompt, p, r, { note: `Grid: ${title}` }), async (_t, signal, onStep, note) => {
+      const cells: (PassResult['items'][number] & { meta?: Partial<GeneratedImage> })[] = [];
+      const out: PassResult = { items: [], seed, generationTimeSec: 0 };
+      for (let i = 0; i < plan.cells.length; i++) {
+        const c = plan.cells[i];
+        note(`Picture ${i + 1} of ${plan.cells.length}`);
+        const q: ImageParams = { ...p, ...(c.patch as Partial<ImageParams>), count: 1 };
+        const one = await pass(prompt, q, { seed: c.patch.seed !== undefined ? Number(c.patch.seed) : seed, count: 1, reference, strength: reference ? q.denoise : undefined, dir: out.dir }, signal, onStep);
+        out.dir ??= one.dir; out.generationTimeSec += one.generationTimeSec;
+        const label = Object.entries(c.patch).map(([k, v]) => axisLabel(k as GridAxis, v!)).join(' · ');
+        cells.push({ ...one.items[0], meta: { kind: 'txt2img', seed: one.seed, steps: q.steps, cfg: q.cfg, sampler: q.sampler, note: label } });
+      }
+      note('Putting the grid together');
+      const cols = xs.length;
+      const rows = Array.from({ length: Math.ceil(cells.length / cols) }, (_, y) => cells.slice(y * cols, y * cols + cols).map((c) => c.blob));
+      const gridBlob = await composeGrid(rows, xs.map((v) => axisLabel(xAxis, v)), yAxis ? ys.map((v) => axisLabel(yAxis, v)) : []);
+      const [gw, gh] = await imageSize(gridBlob);
+      out.items = [{ blob: gridBlob, url: URL.createObjectURL(gridBlob), meta: { dimensions: `${gw}×${gh}` } }, ...cells];
+      return out;
+    });
+  };
+
+  /** 0.30: one click, the background made see-through (BiRefNet, run inside the app). */
+  const removeBg = (img: GeneratedImage) => run('nobg', 'Removing the background', { prompt: img.prompt, negativePrompt: img.negativePrompt, steps: img.steps, cfg: img.cfg, dimensions: img.dimensions, checkpoint: img.checkpoint, profile: img.profile, note: 'Background removed' },
+    async (_t, signal, _s, note) => {
+      const t0 = Date.now();
+      const blob = img.blob ?? await loadMedia(img.file!);
+      const r = await removeBackground(blob, { signal, onNote: note });
+      return { items: [{ blob: r.blob, url: URL.createObjectURL(r.blob) }], seed: img.seed, generationTimeSec: Math.round((Date.now() - t0) / 100) / 10 };
+    });
+
+  /** 0.30: star or unstar a picture for the gallery. */
+  const toggleFavourite = (sid: string, vid: string) => patch(sid, (s) => ({ ...s, versions: s.versions.map((v) => (v.id === vid ? { ...v, favourite: !v.favourite } : v)) }));
 
   const cancel = useCallback(() => ctrl.current?.abort(), []);
   const stepVersion = (d: -1 | 1) => patch(active.id, (s) => ({ ...s, index: Math.min(s.versions.length - 1, Math.max(0, s.index + d)) }));
   const selectVersion = (i: number) => patch(active.id, (s) => ({ ...s, index: i }));
 
   return { sessions, active, activeId: active.id, setActiveId, current, busy, busyId, label, elapsed, step, error: error ?? saveError, info, comfyUp, engine,
-    newSession, remove, removeVersion, patch, generate, variation, upscale, inpaint, outpaint, cancel, stepVersion, selectVersion, setError };
+    newSession, remove, removeVersion, patch, generate, variation, remix, upscale, inpaint, outpaint, loopback, grid, removeBg, toggleFavourite, cancel, stepVersion, selectVersion, setError };
 }
