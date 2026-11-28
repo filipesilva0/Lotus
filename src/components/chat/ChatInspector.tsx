@@ -9,7 +9,9 @@ import { useHardware } from '../../hardware/monitor';
 import { ChatMessage, ChatSession, ContextItem, LotusSettings, MemoryItem } from '../../types/lotus';
 import { artifactsFrom, contextTokens } from '../../chat/helpers';
 import { InspectorPane, KV, Section, SliderField } from '../common/Pane';
-import { Banner, Btn, Checkbox, IconBtn, Segmented, Stepper, TextInput, cx } from '../common/ui';
+import { Banner, Btn, Checkbox, IconBtn, Segmented, Slider, Stepper, TextInput, cx } from '../common/ui';
+import { chatFit } from '../../lib/builtins';
+import { CONTEXT_STOPS, contextVerdict, contextWords, nearestStop, type FitNumbers } from '../../models/contextFit';
 import { openExternal } from '../../lib/open';
 import { RawExchange } from '../../hooks/useChat';
 import { count } from '../../lib/plural';
@@ -240,6 +242,45 @@ const RethinkSection: React.FC<Pick<Props, 'settings' | 'onSettings'>> = ({ sett
 };
 
 /**
+ * 0.28: the context window ("how much of the conversation the model keeps in mind"). Auto sizes it to
+ * free video memory; choosing a size by hand shows plainly whether it fits next to the model.
+ */
+const ContextControl: React.FC<{ settings: LotusSettings; onSettings: (p: Partial<LotusSettings>) => void; autoCtx: number }> = ({ settings: s, onSettings: set, autoCtx }) => {
+  const [fit, setFit] = useState<FitNumbers | null>(null);
+  const builtin = s.llmBackend === 'builtin';
+  useEffect(() => {
+    setFit(null);
+    if (!builtin || !s.selectedModel) return;
+    let live = true;
+    void chatFit(s.selectedModel).then((f) => { if (live) setFit(f); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [builtin, s.selectedModel]);
+  const idx = Math.max(0, CONTEXT_STOPS.indexOf(nearestStop(s.contextWindow)));
+  const ctx = CONTEXT_STOPS[idx];
+  const v = builtin ? contextVerdict(fit, ctx) : null;
+  return (
+    <div className="mb-4">
+      <div className="flex items-center justify-between gap-2 text-[12px] mb-1.5">
+        <span>Context window</span>
+        <Segmented<'auto' | 'set'> label="Context window" value={s.autoScale ? 'auto' : 'set'} onChange={(m) => set(m === 'auto' ? { autoScale: true } : { autoScale: false, contextWindow: nearestStop(autoCtx || s.contextWindow) })}
+          options={[{ id: 'auto', label: 'Auto' }, { id: 'set', label: 'Choose' }]} />
+      </div>
+      {s.autoScale ? (
+        <p className="text-[12px] text-[var(--color-text-muted)] leading-snug">How much of the chat the model keeps in mind. Lotus sizes it to free video memory: now {contextWords(autoCtx)}.</p>
+      ) : (<>
+        <Slider label="Context window size" value={idx} min={0} max={CONTEXT_STOPS.length - 1} step={1} onChange={(i) => set({ contextWindow: CONTEXT_STOPS[Math.round(i)] })} />
+        <div className="flex justify-between text-[11px] text-[var(--color-text-muted)] tabular-nums -mt-0.5" aria-hidden="true">{CONTEXT_STOPS.map((c) => <span key={c}>{Math.round(c / 1024)}K</span>)}</div>
+        <p className="mt-1.5 text-[12px] tabular-nums">{contextWords(ctx)}</p>
+        {v && <p role="status" className={cx('mt-1 text-[12px] leading-snug flex items-start gap-1.5', v.level === 'no' ? 'text-[var(--c-red)]' : v.level === 'tight' ? 'text-[var(--c-orange)]' : v.level === 'ok' ? 'text-[var(--c-green)]' : 'text-[var(--color-text-muted)]')}>
+          {(v.level === 'no' || v.level === 'tight') && <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden="true" />}<span>{v.text}</span></p>}
+        {!builtin && <p className="mt-1 text-[12px] text-[var(--color-text-muted)] leading-snug">The engine you chose decides what really fits; a size bigger than it allows is cut down there.</p>}
+        {v?.level === 'no' && <button type="button" className="mt-1 text-[12px] font-medium text-[var(--color-accent-vibrant)]" onClick={() => set({ autoScale: true })}>Let Lotus choose</button>}
+      </>)}
+    </div>
+  );
+};
+
+/**
  * 0.11.0: only the knobs people turn. The folded "Advanced" part is gone (system prompt → Assistant → Soul;
  * the raw request view was removed); stop sequences stay, and everything has room to breathe.
  */
@@ -264,14 +305,7 @@ const ParamsTab: React.FC<Pick<Props, 'settings' | 'onSettings'>> = ({ settings:
         <SliderField label="Presence penalty" value={s.presencePenalty} min={0} max={2} step={0.05} onChange={(v) => set({ presencePenalty: v })} format={(v) => v.toFixed(2)} />
       </Section>
       <Section title="Limits">
-        {s.autoScale ? (
-          <div className="mb-4">
-            <div className="flex items-center justify-between text-[12px]"><span>Context window</span><span className="tabular-nums">Auto · {hw.plan.numCtx.toLocaleString()} tokens</span></div>
-            <p className="text-[12px] text-[var(--color-text-muted)] leading-snug mt-0.5">Sized to free video memory. <button type="button" className="text-[var(--color-accent-vibrant)] font-medium" onClick={() => set({ autoScale: false })}>Set it by hand</button></p>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-3 text-[12px] mb-4"><span>Context window</span><Stepper label="Context window" value={s.contextWindow} min={512} max={131072} step={512} onChange={(v) => set({ contextWindow: v })} unit="tokens" /></div>
-        )}
+        <ContextControl settings={s} onSettings={set} autoCtx={hw.plan.numCtx} />
         <div className="flex items-center justify-between gap-3 text-[12px] mb-4"><span>Max reply length</span><Stepper label="Max reply tokens, 0 for no limit" value={s.maxTokens} min={0} max={32768} step={64} onChange={(v) => set({ maxTokens: v })} unit="tokens" /></div>
         <div className="flex items-center justify-between gap-3 text-[12px]">
           <span>Seed</span>

@@ -26,7 +26,12 @@ import { readGgufInfo } from './gguf';
 import { gpuMemory } from '../hardware';
 import { SttServers } from './sttServer';
 import { GSV_KEY, installGsv, type GsvInstallDeps, type GsvSaved } from './gsvInstall';
-import { entryById, parseCustomSource, pickGguf, profileForEntry, quantFolder, type LibEntry, type ModelKind } from '../../../src/models/library';
+import { entryById, hfRepoOf, listQuants, parseCustomSource, pickGguf, profileForEntry, quantFolder, suggestQuant, type LibEntry, type ModelKind, type QuantOption } from '../../../src/models/library';
+
+/** Every size of a Hugging Face GGUF model (0.28, hf_inspect). */
+export interface HfInspect { repo: string; quants: QuantOption[]; mmprojBytes: number; vision: boolean; licence?: string; suggested?: string; noGguf: boolean; safetensors: boolean }
+/** One Hugging Face search result (0.28, hf_search). */
+export interface HfHit { repo: string; downloads: number; likes: number; vision: boolean; code: boolean }
 import { sdcppHasVideo, sdcppVideoArgs, videoStepTotals, type VideoAttempt, type VideoFamily, type VideoFiles, type VideoRun } from '../../../src/models/videoModels';
 import { freemem } from 'node:os';
 import { missingFor, sdcppArgs, sdcppStepReader, sizeFor, type ImageFolder, type Slot, type ImageProfile, type LoraUse, type SdRun } from '../../../src/models/imageProfiles';
@@ -467,6 +472,54 @@ export class Builtins {
     if (!r.ok) throw new DownloadError(`Hugging Face answered HTTP ${r.status} for ${repo}.`);
     const j = (await r.json()) as { path?: string; size?: number; type?: string }[];
     return (Array.isArray(j) ? j : []).filter((x) => x.path).map((x) => (x.type === 'directory' ? { path: String(x.path), dir: true } : { path: String(x.path), size: Number(x.size) || undefined }));
+  }
+
+  /**
+   * 0.28: every size of a Hugging Face GGUF model, before anything is downloaded (Models → Choose a size).
+   * `source` is anything people paste: owner/model, hf.co/…, the model's page or a file's page.
+   */
+  async inspectHf(source: string, signal: AbortSignal = AbortSignal.timeout(20_000)): Promise<HfInspect> {
+    const ref = hfRepoOf(source);
+    if (!ref) throw new DownloadError('Paste a Hugging Face model: its page link, or owner/model.');
+    const base = this.d.hfBase ?? 'https://huggingface.co';
+    const f = this.d.fetch ?? fetch;
+    const headers = { 'user-agent': 'Lotus (local AI studio)' };
+    let r: Response;
+    try { r = await f(`${base}/api/models/${ref.repo}/tree/main?recursive=true`, { headers, signal }); }
+    catch { throw new DownloadError('Couldn\'t reach Hugging Face. Check the internet connection and try again.'); }
+    if (r.status === 404 || r.status === 401) throw new DownloadError(`Hugging Face has no public model called ${ref.repo}. Check the name (owner/model).`);
+    if (!r.ok) throw new DownloadError(`Hugging Face answered HTTP ${r.status} for ${ref.repo}.`);
+    const raw = (await r.json()) as { path?: string; size?: number; type?: string; lfs?: { size?: number } }[];
+    const files = (Array.isArray(raw) ? raw : []).filter((x) => x.path && x.type !== 'directory').map((x) => ({ path: String(x.path), size: Number(x.lfs?.size ?? x.size) || 0 }));
+    const { quants, mmprojBytes } = listQuants(files);
+    let licence: string | undefined, tags: string[] = [];
+    try {
+      const m = await f(`${base}/api/models/${ref.repo}`, { headers, signal });
+      if (m.ok) { const j = (await m.json()) as { tags?: string[]; cardData?: { license?: string } }; tags = Array.isArray(j.tags) ? j.tags.map(String) : []; licence = j.cardData?.license ?? tags.find((x) => x.startsWith('license:'))?.slice(8); }
+    } catch { /* the sizes are what matters */ }
+    const machine = await this.machine().catch(() => null);
+    const safetensors = !quants.length && files.some((x) => /\.safetensors$/i.test(x.path));
+    return { repo: ref.repo, quants, mmprojBytes, vision: mmprojBytes > 0, licence, suggested: ref.quant && quants.some((q) => q.quant === ref.quant) ? ref.quant : suggestQuant(quants, mmprojBytes, machine), noGguf: !quants.length, safetensors };
+  }
+
+  /** 0.28: GGUF models on Hugging Face matching a search, most downloaded first. */
+  async searchHf(q: string, signal: AbortSignal = AbortSignal.timeout(20_000)): Promise<HfHit[]> {
+    const query = q.trim().slice(0, 100);
+    if (!query) return [];
+    const base = this.d.hfBase ?? 'https://huggingface.co';
+    const f = this.d.fetch ?? fetch;
+    let r: Response;
+    try { r = await f(`${base}/api/models?search=${encodeURIComponent(query)}&filter=gguf&sort=downloads&direction=-1&limit=24`, { headers: { 'user-agent': 'Lotus (local AI studio)' }, signal }); }
+    catch { throw new DownloadError('Couldn\'t reach Hugging Face. Check the internet connection and try again.'); }
+    if (!r.ok) throw new DownloadError(`Hugging Face search answered HTTP ${r.status}.`);
+    const j = (await r.json()) as { id?: string; modelId?: string; downloads?: number; likes?: number; tags?: string[]; pipeline_tag?: string }[];
+    return (Array.isArray(j) ? j : []).filter((x) => x.id || x.modelId).map((x) => {
+      const repo = String(x.id ?? x.modelId);
+      const tags = Array.isArray(x.tags) ? x.tags.map(String) : [];
+      return { repo, downloads: Number(x.downloads) || 0, likes: Number(x.likes) || 0,
+        vision: x.pipeline_tag === 'image-text-to-text' || tags.some((t) => /^(vision|multimodal|image-text-to-text)$/i.test(t)),
+        code: /cod(e|er|ing)|devstral|starcoder/i.test(repo) || tags.includes('code') };
+    });
   }
 
   private async fetchGguf(job: Job, signal: AbortSignal, repo: string, quant: string, mmproj: string | undefined, folder: string) {

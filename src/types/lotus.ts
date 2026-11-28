@@ -138,6 +138,9 @@ export type Appearance = 'auto' | 'light' | 'dark';
 export type FontFamily = 'jakarta' | 'inter' | 'outfit' | 'mono';
 export type FontSize = 'sm' | 'md' | 'lg';
 
+/** 0.28: an OpenAI-style cloud service (services/cloud.ts). */
+export interface CloudProvider { id: string; name: string; url: string; keys?: string; custom?: boolean }
+
 export interface LotusSettings {
   /** 'auto' follows Windows' light/dark setting live. Replaces the old `darkMode` boolean (migrated on load). */
   appearance: Appearance;
@@ -233,6 +236,12 @@ export interface LotusSettings {
   browserUse?: boolean;
   /** 0.25: how replies are written unless a chat picks its own style. */
   replyStyle?: ReplyStyle;
+  /** 0.28: model presets (chat/presets.ts): a model with its settings and personality under one name. */
+  modelPresets?: import('../chat/presets').ModelPreset[];
+  /** 0.28: the preset picked last ('' or missing = none). */
+  activePresetId?: string;
+  /** 0.28: OpenAI-style cloud services you added (Settings → Models). Their keys live with the engine keys. */
+  cloudProviders?: CloudProvider[];
   /** 0.25: personalities you made (the ready-made ones live in chat/personalities.ts). */
   personalities?: Personality[];
   /** 0.25: personality for new chats ('' = none). */

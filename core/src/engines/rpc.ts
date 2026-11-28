@@ -7,6 +7,8 @@
 //   models_installed                            → { models, imageFiles, modelsDir }
 //   models_install { id }                       → { jobId }     (a catalog entry, src/models/library.ts)
 //   models_install_custom { source, kind, folder?, title? } → { jobId }
+//   hf_inspect { source }                       → HfInspect   (0.28: every size of a GGUF repo, with the one to suggest)
+//   hf_search { q }                             → HfHit[]     (0.28: GGUF models on Hugging Face)
 //   models_remove { id } · image_file_remove { folder, file }
 //   job_cancel { jobId }
 //   chat_ensure { model, ctx? }                 → { url }       (starts llama-server with that model)
@@ -127,6 +129,9 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
       const folder = str(a.folder) as ImageFolder;
       return { found: true, value: { jobId: b.installCustom({ source: str(a.source), kind, folder: FOLDERS.includes(folder) ? folder : undefined, title: str(a.title) || undefined }) } };
     }
+    // 0.28: every size of a Hugging Face model before downloading, and searching Hugging Face.
+    case 'hf_inspect': return { found: true, value: await b.inspectHf(str(a.source)) };
+    case 'hf_search': return { found: true, value: await b.searchHf(str(a.q)) };
     case 'models_remove': return { found: true, value: b.removeModel(str(a.id)) };
     case 'image_file_remove': return { found: true, value: b.removeImageFile(str(a.folder) as ImageFolder, str(a.file)) };
     case 'job_cancel': return { found: true, value: b.cancel(str(a.jobId)) };

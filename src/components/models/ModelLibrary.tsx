@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Download, FolderOpen, HardDrive, Link2, Trash2, X } from 'lucide-react';
+import { Check, Download, Eye, FolderOpen, HardDrive, Layers, Link2, Search, Trash2, X } from 'lucide-react';
+import { SizePicker } from './SizePicker';
+import { rpc } from '../../lib/core';
 import { Banner, Btn, Card, cx } from '../common/ui';
 import { confirmAlert } from '../common/Alerts';
 import { Tip } from '../common/Tip';
 import { cancelJob, fmtSize, installCustomModel, installEngine, installModel, jobFor, removeEngine, removeModel, useBuiltins, type BuiltinId, type Job } from '../../lib/builtins';
-import { availableOn, picksFor, CLASS_LABEL, fitOf, FIT_LABEL, KIND_LABEL, LIBRARY, LICENCE_BADGE, licenceUse, machineClass, type Fit, type LibEntry, type ModelKind } from '../../models/library';
+import { availableOn, entryMatches, hfRepoOf, MODEL_FILTER_LABEL, type ModelFilter, picksFor, CLASS_LABEL, fitOf, FIT_LABEL, KIND_LABEL, LIBRARY, LICENCE_BADGE, licenceUse, machineClass, type Fit, type LibEntry, type ModelKind } from '../../models/library';
 import type { ImageFolder } from '../../models/imageProfiles';
 import { ollamaClient, type OllamaModel } from '../../services/ollamaService';
 import { voicebox } from '../../services/voicebox';
@@ -54,6 +56,9 @@ export const ModelLibrary: React.FC<{
 }> = ({ kind, q, settings, ollamaUp, voiceboxUp, pullOllama, pulling }) => {
   const b = useBuiltins();
   const [onlyFits, setOnlyFits] = useState(true);
+  // 0.28: what the model is good at (catalog tags), and the size picker for any Hugging Face model.
+  const [filters, setFilters] = useState<ModelFilter[]>([]);
+  const [picker, setPicker] = useState<{ source: string; title?: string; installed?: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ollama, setOllama] = useState<OllamaModel[]>([]);
   const [vbModels, setVbModels] = useState<{ model_name: string; display_name: string; hf_repo_id?: string | null; downloaded?: boolean }[]>([]);
@@ -113,9 +118,10 @@ export const ModelLibrary: React.FC<{
     if (!availableOn(e, engineFor(e.kind, settings))) return false;
     if (needle && !`${e.title} ${e.maker} ${e.tags.join(' ')} ${KIND_LABEL[e.kind]}`.toLowerCase().includes(needle)) return false;
     if (onlyFits && b.machine && fitOf(e, vram, unified, ram) === 'too-big') return false;
+    if (filters.length && !filters.every((f) => entryMatches(e, f))) return false;
     return true;
   }).map((e, i) => ({ e, i })).sort((a, z) => rankOf(a.e) - rankOf(z.e) || a.i - z.i).map((x) => x.e),
-  [kind, settings.llmBackend, settings.imageEngine, settings.voiceEngine, needle, onlyFits, b.machine]); // eslint-disable-line react-hooks/exhaustive-deps
+  [kind, settings.llmBackend, settings.imageEngine, settings.voiceEngine, needle, onlyFits, filters, b.machine]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const installed = b.models.filter((m) => (kind === 'all' || m.kind === kind) && (!needle || m.title.toLowerCase().includes(needle)));
   const running = b.jobs.filter((j) => j.state === 'running');
@@ -129,7 +135,6 @@ export const ModelLibrary: React.FC<{
           {b.machine ? (b.machine.gpu === 'none' ? `No graphics card found: models run on the processor${b.machine.ramGb ? ` · ${Math.round(b.machine.ramGb)} GB memory` : ''}` : `${b.machine.gpuName}${b.machine.vramGb ? ` · ${b.machine.vramGb} GB ${b.machine.unified ? 'shared memory' : 'video memory'}` : ''}`) : 'Reading this computer…'}
           {b.machine && <span className="text-[var(--color-text-muted)]">· Suggestions for: {CLASS_LABEL[machineClass(b.machine)]}</span>}
           <Tip label="Video memory" text="VRAM: the graphics card's own memory. A model runs fastest when it fits in it." /></span>
-        <label className="inline-flex items-center gap-2 text-[13px]"><input type="checkbox" checked={onlyFits} onChange={(e) => setOnlyFits(e.target.checked)} />Only Models That Fit</label>
         <div className="flex-1" />
         {b.modelsDir && <Btn size="sm" variant="ghost" icon={<FolderOpen className="w-3.5 h-3.5" />} onClick={() => void revealPath(b.modelsDir).catch(() => undefined)}>Show Models Folder</Btn>}
       </div>
@@ -164,7 +169,13 @@ export const ModelLibrary: React.FC<{
 
       <section>
         <h2 className="text-[13px] font-semibold mb-2">Get Models</h2>
-        {!entries.length && <p className="text-[13px] text-[var(--color-text-muted)]">{onlyFits ? 'Nothing here fits this computer. Untick "Only Models That Fit" to see everything.' : 'Nothing matches.'}</p>}
+        <div className="flex flex-wrap gap-1.5 mb-3" role="group" aria-label="Show only">
+          <Chip on={onlyFits} onClick={() => setOnlyFits(!onlyFits)}>Fits my PC</Chip>
+          {(kind === 'all' || kind === 'chat') && (Object.keys(MODEL_FILTER_LABEL) as ModelFilter[]).map((f) => (
+            <Chip key={f} on={filters.includes(f)} onClick={() => setFilters((l) => (l.includes(f) ? l.filter((x) => x !== f) : [...l, f]))}>{MODEL_FILTER_LABEL[f]}</Chip>
+          ))}
+        </div>
+        {!entries.length && <p className="text-[13px] text-[var(--color-text-muted)]">{filters.length ? 'No model in the list matches all of these. Turn one off, or search Hugging Face below.' : onlyFits ? 'Nothing here fits this computer. Turn off "Fits my PC" to see everything.' : 'Nothing matches.'}</p>}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
           {entries.map((e) => {
             const eng = engineFor(e.kind, settings);
@@ -187,12 +198,15 @@ export const ModelLibrary: React.FC<{
                 <p className="mt-2 text-[12px] tabular-nums">
                   {e.diskGb >= 1 ? `${e.diskGb} GB` : `${Math.round(e.diskGb * 1000)} MB`}
                   {e.image ? ` · includes its ${e.image.files.vae ? 'VAE' : ''}${e.image.files.llm ? ' and text encoder' : ''}` : ''}
+                  {e.vramGb > 0.5 && ` · needs about ${e.vramGb} GB`}
                   {fit && <span className={cx('ml-2 font-medium', fit === 'fits' ? 'text-[var(--c-green)]' : fit === 'tight' ? 'text-[var(--c-orange)]' : 'text-[var(--color-text-muted)]')}>{FIT_LABEL[fit]}</span>}
                 </p>
                 <div className="mt-2.5 flex items-center gap-2 min-w-0">
                   {have ? <span className="inline-flex items-center gap-1 text-[12px] text-[var(--c-green)] font-medium"><Check className="w-3.5 h-3.5" />Installed</span>
                     : busy && job ? <div className="flex-1 min-w-0"><Progress job={job} onCancel={() => void cancelJob(job.id)} /></div>
                     : <Btn size="sm" variant="primary" loading={busy} disabled={offline} icon={<Download className="w-3 h-3" />} onClick={() => void get(e)}>Get</Btn>}
+                  {/* 0.28: every other size of this model, with whether each fits this PC. */}
+                  {eng === 'builtin' && e.builtin?.gguf && !busy && <Btn size="sm" variant="ghost" icon={<Layers className="w-3 h-3" />} disabled={offline} onClick={() => setPicker({ source: e.builtin!.gguf!.repo, title: e.title, installed: have ? [e.builtin!.gguf!.quant] : [] })}>Sizes</Btn>}
                   <span className="ml-auto shrink-0 text-[12px] text-[var(--color-text-muted)]">{ENGINE_LABEL[eng]}</span>
                 </div>
               </Card>
@@ -201,8 +215,62 @@ export const ModelLibrary: React.FC<{
         </div>
       </section>
 
-      <AddByLink kind={kind} onError={setError} available={b.available} />
+      {(kind === 'all' || kind === 'chat') && settings.llmBackend === 'builtin' && b.available && <HfSearch q={q} filters={filters} onPick={(repo) => setPicker({ source: repo })} />}
+
+      <AddByLink kind={kind} onError={setError} available={b.available} onSizes={(source) => setPicker({ source })} />
+      <SizePicker source={picker?.source ?? null} title={picker?.title} installedQuants={picker?.installed} onClose={() => setPicker(null)} />
     </div>
+  );
+};
+
+const Chip: React.FC<{ on: boolean; onClick: () => void; children: React.ReactNode }> = ({ on, onClick, children }) => (
+  <button type="button" aria-pressed={on} onClick={onClick}
+    className={cx('h-7 px-2.5 rounded-full text-[12px] inline-flex items-center gap-1', on ? 'bg-[var(--color-accent-pastel)] text-[var(--color-accent-vibrant)] font-medium' : 'bg-[var(--hover)] hover:bg-[var(--pressed)] text-[var(--color-text-main)]')}>
+    {on && <Check className="w-3 h-3" aria-hidden="true" />}{children}
+  </button>
+);
+
+interface HfHit { repo: string; downloads: number; likes: number; vision: boolean; code: boolean }
+const fmtCount = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
+
+/** 0.28: GGUF models on Hugging Face, for anything the list doesn't have. Searches only when asked. */
+const HfSearch: React.FC<{ q: string; filters: ModelFilter[]; onPick: (repo: string) => void }> = ({ q, filters, onPick }) => {
+  const [text, setText] = useState(q);
+  const [hits, setHits] = useState<HfHit[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { if (q.trim()) setText(q); }, [q]);
+  const run = async () => {
+    if (!text.trim()) return;
+    setBusy(true); setErr(null);
+    try { setHits(await rpc<HfHit[]>('hf_search', { q: text.trim() })); } catch (e) { setErr((e as Error).message); setHits(null); } finally { setBusy(false); }
+  };
+  const shown = (hits ?? []).filter((h) => (!filters.includes('vision') || h.vision) && (!filters.includes('code') || h.code));
+  const sel = 'h-8 px-2 rounded-[6px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] text-[13px] text-[var(--color-text-main)]';
+  return (
+    <section aria-label="Search Hugging Face">
+      <h2 className="text-[13px] font-semibold mb-1">Search Hugging Face</h2>
+      <p className="text-[12px] text-[var(--color-text-muted)] mb-2">Thousands more chat models made for local apps (GGUF). Pick one to see its sizes and which fit this PC.</p>
+      <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void run(); }}>
+        <span className="relative flex-1 min-w-[260px]"><Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
+          <input value={text} onChange={(e) => setText(e.target.value)} aria-label="Search Hugging Face" placeholder="e.g. qwen coder, mistral, llama 8b" className={cx(sel, 'w-full pl-8')} /></span>
+        <Btn type="submit" loading={busy} disabled={!text.trim()}>Search</Btn>
+      </form>
+      {err && <Banner tone="error" className="mt-2">{err}</Banner>}
+      {hits && !shown.length && <p className="mt-2 text-[13px] text-[var(--color-text-muted)]">Nothing found{filters.length ? ' with these filters' : ''}. Try fewer words.</p>}
+      {shown.length > 0 && (
+        <ul className="mt-2 divide-y divide-[var(--sep)] rounded-[10px] border border-[var(--sep)]">
+          {shown.map((h) => (
+            <li key={h.repo} className="flex items-center gap-3 px-3 py-2">
+              <span className="flex-1 min-w-0"><span className="block text-[13px] font-medium truncate">{h.repo.split('/')[1]}</span>
+                <span className="block text-[12px] text-[var(--color-text-muted)] truncate">{h.repo.split('/')[0]} · {fmtCount(h.downloads)} downloads{h.likes ? ` · ${fmtCount(h.likes)} likes` : ''}</span></span>
+              {h.vision && <span className="tip shrink-0 text-[var(--color-text-muted)]" data-tip="Can see images"><Eye className="w-3.5 h-3.5" aria-label="Can see images" /></span>}
+              <Btn size="sm" icon={<Layers className="w-3 h-3" />} onClick={() => onPick(h.repo)}>Choose Size</Btn>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 };
 
@@ -244,14 +312,18 @@ export const EnginesRow: React.FC<{ kind: KindFilter; settings: LotusSettings }>
 const FOLDER_LABEL: Record<ImageFolder, string> = { checkpoints: 'Checkpoint', diffusion_models: 'Diffusion model', text_encoders: 'Text encoder', vae: 'VAE', loras: 'LoRA' };
 
 /** Any other model: a Hugging Face GGUF repo, or a link to one file. */
-const AddByLink: React.FC<{ kind: KindFilter; onError: (m: string | null) => void; available: boolean }> = ({ kind, onError, available }) => {
+const AddByLink: React.FC<{ kind: KindFilter; onError: (m: string | null) => void; available: boolean; onSizes: (source: string) => void }> = ({ kind, onError, available, onSizes }) => {
   const [source, setSource] = useState('');
   const [k, setK] = useState<ModelKind>(kind === 'all' ? 'chat' : kind);
   const [folder, setFolder] = useState<ImageFolder>('checkpoints');
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (kind !== 'all') setK(kind); }, [kind]);
   if (!available) return null;
+  // 0.28: a Hugging Face model (its link or owner/model) opens the size picker, unless a size was given.
+  const hf = k === 'chat' ? hfRepoOf(source) : null;
+  const pickSize = !!hf && !hf.file && !hf.quant && !/\.(gguf|safetensors|onnx)(\?|$)/i.test(source.trim());
   const add = async () => {
+    if (pickSize) { onSizes(source.trim()); return; }
     setBusy(true); onError(null);
     try { await installCustomModel({ source: source.trim(), kind: k, folder: k === 'image' ? folder : undefined }); setSource(''); }
     catch (e) { onError((e as Error).message); } finally { setBusy(false); }
@@ -260,17 +332,17 @@ const AddByLink: React.FC<{ kind: KindFilter; onError: (m: string | null) => voi
   return (
     <section>
       <h2 className="text-[13px] font-semibold mb-1">Add Any Model</h2>
-      <p className="text-[12px] text-[var(--color-text-muted)] mb-2">Paste a Hugging Face model name (owner/model, or owner/model:Q5_K_M for another size) or a link to a .gguf, .safetensors or .onnx file. It goes into Lotus Studio/Models.</p>
+      <p className="text-[12px] text-[var(--color-text-muted)] mb-2">Paste any Hugging Face link or model name (owner/model): Lotus finds its files and shows the sizes. A link to one .gguf, .safetensors or .onnx file downloads just that file. It goes into Lotus Studio/Models.</p>
       <div className="flex flex-wrap gap-2">
         <span className="relative flex-1 min-w-[260px]"><Link2 className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
-          <input value={source} onChange={(e) => setSource(e.target.value)} aria-label="Model name or link" placeholder="unsloth/Qwen3-14B-GGUF or https://…/model.safetensors" className={cx(sel, 'w-full pl-8')} /></span>
+          <input value={source} onChange={(e) => setSource(e.target.value)} aria-label="Model name or link" placeholder="https://huggingface.co/unsloth/Qwen3-14B-GGUF or owner/model" className={cx(sel, 'w-full pl-8')} /></span>
         <select aria-label="Kind of model" className={sel} value={k} onChange={(e) => setK(e.target.value as ModelKind)}>
           {(['chat', 'image', 'voice', 'dictation'] as ModelKind[]).map((x) => <option key={x} value={x}>{KIND_LABEL[x]}</option>)}
         </select>
         {k === 'image' && <select aria-label="What the file is" className={sel} value={folder} onChange={(e) => setFolder(e.target.value as ImageFolder)}>
           {(Object.keys(FOLDER_LABEL) as ImageFolder[]).map((f) => <option key={f} value={f}>{FOLDER_LABEL[f]}</option>)}
         </select>}
-        <Btn variant="primary" loading={busy} disabled={!source.trim()} icon={<Download className="w-3.5 h-3.5" />} onClick={() => void add()}>Download</Btn>
+        <Btn variant="primary" loading={busy} disabled={!source.trim()} icon={pickSize ? <Layers className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />} onClick={() => void add()}>{pickSize ? 'Choose Size' : 'Download'}</Btn>
       </div>
     </section>
   );

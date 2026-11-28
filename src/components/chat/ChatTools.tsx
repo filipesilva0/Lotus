@@ -1,7 +1,11 @@
 // 0.25: the Chat page's extra tray tools: Style (personality and reply style for this chat), Export,
-// and the sign that shows which rules files this chat follows.
+// and the sign that shows which rules files this chat follows. 0.28: Presets, and the cloud note.
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Download, FileCode2, Palette, ScrollText } from 'lucide-react';
+import { Check, Cloud, Download, FileCode2, Layers, Palette, Plus, ScrollText } from 'lucide-react';
+import type { ModelPreset } from '../../chat/presets';
+import { PRESET_IDEAS } from '../../chat/presets';
+import type { ThinkLevel } from '../../chat/thinkLevel';
+import { prettyModelName } from '../../models/names';
 import type { Personality, ReplyStyle } from '../../types/lotus';
 import { REPLY_STYLES, replyStyleLabel } from '../../chat/replyStyle';
 import { EXPORT_FORMATS, type ExportFormat } from '../../chat/exportChat';
@@ -137,3 +141,48 @@ export const RulesEditor: React.FC<{
     </Modal>
   );
 };
+
+/**
+ * 0.28: presets. Pick one to switch model, settings and personality together; save what is chosen now
+ * as a new one. Cloud presets carry a cloud mark, since their messages leave this PC.
+ */
+export const PresetMenu: React.FC<{
+  presets: ModelPreset[]; activeId: string; where: (p: ModelPreset) => string;
+  onPick: (p: ModelPreset) => void; onSave: (name: string, idea?: { temperature: number; thinkLevel: ThinkLevel }) => void; onManage: () => void;
+}> = ({ presets, activeId, where, onPick, onSave, onManage }) => {
+  const [name, setName] = useState('');
+  const active = presets.find((p) => p.id === activeId);
+  const unused = PRESET_IDEAS.filter((i) => !presets.some((p) => p.name.toLowerCase() === i.name.toLowerCase()));
+  return (
+    <TrayMenu icon={<Layers className="w-4 h-4" />} label={active?.name ?? 'Preset'} active={!!active} width={320}
+      tip="Presets: a model with its settings and personality under one name">
+      {(close) => (<>
+        <Heading>Presets</Heading>
+        {!presets.length && <p className="px-2.5 pb-1.5 text-[12px] text-[var(--color-text-muted)] leading-snug">None yet. Save what is chosen now (model, thinking, temperature, memory size and personality) under a name.</p>}
+        {presets.map((p) => <Item key={p.id} on={p.id === activeId} title={p.name} hint={`${prettyModelName(p.model) || 'No model'} · ${where(p)}`}
+          icon={p.id === activeId ? undefined : where(p).startsWith('Cloud') ? <Cloud className="w-3.5 h-3.5 text-[var(--c-orange)]" aria-label="Cloud" /> : undefined}
+          onClick={() => { onPick(p); close(); }} />)}
+        <div role="separator" className="my-1 mx-2 h-px bg-[var(--sep)]" />
+        <Heading>Save as a preset</Heading>
+        <form className="px-2.5 pb-1.5 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { onSave(name); setName(''); close(); } }}>
+          <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Preset name" placeholder="Name, e.g. Fast coder" maxLength={40}
+            className="flex-1 min-w-0 h-7 px-2 rounded-[6px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] text-[13px] focus:outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]" />
+          <Btn size="sm" variant="primary" type="submit" disabled={!name.trim()}>Save</Btn>
+        </form>
+        {unused.length > 0 && <p className="px-2.5 pb-1 text-[12px] text-[var(--color-text-muted)]">Or start from an idea, with the model chosen now:</p>}
+        {unused.slice(0, 3).map((i) => <Item key={i.name} title={i.name} hint={i.hint} icon={<Plus className="w-3.5 h-3.5 text-[var(--color-text-muted)]" />} onClick={() => { onSave(i.name, { temperature: i.temperature, thinkLevel: i.thinkLevel }); close(); }} />)}
+        <div role="separator" className="my-1 mx-2 h-px bg-[var(--sep)]" />
+        <button type="button" onClick={() => { close(); onManage(); }} className="w-full px-2.5 py-1.5 rounded-[6px] text-left text-[13px] hover:bg-[var(--hover)]">Rename or delete presets…</button>
+      </>)}
+    </TrayMenu>
+  );
+};
+
+/** 0.28: says plainly, above the message box, that messages go to a cloud service. */
+export const LeavesPcNote: React.FC<{ service: string; onLocal: () => void }> = ({ service, onLocal }) => (
+  <p role="note" className="mb-2 px-1 flex items-center gap-1.5 text-[12px] text-[var(--c-orange)]">
+    <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+    <span className="text-[var(--color-text-main)]">Messages in this chat go to <span className="font-medium">{service}</span>, outside this PC.</span>
+    <button type="button" className="font-medium text-[var(--color-accent-vibrant)] hover:underline" onClick={onLocal}>Use this PC instead</button>
+  </p>
+);
