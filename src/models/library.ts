@@ -603,9 +603,10 @@ export type CustomSource =
 export function parseCustomSource(raw: string): CustomSource | null {
   const s = raw.trim();
   if (!s) return null;
-  const repo = /^(?:https?:\/\/huggingface\.co\/)?([A-Za-z0-9][\w.-]*\/[\w.-]+?)(?::([A-Za-z0-9_]+))?\/?$/.exec(s);
-  if (repo && !/\.(gguf|safetensors|ckpt|pt|bin|onnx)$/i.test(repo[1]) && !/^https?:\/\/(?!huggingface\.co)/i.test(s)) {
-    return { type: 'hf-gguf', repo: repo[1], quant: (repo[2] ?? 'Q4_K_M').toUpperCase() };
+  // 0.28: any way of naming a Hugging Face model (hf.co/…, the model's page, its /tree/ page) is a GGUF repo.
+  const hf = hfRepoOf(s);
+  if (hf && !hf.file && !/\.(gguf|safetensors|ckpt|pt|pth|bin|onnx)$/i.test(s.replace(/[?#].*$/, ''))) {
+    return { type: 'hf-gguf', repo: hf.repo, quant: hf.quant ?? 'Q4_K_M' };
   }
   let u: URL;
   try { u = new URL(s); } catch { return null; }
@@ -662,3 +663,137 @@ export const estimateVram = (billions: number, bpw: number) => Math.round((billi
 /** Billions of parameters from Ollama's "8.2B" / "600M". */
 export const paramsOf = (sizeStr?: string) => { const m = /([\d.]+)\s*([BM])/i.exec(sizeStr ?? ''); return m ? parseFloat(m[1]) * (m[2].toUpperCase() === 'M' ? 0.001 : 1) : 0; };
 export const fmtGB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+// ── Model sizes on Hugging Face (0.28.0, Model control centre) ─────────────
+//
+// One GGUF repo usually holds the same model in several sizes ("quantisations"): Q4_K_M is a quarter
+// of the original size, Q8_0 about half, F16 the original. Smaller files load on smaller computers but
+// answer a little worse. These helpers read a repo's file list into one row per size, say in plain
+// words how good each one is, and how well it fits this computer, before anything is downloaded.
+
+/**
+ * Reads any way of naming a Hugging Face model: owner/model, owner/model:Q5_K_M, hf.co/owner/model,
+ * https://huggingface.co/owner/model (also its /tree/… or /blob/…/file.gguf pages). Null for anything
+ * that isn't a Hugging Face model.
+ */
+export function hfRepoOf(raw: string): { repo: string; quant?: string; file?: string } | null {
+  let s = raw.trim().replace(/^["'<]+|["'>]+$/g, '');
+  if (!s) return null;
+  s = s.replace(/^(?:https?:\/\/)?(?:www\.)?(?:huggingface\.co|hf\.co)\//i, '');
+  if (/^[a-z]+:\/\//i.test(s)) return null; // another website
+  s = s.replace(/[?#].*$/, '');
+  const parts = s.split('/').filter(Boolean);
+  if (parts.length < 2) return null;
+  const [owner, nameRaw, ...rest] = parts;
+  let name = nameRaw;
+  let quant: string | undefined;
+  const colon = /^(.+?):([A-Za-z0-9_-]+)$/.exec(name);
+  if (colon) { name = colon[1]; quant = colon[2].toUpperCase(); }
+  if (!/^[A-Za-z0-9][\w.-]*$/.test(owner) || !/^[\w.-]+$/.test(name)) return null;
+  if (/^(models|datasets|spaces|api)$/i.test(owner)) return null;
+  if (/\.(gguf|safetensors|ckpt|pt|pth|bin|onnx)$/i.test(name)) return null;
+  let file: string | undefined;
+  if (rest.length >= 2 && /^(blob|resolve|tree)$/i.test(rest[0])) {
+    const path = rest.slice(2).map((x) => decodeURIComponent(x)).join('/');
+    if (/\.gguf$/i.test(path)) { file = path; quant = quant ?? quantOf(path); }
+  }
+  return { repo: `${owner}/${name}`, ...(quant ? { quant } : {}), ...(file ? { file } : {}) };
+}
+
+/** The size tag in a GGUF file name ("…-Q4_K_M.gguf", "…-UD-IQ2_XXS-00001-of-00002.gguf"), upper case. */
+export function quantOf(path: string): string | undefined {
+  const base = path.split('/').pop() ?? path;
+  const m = /[-_.](?:UD-)?((?:I?Q\d(?:_[A-Z0-9]+)*)|BF16|F16|F32|MXFP4(?:_MOE)?)(?:-\d{5}-of-\d{5})?\.gguf$/i.exec(base);
+  if (m) return m[1].toUpperCase();
+  // Split models in a folder named for the size (Q4_K_M/model-00001-of-00003.gguf).
+  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')).split('/').pop() ?? '' : '';
+  const d = /^(?:UD-)?((?:I?Q\d(?:_[A-Z0-9]+)*)|BF16|F16|F32|MXFP4)$/i.exec(dir);
+  return d ? d[1].toUpperCase() : undefined;
+}
+
+export interface QuantOption {
+  quant: string;
+  /** Every file of this size (all parts of a split model), in bytes. */
+  bytes: number;
+  parts: number;
+}
+
+/** One row per size in a GGUF repo's file list (from the tree API, recursive), smallest first. */
+export function listQuants(files: HfFile[]): { quants: QuantOption[]; mmprojBytes: number } {
+  const by = new Map<string, QuantOption>();
+  let mmproj = 0;
+  for (const f of files) {
+    if (!/\.gguf$/i.test(f.path)) continue;
+    const base = f.path.split('/').pop() ?? '';
+    if (/^mmproj/i.test(base)) { const s = f.size ?? 0; if (!mmproj || (/f16/i.test(base) && s)) mmproj = s || mmproj; continue; }
+    if (/^mtp-/i.test(base) || /(^|\/)(imatrix|draft)/i.test(f.path)) continue;
+    const q = quantOf(f.path);
+    if (!q) continue;
+    const o = by.get(q) ?? { quant: q, bytes: 0, parts: 0 };
+    o.bytes += f.size ?? 0;
+    o.parts += 1;
+    by.set(q, o);
+  }
+  return { quants: [...by.values()].sort((a, b) => a.bytes - b.bytes || a.quant.localeCompare(b.quant)), mmprojBytes: mmproj };
+}
+
+/** How good a size is, in plain words (and a rank for sorting; higher = closer to the original). */
+export function quantQuality(quant: string): { label: string; rank: number } {
+  const q = quant.toUpperCase();
+  if (/^(F32|F16|BF16)$/.test(q)) return { label: 'Original quality', rank: 7 };
+  if (/^Q8/.test(q)) return { label: 'Almost the original', rank: 6 };
+  if (/^Q6/.test(q)) return { label: 'Very good', rank: 5 };
+  if (/^Q5/.test(q)) return { label: 'Very good', rank: 4 };
+  if (/^(I?Q4|MXFP4)/.test(q)) return { label: 'Good (the usual pick)', rank: 3 };
+  if (/^I?Q3/.test(q)) return { label: 'Fair', rank: 2 };
+  return { label: 'Rough, for small computers', rank: 1 };
+}
+
+/**
+ * Memory a size needs to run well, in GB: the file, the vision part, about 0.4 GB for the engine and
+ * the conversation memory for an 8K-token chat (the same estimate chatFit uses when the file can't be read).
+ */
+export function quantNeedGb(bytes: number, mmprojBytes = 0): number {
+  const weightsMb = (bytes + mmprojBytes) / (1024 * 1024);
+  const paramsB = weightsMb / 600;
+  const kvPerToken = Math.min(320 * 1024, Math.max(24 * 1024, paramsB * 16 * 1024));
+  const kvGb = (kvPerToken * 8192) / 1024 ** 3;
+  return Math.round(((bytes + mmprojBytes) / 1024 ** 3 + 0.4 + kvGb) * 10) / 10;
+}
+
+/** The three labels every model size gets (roadmap 0.27): Fits well, Will be slow, Won't fit. */
+export type SizeFit = 'good' | 'slow' | 'no';
+export const SIZE_FIT_LABEL: Record<SizeFit, string> = { good: 'Fits well', slow: 'Will be slow', no: 'Won’t fit' };
+export function sizeFit(needGb: number, m: MachineFacts | null | undefined): SizeFit | null {
+  if (!m) return null;
+  const f = fitOf({ vramGb: needGb }, m.vramGb, m.unified, m.ramGb);
+  return f === 'fits' ? (m.vramGb > 0 || needGb <= 2 ? 'good' : 'slow') : f === 'too-big' ? 'no' : 'slow';
+}
+
+/** The size to pick for this computer: the best quality that fits well, else the smallest that runs. */
+export function suggestQuant(quants: QuantOption[], mmprojBytes: number, m: MachineFacts | null | undefined): string | undefined {
+  if (!quants.length) return undefined;
+  const scored = quants.map((q) => ({ q, fit: sizeFit(quantNeedGb(q.bytes, mmprojBytes), m), rank: quantQuality(q.quant).rank }));
+  // No point in the original size when Q8 is there: twice the memory for no visible difference.
+  const good = scored.filter((x) => x.fit === 'good' && x.rank <= 6).sort((a, b) => b.rank - a.rank || b.q.bytes - a.q.bytes);
+  if (good.length) {
+    // Prefer Q4_K_M among the Q4s, the size most models are tested at.
+    const top = good[0];
+    if (top.rank === 3) return (good.find((x) => x.q.quant === 'Q4_K_M') ?? top).q.quant;
+    return top.q.quant;
+  }
+  const runs = scored.filter((x) => x.fit !== 'no');
+  const q4 = runs.find((x) => x.q.quant === 'Q4_K_M');
+  return (q4 ?? runs[0] ?? scored[0]).q.quant;
+}
+
+/** Filters for browsing models (0.28): what people ask for, read from the catalog's tags. */
+export type ModelFilter = 'code' | 'vision' | 'tools' | 'reasoning';
+export const MODEL_FILTER_LABEL: Record<ModelFilter, string> = { code: 'Good at code', vision: 'Can see images', tools: 'Good with tools', reasoning: 'Thinks it through' };
+export function entryMatches(e: Pick<LibEntry, 'tags' | 'vision' | 'tools' | 'title' | 'blurb'>, f: ModelFilter): boolean {
+  const tags = e.tags.map((t) => t.toLowerCase());
+  if (f === 'code') return tags.includes('coding') || /\bcod(e|er|ing)\b/i.test(`${e.title} ${e.blurb}`);
+  if (f === 'vision') return !!e.vision || tags.includes('vision');
+  if (f === 'tools') return !!e.tools || tags.includes('tools');
+  return tags.includes('reasoning');
+}

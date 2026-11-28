@@ -24,8 +24,10 @@ import { expandCommand, pluginCommands, usePlugins } from '../../plugins/store';
 import type { LibraryTab } from '../library/LibraryPane';
 import type { ResearchApi } from '../../research/store';
 import { ResearchView } from '../research/ResearchWorkspace';
-import { THINK_LEVELS, thinkFromCommand, thinkLabel, thinkLevelOf } from '../../chat/thinkLevel';
-import { ExportMenu, RulesChip, RulesEditor, StyleMenu } from '../chat/ChatTools';
+import { THINK_LEVELS, thinkFromCommand, thinkLabel, thinkLevelOf, type ThinkLevel } from '../../chat/thinkLevel';
+import { ExportMenu, LeavesPcNote, PresetMenu, RulesChip, RulesEditor, StyleMenu } from '../chat/ChatTools';
+import { applyPreset, cleanPresets, leavesPc, presetFromCurrent, presetStillOn, presetWhere, type ModelPreset } from '../../chat/presets';
+import { providerFor, serviceSettings } from '../../services/cloud';
 import { allPersonalities } from '../../chat/personalities';
 import { REPLY_STYLES, replyStyleOf } from '../../chat/replyStyle';
 import { allTemplates, cleanTemplateName, expandTemplate, templateNameProblem } from '../../chat/templates';
@@ -82,6 +84,25 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
   const sees = seesImages({ backend: settings.llmBackend, model: settings.selectedModel, builtinModels: builtinState.models, caps: hw.caps });
   const sign = rulesSign(project.files, session.folderOff);
   useEffect(() => setToolNote(null), [session.id]);
+
+  // 0.28: presets (a model with its settings and personality), and the note when chat leaves the PC.
+  const presets = useMemo(() => cleanPresets(settings.modelPresets), [settings.modelPresets]);
+  const activePreset = presets.find((p) => p.id === settings.activePresetId);
+  const presetOn = presetStillOn(activePreset, settings) ? activePreset!.id : '';
+  const serviceName = (u: string) => providerFor(u, settings.cloudProviders)?.name;
+  const cloudService = leavesPc(settings, engineUrl('ollama')) ? (settings.llmBackend === 'ollama' ? 'Ollama on another computer' : serviceName(settings.llamacppUrl) ?? (() => { try { return new URL(settings.llamacppUrl).hostname; } catch { return 'a cloud service'; } })()) : null;
+  const pickPreset = (p: ModelPreset) => {
+    const a = applyPreset(p);
+    // A cloud preset uses that service's own key (Settings → Models).
+    onSettings({ ...a.settings, ...(p.backend === 'llamacpp' && p.url ? serviceSettings(p.url) : {}) });
+    chat.patchSession(session.id, (s) => ({ ...s, ...a.session }));
+  };
+  const savePreset = (name: string, idea?: { temperature: number; thinkLevel: ThinkLevel }) => {
+    const p = presetFromCurrent(uid('preset'), name, settings, { thinkLevel: idea?.thinkLevel ?? thinkLevelOf(session), personalityId: session.personalityId });
+    const next = idea ? { ...p, temperature: idea.temperature } : p;
+    onSettings({ modelPresets: [...presets, next], activePresetId: next.id, ...(idea ? { temperature: idea.temperature } : {}) });
+    if (idea) chat.patchSession(session.id, (s) => ({ ...s, thinkLevel: idea.thinkLevel, thinking: idea.thinkLevel !== 'off' }));
+  };
 
   const doExport = async (f: ExportFormat) => {
     setToolNote(null);
@@ -269,6 +290,8 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
           onAttachFolder={attachFolder} folder={session.folder ?? null} onClearFolder={() => chat.patchSession(session.id, (x) => ({ ...x, folder: undefined, folderOff: [] }))} extraCommands={[...templates.map((t) => ({ name: t.name, args: '[text]', help: t.help, kind: 'template' as const })), ...pluginCmds.map((c) => ({ name: c.name, args: c.args || undefined, help: c.help }))]}
           seesImages={sees}
           trayExtra={<>
+            <PresetMenu presets={presets} activeId={presetOn} where={(p) => presetWhere(p, serviceName)} onPick={pickPreset} onSave={savePreset}
+              onManage={() => window.dispatchEvent(new CustomEvent('lotus:open-settings', { detail: 'models' }))} />
             <StyleMenu personalities={personalities} personalityId={session.personalityId ?? ''} onPersonality={(id) => chat.patchSession(session.id, (s) => ({ ...s, personalityId: id || undefined }))}
               style={style} styleIsDefault={!session.replyStyle} onStyle={setStyle} onManage={() => onOpenLibrary('personalities')} />
             <ExportMenu disabled={!session.messages.length} onExport={(f) => void doExport(f)} />
@@ -281,6 +304,7 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
           contextUsed={frac} contextTitle={`Context: ${used.exact ? '' : 'about '}${used.n.toLocaleString()} of ${numCtx.toLocaleString()} tokens used${used.exact ? ' (measured by the model server)' : ' (estimated)'}${settings.autoScale ? '. Context is sized to free video memory.' : ''}`}
           onOpenLibrary={onOpenLibrary} onResearch={(q) => startResearch(q)}
           above={<>
+            {cloudService && <LeavesPcNote service={cloudService} onLocal={() => onSettings({ llmBackend: 'builtin', activePresetId: '' })} />}
             {offline && (settings.llmBackend === 'builtin' ? <BuiltinNotice kind="chat" purpose="to chat" className="mb-2 px-1" /> : <EngineNotice id="ollama" purpose="to chat" className="mb-2 px-1" />)}
             {toolNote && (
               <PromptNotice tone={toolNote.error ? 'error' : 'info'}>

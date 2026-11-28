@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, ArchiveRestore, Cpu, Gem, MessageSquare, Volume2, Palette, Shield, Download, SunMoon, Sparkles, Server, Sun, Moon, Wrench, SlidersHorizontal, Blocks } from 'lucide-react';
+import { X, ArchiveRestore, Cpu, Gem, MessageSquare, Volume2, Palette, Shield, Download, SunMoon, Sparkles, Server, Sun, Moon, Wrench, SlidersHorizontal, Blocks, Boxes } from 'lucide-react';
 import { LotusSettings } from '../../types/lotus';
 import { IslandSettingsPanel, VoiceSettingsPanel } from './IslandSettingsPanel';
 import { Toggle } from '../common/Toggle';
@@ -15,6 +15,7 @@ import { ToolsPanel } from './ToolsSettings';
 import { kv } from '../../lib/store';
 import { ProSettings } from '../pro/ProSettings';
 import { AdvancedPanel } from './AdvancedSettings';
+import { ModelsSettingsPanel } from './ModelsSettings';
 import { usePro } from '../../lib/pro';
 import { prettyModelName } from '../../models/names';
 
@@ -37,6 +38,7 @@ export type SettingsTab =
   | 'memory'
   | 'tools'
   | 'chat'
+  | 'models'
   | 'voice'
   | 'island'
   | 'appearance'
@@ -85,6 +87,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     // Advanced mode (0.18.0): engines for people who chose one other than Lotus's own, or who turned it on.
     ...(advanced ? [{ id: 'engine' as SettingsTab, label: 'Engines', icon: Server }] : []),
     { id: 'chat', label: 'Chat', icon: MessageSquare },
+    { id: 'models', label: 'Models', icon: Boxes },
     { id: 'memory', label: 'Memory', icon: Sparkles },
     { id: 'tools', label: 'Tools', icon: Wrench },
     { id: 'voice', label: 'Voice', icon: Volume2 },
@@ -155,7 +158,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </Row>
                 </Group>
                 <Group label="Advanced mode">
-                  <Row title="Advanced mode" hint="Shows the settings for people who know local AI: other engines, cloud models with your own key, MCP tool servers and a local API for other apps. Everything in it is free.">
+                  <Row title="Advanced mode" hint="Shows the settings for people who know local AI: other engines and MCP tool servers. Everything in it is free.">
                     <Toggle checked={settings.advancedMode === true} onChange={(v) => onUpdateSettings({ advancedMode: v })} ariaLabel="Advanced mode" />
                   </Row>
                 </Group>
@@ -244,6 +247,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {tab === 'backup' && <BackupPanel />}
 
             {tab === 'pro' && <ProSettings />}
+
+            {tab === 'models' && <ModelsSettingsPanel settings={settings} onUpdateSettings={onUpdateSettings} />}
 
             {tab === 'advanced' && <AdvancedPanel settings={settings} onUpdateSettings={onUpdateSettings} />}
 
