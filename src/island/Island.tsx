@@ -74,6 +74,8 @@ const WIN = typeof navigator !== 'undefined' && /Win/.test(navigator.platform);
 const COMPACT = { w: 200, h: 34 };
 /** The teleprompter's last line stays this long after Lotus stops talking. */
 const SAY_LINGER = 2600;
+/** 0.24.1: room around the glass pill inside its window (px). */
+const GLASS_PAD = 2;
 
 const systemDark = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
 const appDark = () => { const a = mainSettings().appearance; return a === 'auto' ? systemDark() : a === 'dark'; };
@@ -556,9 +558,12 @@ export const Island: React.FC = () => {
   const small = phase !== 'open';
   const drawn = small ? COMPACT : dims;
   // 0.25: always floating, with a gap above (never touching the top of the screen).
-  const padX = FLOAT_GAP.side;
+  // 0.24.1: with real glass on Windows the window is cut to the pill (no shadow to make room for), so
+  // it hugs the pill: even if Windows ever blurred the whole window, nothing would show around it.
+  const wantGlass = settings.surface === 'glass' && WIN && isTauri;
+  const padX = wantGlass ? GLASS_PAD : FLOAT_GAP.side;
   const padTop = MAC ? MAC_TOP : FLOAT_GAP.top;
-  const padBottom = FLOAT_GAP.bottom;
+  const padBottom = wantGlass ? GLASS_PAD : FLOAT_GAP.bottom;
   const winW = dims.w + 2 * padX, winH = dims.h + padTop + padBottom;
   const prev = useRef({ w: 0, h: 0 });
   useEffect(() => {
@@ -572,7 +577,6 @@ export const Island: React.FC = () => {
 
   // 0.25: real frosted glass on Windows. The app shell blurs the desktop behind the window and cuts the
   // window to the pill's shape; while the pill springs open or folds, the shape follows it frame by frame.
-  const wantGlass = settings.surface === 'glass' && WIN && isTauri;
   const shapeSent = useRef('');
   useEffect(() => {
     if (!WIN || !isTauri || phase === 'closed' || phase === 'opening') return;

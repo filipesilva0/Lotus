@@ -56,7 +56,10 @@ pub fn island_resize(app: AppHandle, width: f64, height: f64) -> Result<(), Stri
     let w = island(&app)?;
     let (cw, ch) = (width.clamp(96.0, 960.0), height.clamp(28.0, 960.0));
     w.set_size(LogicalSize::new(cw, ch)).map_err(|e| e.to_string())?;
-    place(&w, cw)
+    place(&w, cw)?;
+    #[cfg(windows)]
+    shape::recut(&w);
+    Ok(())
 }
 
 #[tauri::command]
@@ -151,13 +154,17 @@ fn watch(app: AppHandle) {
     }
 }
 
-/// 0.25: real frosted glass. On Windows the island window gets Acrylic (the desktop behind it is
-/// blurred by Windows itself) and is cut to the pill's shape with a window region, so the blur never
-/// shows as a rectangle. `x, y, width, height, radius` are the pill inside the window, in logical px;
-/// the region is 1 px smaller all round so its hard pixel edge sits under the pill's soft drawn edge.
-/// `glass: false` takes the blur and the cut away again (the white and black islands draw a shadow
-/// around the pill, which needs the whole window). Answers whether the real blur is on, so the web
-/// layer can pick a lighter tint; false on other systems or when Windows refuses.
+/// 0.25: real frosted glass. On Windows the island window is blurred by Windows itself and cut to the
+/// pill's shape with a window region, so the blur never shows as a rectangle. `x, y, width, height,
+/// radius` are the pill inside the window, in logical px; the region is 1 px smaller all round so its
+/// hard pixel edge sits under the pill's soft drawn edge. `glass: false` takes the blur and the cut away
+/// again (the white and black islands draw a shadow around the pill, which needs the whole window).
+/// Answers whether the real blur is on, so the web layer can pick a lighter tint; false on other systems.
+///
+/// 0.24.1: 0.24.0 used Windows 11's Acrylic backdrop (`set_effects`), which Windows draws over the whole
+/// window rectangle whatever its region, so a grey box showed around the pill. Now the blur is the
+/// "blur behind" accent (the one Windows 10 and 11 use for their own see-through panels), which the
+/// region does cut, and the region is put back after every resize.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn island_shape(app: AppHandle, glass: bool, dark: bool, x: f64, y: f64, width: f64, height: f64, radius: f64) -> Result<bool, String> {
@@ -187,47 +194,94 @@ pub fn pill_region(rect: (f64, f64, f64, f64, f64), scale: f64) -> (i32, i32, i3
 #[cfg(windows)]
 mod shape {
     use super::pill_region;
-    use std::sync::atomic::{AtomicU8, Ordering};
-    use tauri::window::{Color, Effect, EffectsBuilder};
+    use std::sync::Mutex;
     use tauri::WebviewWindow;
-    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn, HRGN};
+    use windows::core::{s, w};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 
-    /// 0 = off, 1 = light glass, 2 = dark glass (so the effect is only set again when it changes).
-    static ON: AtomicU8 = AtomicU8::new(0);
+    /// The last pill (logical px) while the glass is on, so a resize can cut the window again.
+    static LAST: Mutex<Option<(f64, f64, f64, f64, f64)>> = Mutex::new(None);
 
-    pub fn apply(w: &WebviewWindow, glass: bool, dark: bool, rect: (f64, f64, f64, f64, f64)) -> Result<bool, String> {
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        color: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct CompositionData {
+        attribute: u32,
+        data: *mut std::ffi::c_void,
+        size: usize,
+    }
+    type SetCompositionAttribute = unsafe extern "system" fn(HWND, *mut CompositionData) -> BOOL;
+    const WCA_ACCENT_POLICY: u32 = 19;
+    const ACCENT_DISABLED: u32 = 0;
+    const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
+
+    /// Turns Windows' blur behind the window on or off (user32's SetWindowCompositionAttribute,
+    /// present on Windows 10 and 11; it has no import library, so it is looked up by name).
+    fn blur(hwnd: HWND, on: bool) -> bool {
+        unsafe {
+            let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else { return false };
+            let Some(f) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else { return false };
+            let set: SetCompositionAttribute = std::mem::transmute(f);
+            let mut accent = AccentPolicy { state: if on { ACCENT_ENABLE_BLURBEHIND } else { ACCENT_DISABLED }, flags: 0, color: 0, animation: 0 };
+            let mut data = CompositionData { attribute: WCA_ACCENT_POLICY, data: &mut accent as *mut _ as *mut std::ffi::c_void, size: std::mem::size_of::<AccentPolicy>() };
+            set(hwnd, &mut data).as_bool()
+        }
+    }
+
+    fn cut(w: &WebviewWindow, hwnd: HWND, rect: (f64, f64, f64, f64, f64)) -> bool {
+        let scale = w.scale_factor().unwrap_or(1.0);
+        let (l, t, r, b, d) = pill_region(rect, scale);
+        unsafe {
+            let rgn = CreateRoundRectRgn(l, t, r, b, d, d);
+            if rgn.is_invalid() {
+                return false;
+            }
+            // Windows owns the region from here on (it frees the old one).
+            SetWindowRgn(hwnd, Some(rgn), true) != 0
+        }
+    }
+
+    pub fn apply(w: &WebviewWindow, glass: bool, _dark: bool, rect: (f64, f64, f64, f64, f64)) -> Result<bool, String> {
         let hwnd = w.hwnd().map_err(|e| e.to_string())?;
-        let want = if !glass { 0 } else if dark { 2 } else { 1 };
-        if ON.load(Ordering::SeqCst) != want {
-            let res = if want == 0 {
-                w.set_effects(None)
-            } else {
-                // Almost no tint from Windows: the island draws its own (look.ts), so light and dark match the drawn frost.
-                let tint = if dark { Color(20, 20, 26, 30) } else { Color(246, 246, 250, 30) };
-                w.set_effects(EffectsBuilder::new().effect(Effect::Acrylic).color(tint).build())
-            };
-            if let Err(e) = res {
-                ON.store(0, Ordering::SeqCst);
+        let was = LAST.lock().map(|mut l| std::mem::replace(&mut *l, if glass { Some(rect) } else { None })).unwrap_or(None);
+        if !glass {
+            if was.is_some() {
+                blur(hwnd, false);
                 unsafe {
                     let _ = SetWindowRgn(hwnd, None, true);
                 }
-                return if glass { Ok(false) } else { Err(e.to_string()) };
             }
-            ON.store(want, Ordering::SeqCst);
+            return Ok(false);
         }
-        unsafe {
-            if want == 0 {
+        // Cut first, so the blur never shows uncut, even for a frame.
+        if !cut(w, hwnd, rect) {
+            return Ok(false);
+        }
+        if was.is_none() && !blur(hwnd, true) {
+            unsafe {
                 let _ = SetWindowRgn(hwnd, None, true);
-                return Ok(false);
             }
-            let scale = w.scale_factor().unwrap_or(1.0);
-            let (l, t, r, b, d) = pill_region(rect, scale);
-            let rgn: HRGN = CreateRoundRectRgn(l, t, r, b, d, d);
-            if rgn.is_invalid() {
-                return Ok(false);
+            if let Ok(mut l) = LAST.lock() {
+                *l = None;
             }
-            // Windows owns the region from here on (it frees the old one).
-            Ok(SetWindowRgn(hwnd, Some(rgn), true) != 0)
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// After a resize: cut the window to the last pill again (Windows can drop the cut on a resize).
+    pub fn recut(w: &WebviewWindow) {
+        let last = LAST.lock().ok().and_then(|l| *l);
+        if let (Some(rect), Ok(hwnd)) = (last, w.hwnd()) {
+            cut(w, hwnd, rect);
         }
     }
 }
