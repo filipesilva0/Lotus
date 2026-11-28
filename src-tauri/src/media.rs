@@ -189,6 +189,13 @@ pub fn clip_text_checked() -> Option<String> {
     None
 }
 
+/// 0.26: copied text wherever it came from (Quick translate copies the selection itself); copies an app
+/// marked as private are still skipped.
+#[cfg(windows)]
+pub fn clip_text_any() -> Option<String> {
+    win::text(true)
+}
+
 #[tauri::command]
 pub async fn media_now() -> Option<NowPlaying> {
     #[cfg(windows)]

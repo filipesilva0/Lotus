@@ -4,6 +4,9 @@ import { kv } from '../lib/store';
 import type { IslandSurface } from './look';
 import { DEFAULT_PINS } from './actions';
 import type { LyricsMode } from './lrc';
+import type { Snippet } from './snippets';
+import type { NotifyAfter } from './longJobs';
+import type { ThoughtTo } from './thoughts';
 export type IslandView = 'strip' | 'peek' | 'chat' | 'approval';
 export type Mood = 'idle' | 'thinking' | 'speaking' | 'listening' | 'alert' | 'happy' | 'sleep';
 
@@ -44,6 +47,22 @@ export interface IslandSettings {
   lyrics: LyricsMode;
   /** 0.25: when a call starts, offer to write it down live (asks every time; Windows). */
   callOffer: boolean;
+  /** 0.26: how long the mouse rests at the top before the island opens. */
+  wakeDelay: 'quick' | 'normal' | 'slow';
+  /** 0.26: keep a searchable history of copied text (off until you turn it on; this PC only). */
+  clipHistory: boolean;
+  /** 0.26: saved snippets and links, copied (or opened) with one click. */
+  snippets: Snippet[];
+  /** 0.26: where a quick thought goes with Ctrl+Enter in the note box. */
+  thoughtTo: ThoughtTo;
+  /** 0.26: the notes file for quick thoughts (in Lotus Studio/Notes). */
+  notesFile: string;
+  /** 0.26: a notification when a job that ran this many minutes ends (0 = never). */
+  notifyAfter: NotifyAfter;
+  /** 0.26: "Ask about my screen" on the island. Off until you turn it on. */
+  screenAsk: boolean;
+  /** 0.26: Ctrl+Alt+L translates the selected (or copied) text on the island. */
+  quickTranslate: boolean;
   /** Settings format. 2 (session 11) = the one-time "start switched off" reset has been applied. */
   schema?: number;
 }
@@ -55,6 +74,7 @@ const DEFAULTS: IslandSettings = {
   enabled: false, model: '', voiceProfileId: '', autoCollapse: true, agents: true,
   wake: true, pins: DEFAULT_PINS, media: true, autoPause: true, clipboard: false, translateTo: 'English', calendarUrl: '', focusMinutes: 25, surface: 'auto',
   pinned: false, prompter: true, lyrics: 'listen', callOffer: true,
+  wakeDelay: 'normal', clipHistory: false, snippets: [], thoughtTo: 'memory', notesFile: 'Quick notes', notifyAfter: 3, screenAsk: false, quickTranslate: true,
   schema: SCHEMA,
 };
 
@@ -109,6 +129,8 @@ export interface Activity {
 }
 
 export interface AgentSession {
+  /** 0.26: Claude Code or Codex. */
+  source?: 'claude' | 'codex';
   id: string;
   project: string;
   state: 'idle' | 'working' | 'waiting' | 'done';
@@ -117,6 +139,8 @@ export interface AgentSession {
 }
 
 export interface PermissionRequest {
+  /** 0.26: which coding agent asked: Claude Code or Codex. */
+  source?: 'claude' | 'codex';
   requestId: number;
   sessionId: string;
   project: string;

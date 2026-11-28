@@ -6,7 +6,7 @@
 //! tells the island to open there ("island:wake"), so the island follows the screen you are using.
 //! It also reports copied text ("island:clip", Windows only, off unless the user turns it on).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
@@ -18,8 +18,12 @@ const TOP_MARGIN: f64 = 0.0;
 const EDGE_PX: f64 = 3.0;
 const HALF_WIDTH: f64 = 180.0;
 /// The mouse must rest there this long (a quick pass to a browser tab doesn't open it).
-const DWELL_TICKS: u32 = 3;
+/// 0.26: set in Settings (quick 2, normal 3, slow 6 ticks of 90 ms).
+static DWELL_TICKS: AtomicU32 = AtomicU32::new(3);
 const TICK: Duration = Duration::from_millis(90);
+/// 0.26: on a screen with another screen right above it the mouse can't rest against the top (it slides
+/// onto the screen above), so a band this tall (logical px) below that edge counts instead.
+const SHARED_EDGE_PX: f64 = 14.0;
 
 static WAKE: AtomicBool = AtomicBool::new(false);
 static CLIP: AtomicBool = AtomicBool::new(false);
@@ -86,8 +90,10 @@ pub fn island_visible(app: AppHandle) -> bool {
 }
 
 /// 0.23: what to watch for. `wake`: the mouse at the top centre of a screen. `clipboard`: copied text.
+/// 0.26: `dwell`: how many 90 ms ticks the mouse must rest there (2 to 8; default 3).
 #[tauri::command]
-pub fn island_watch(app: AppHandle, wake: bool, clipboard: bool) {
+pub fn island_watch(app: AppHandle, wake: bool, clipboard: bool, dwell: Option<u32>) {
+    DWELL_TICKS.store(dwell.unwrap_or(3).clamp(2, 8), Ordering::SeqCst);
     WAKE.store(wake, Ordering::SeqCst);
     CLIP.store(clipboard, Ordering::SeqCst);
     if (wake || clipboard) && STARTED.set(()).is_ok() {
@@ -105,6 +111,42 @@ pub fn at_top_centre(x: f64, y: f64, mon: (i32, i32, u32, f64)) -> bool {
     x >= ox as f64 && x < ox as f64 + w as f64 && y >= oy as f64 && y <= oy as f64 + EDGE_PX * scale && (x - centre).abs() <= HALF_WIDTH * scale
 }
 
+/// A screen: (x, y, width, height in physical px, scale).
+pub type Screen = (i32, i32, u32, u32, f64);
+
+/// 0.26: is another screen directly above this one's top centre (their edges touch)?
+pub fn screen_above(mon: Screen, all: &[Screen]) -> bool {
+    let (ox, oy, w, _, _) = mon;
+    let centre = ox + w as i32 / 2;
+    all.iter().any(|&(x, y, ww, hh, _)| (x, y) != (ox, oy) && (y + hh as i32 - oy).abs() <= 2 && centre >= x && centre < x + ww as i32)
+}
+
+/// 0.26: which screen's wake spot the mouse is on, if any. A screen with nothing above it: against the
+/// very top (as in 0.23). A screen with a screen above it: in a band just below the shared edge.
+pub fn wake_spot(x: f64, y: f64, all: &[Screen]) -> Option<Screen> {
+    all.iter().copied().find(|&m| {
+        let (ox, oy, w, _, scale) = m;
+        if at_top_centre(x, y, (ox, oy, w, scale)) {
+            return true;
+        }
+        screen_above(m, all) && {
+            let centre = ox as f64 + w as f64 / 2.0;
+            y >= oy as f64 && y <= oy as f64 + SHARED_EDGE_PX * scale && (x - centre).abs() <= HALF_WIDTH * scale
+        }
+    })
+}
+
+/// 0.26: a game, a film or a presentation fills the screen: the island doesn't open by itself then.
+#[cfg(windows)]
+fn fullscreen_app() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
+    unsafe { SHQueryUserNotificationState().map(|s| s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE).unwrap_or(false) }
+}
+#[cfg(not(windows))]
+fn fullscreen_app() -> bool {
+    false
+}
+
 fn watch(app: AppHandle) {
     let mut dwell = 0u32;
     let mut fired = false;
@@ -114,13 +156,17 @@ fn watch(app: AppHandle) {
         std::thread::sleep(TICK);
         if WAKE.load(Ordering::SeqCst) {
             let hit = app.cursor_position().ok().and_then(|p| {
-                app.available_monitors().ok()?.into_iter().map(|m| (m.position().x, m.position().y, m.size().width, m.scale_factor())).find(|m| at_top_centre(p.x, p.y, *m))
+                let all: Vec<Screen> = app.available_monitors().ok()?.into_iter().map(|m| (m.position().x, m.position().y, m.size().width, m.size().height, m.scale_factor())).collect();
+                wake_spot(p.x, p.y, &all).map(|(x, y, w, _, s)| (x, y, w, s))
             });
             match hit {
                 Some(mon) => {
                     dwell += 1;
-                    if dwell >= DWELL_TICKS && !fired {
+                    if dwell >= DWELL_TICKS.load(Ordering::SeqCst) && !fired {
                         fired = true;
+                        if fullscreen_app() {
+                            continue;
+                        }
                         if let Ok(mut s) = SCREEN.lock() {
                             *s = Some(mon);
                         }
@@ -288,7 +334,28 @@ mod shape {
 
 #[cfg(test)]
 mod tests {
-    use super::{at_top_centre, pill_region};
+    use super::{at_top_centre, pill_region, screen_above, wake_spot, Screen};
+
+    #[test]
+    fn wakes_below_a_shared_edge_and_on_side_by_side_screens() {
+        // A laptop (1920 x 1080 at 125 %) with a monitor (2560 x 1440) right above it.
+        let top: Screen = (-320, -1440, 2560, 1440, 1.0);
+        let laptop: Screen = (0, 0, 1920, 1080, 1.25);
+        let all = [top, laptop];
+        assert!(screen_above(laptop, &all));
+        assert!(!screen_above(top, &all));
+        // The laptop's top can't be pushed against; a band below it works.
+        assert_eq!(wake_spot(960.0, 10.0, &all), Some(laptop));
+        assert_eq!(wake_spot(960.0, 30.0, &all), None);
+        // The top monitor's own edge works as before.
+        assert_eq!(wake_spot(-320.0 + 1280.0, -1440.0, &all), Some(top));
+        // Side by side: no band, only the edge.
+        let right: Screen = (1920, 0, 1920, 1080, 1.0);
+        let pair = [laptop, right];
+        assert!(!screen_above(laptop, &pair));
+        assert_eq!(wake_spot(960.0, 10.0, &pair), None);
+        assert_eq!(wake_spot(2880.0, 0.0, &pair), Some(right));
+    }
 
     #[test]
     fn pill_region_sits_inside_the_drawn_pill() {

@@ -23,7 +23,7 @@ function chatEngine(): 'builtin' | 'ollama' | 'llamacpp' {
 }
 
 /** Chat models of that engine: Lotus's own downloads, Ollama's list, or the user's server's list. */
-async function chatModels(): Promise<ModelOpt[]> {
+export async function chatModels(): Promise<ModelOpt[]> {
   const engine = chatEngine();
   if (engine === 'builtin') {
     if (!builtinsNow().loaded) await refreshBuiltins();
@@ -33,6 +33,14 @@ async function chatModels(): Promise<ModelOpt[]> {
   // A llama-server, LM Studio or vLLM the user runs lists its models at /v1/models (STATE #7).
   return (await llamacpp.listModels()).map((id) => ({ id, name: id }));
 }
+/** 0.26: the model the island uses for one-off jobs (Quick translate): its own pick, else the main chat's, else the first one installed. */
+export async function islandChatModel(): Promise<string> {
+  const want = loadIsland().model || mainSettings().model;
+  const list = await chatModels().catch(() => [] as ModelOpt[]);
+  if (!list.length) return want;
+  return list.some((m) => m.id === want) ? want : (list.find((m) => m.id === mainSettings().model)?.id ?? list[0].id);
+}
+
 interface Attach { name: string; kind: 'text' | 'image'; data: string }
 
 const HISTORY_KEY = 'lotus.island.chat.v1';
@@ -45,6 +53,8 @@ export interface IslandChatHandle {
   ask: (text: string, files?: File[]) => Promise<void>;
   /** 0.23: put text in the box without sending it. */
   prefill: (text: string) => void;
+  /** 0.26: attach files and put text in the box, without sending (Ask about my screen). */
+  attach: (files: File[], text: string) => Promise<void>;
 }
 
 export const IslandChat = forwardRef<IslandChatHandle, {
@@ -189,6 +199,7 @@ export const IslandChat = forwardRef<IslandChatHandle, {
     focusInput: () => input$.current?.focus(),
     ask: async (text, files = []) => { const a = files.length ? await toAttach(files) : []; if (files.length && !a.length) return; await send(undefined, { text, attach: a }); },
     prefill: (text) => { setInput(text); setTimeout(() => input$.current?.focus(), 30); },
+    attach: async (files, text) => { await addFiles(files); setInput(text); setTimeout(() => input$.current?.focus(), 30); },
   }));
 
   // ── Read aloud ────────────────────────────────────────────────────────────

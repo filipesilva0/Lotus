@@ -2,7 +2,8 @@
 // app shell), the task board and routines and the shelf (the core), and an optional private calendar
 // address. In a plain browser (screenshots, previews) `window.__islandDemo` stands in for all of them.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { shouldPauseMusic } from './nowPlaying';
 import { invokeNative, onEvent } from '../lib/bus';
 import { coreFetch, onCoreEvent, rpc } from '../lib/core';
 import { isTauri } from '../lib/http';
@@ -38,13 +39,17 @@ export function useNowPlaying(on: boolean): [NowPlaying | null, (a: 'toggle' | '
  * Music pauses while Lotus listens or talks (dictation, read-aloud, calls) and plays again after.
  * Only music Lotus paused is resumed, so something you paused yourself stays paused.
  */
-export function useAutoPause(enabled: boolean) {
+export function useAutoPause(enabled: boolean, otherCall = false) {
+  // 0.26: another app's call (Zoom, Teams, Discord…) pauses music too.
+  const other = useRef(otherCall);
+  const kick = useRef<() => void>(() => undefined);
+  useEffect(() => { other.current = otherCall; kick.current(); }, [otherCall]);
   useEffect(() => {
     if (!enabled || !isTauri) return;
     let voiceBusy = false, callBusy = false, pausedByUs = false, timer: ReturnType<typeof setTimeout> | undefined;
     const sync = () => {
       clearTimeout(timer);
-      const busy = voiceBusy || callBusy;
+      const busy = shouldPauseMusic({ voice: voiceBusy, lotusCall: callBusy, otherCall: other.current });
       if (busy && !pausedByUs) {
         void invokeNative<boolean>('media_pause_if_playing').then((did) => { if (did) pausedByUs = true; }).catch(() => undefined);
       } else if (!busy && pausedByUs) {
@@ -55,7 +60,9 @@ export function useAutoPause(enabled: boolean) {
     const offs: (() => void)[] = [];
     void onEvent<string>('voice:state', (s) => { voiceBusy = s === 'listening' || s === 'speaking'; sync(); }).then((u) => offs.push(u));
     void onEvent<boolean>('call:active', (on) => { callBusy = !!on; sync(); }).then((u) => offs.push(u));
-    return () => { clearTimeout(timer); offs.forEach((o) => o()); };
+    kick.current = sync;
+    sync();
+    return () => { kick.current = () => undefined; clearTimeout(timer); offs.forEach((o) => o()); };
   }, [enabled]);
 }
 
