@@ -85,6 +85,11 @@ export interface Tool {
    * waits for Allow, even in "Never ask" (deny rules still come first).
    */
   destructive?: (args: Record<string, unknown>, ctx: Pick<ToolCtx, 'folders'>) => string | null;
+  /**
+   * 0.27: the files this call is about to create or change (absolute paths), so Lotus can keep a copy
+   * first (checkpoints.ts). Absent = the tool doesn't touch the user's files.
+   */
+  touches?: (args: Record<string, unknown>, ctx: Pick<ToolCtx, 'folders' | 'workDir'>) => string[];
 }
 
 export type StepStatus = 'waiting' | 'running' | 'done' | 'error' | 'denied';
@@ -124,7 +129,9 @@ export type AgentEvent =
   | { kind: 'ask'; askId: string; question: string; options: string[] }
   | { kind: 'answered'; askId: string; timedOut?: boolean }
   /** 0.11.0: a helper agent was deployed, moved on, or finished (the Work page and the island show it). */
-  | { kind: 'helper'; helper: HelperInfo };
+  | { kind: 'helper'; helper: HelperInfo }
+  /** 0.27: Lotus kept a copy of files before this run changed them (checkpoint id = the run id; `files` in total). */
+  | { kind: 'checkpoint'; id: string; files: number };
 
 /** One helper agent of a run, as the windows show it. */
 export interface HelperInfo {

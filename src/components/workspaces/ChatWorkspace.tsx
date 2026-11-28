@@ -260,7 +260,7 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
             onAnswer={(id, text) => void chat.answerPoll(id, text)}
             onInstall={(id, target, allow) => void chat.decideInstall(id, target, allow)}
             onImage={(id, proposal, yes) => { chat.decideImage(id, yes); if (yes) onCreateImage?.(proposal); }}
-            onStep={(id, step, allow, always) => chat.decideAgentStep(id, step, allow, always)}
+            onStep={(id, step, allow, always, change) => chat.decideAgentStep(id, step, allow, always, change)}
             onRewind={chat.rewindTo} onCancelRewind={chat.cancelRewind} onBranch={(id) => { chat.branchChat(id); }}
             allSessions={chat.sessions.filter((x) => !hiddenChats.has(x.id))} onOpenChat={selectChat} />
         )}

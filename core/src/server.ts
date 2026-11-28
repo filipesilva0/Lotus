@@ -43,6 +43,8 @@ import { VideoEditService } from './video/editService';
 import { MAX_SHELF_FILE, Shelf, fetchCalendar, type ShelfTarget } from './shelf';
 import { appendNote } from './quickNotes';
 import { captureScreen } from './tools/computer';
+import { guardFetch, privacyOn } from './privacy';
+import { SafetyService } from './safety';
 
 const MAX_WORK_UPLOAD = 4 * 1024 ** 3;
 /** A safe file name for a video, picture or sound added to a Work folder; null for anything else. */
@@ -101,7 +103,8 @@ export const RPC: Record<string, Rpc> = {
   hw_live: () => readHardware(),
   // Chat's Web button, tasks and routines search through the core, so every search shares one queue,
   // one cache and Lotus Search's engine fallback (tools/web.ts).
-  web_search: (db, a) => webSearchRpc(db, str(a.query), num(a.limit, 6)),
+  // 0.27: privacy mode refuses the search before it leaves the PC.
+  web_search: (db, a) => webSearchRpc(db, str(a.query), num(a.limit, 6), guardFetch(() => privacyOn(db))),
 };
 
 /** Constant-time comparison so the token can't be guessed byte by byte from timings. */
@@ -128,7 +131,7 @@ async function proRpc(lic: Licence, method: string, a: Json): Promise<{ found: b
 function agentRpc(agent: AgentService, o: CoreOptions, method: string, a: Json): { found: boolean; value?: unknown } {
   switch (method) {
     case 'agent_start': return { found: true, value: agent.start(a as unknown as StartArgs) };
-    case 'agent_decide': return { found: true, value: agent.decide(str(a.runId), str(a.stepId), a.allow === true, a.always === true) };
+    case 'agent_decide': return { found: true, value: agent.decide(str(a.runId), str(a.stepId), a.allow === true, a.always === true, str(a.change)) };
     case 'agent_stop': return { found: true, value: agent.stop(str(a.runId)) };
     case 'agent_tools': return { found: true, value: { tools: agent.describeTools(), folders: agent.folders(Array.isArray(a.folders) ? a.folders.map(String) : []), studio: o.studio } };
     case 'agent_run': return { found: true, value: agent.run(str(a.runId)) };
@@ -167,7 +170,7 @@ async function videoRpc(v: VideoEditService, method: string, a: Json): Promise<{
   }
 }
 
-export type CoreServer = Server<{ id: number }> & { agent: AgentService; builtins: Builtins; board: BoardService; licence: Licence; mcp: McpHub; localApi: LocalApi; video: VideoEditService };
+export type CoreServer = Server<{ id: number }> & { agent: AgentService; builtins: Builtins; board: BoardService; licence: Licence; mcp: McpHub; localApi: LocalApi; video: VideoEditService; safety: SafetyService };
 
 export function startServer(o: CoreOptions): CoreServer {
   const log = o.log ?? (() => undefined);
@@ -207,29 +210,34 @@ export function startServer(o: CoreOptions): CoreServer {
     const done = kvApply(o.db, { set: { [key]: value }, remove: [] });
     broadcast({ type: 'kv', ...done, origin: 'core' });
   };
-  const builtins = new Builtins({ studio: o.studio, broadcast, kvGet: (k) => kvGet(o.db, k), kvSet: kvSetCore, fetch: o.fetch, log, ...o.builtins });
+  // 0.27: every request the core makes goes through privacy mode's check (this computer and the home
+  // network only, while it is on).
+  const net = guardFetch(() => privacyOn(o.db), o.fetch ?? fetch);
+  const safety = new SafetyService({ db: o.db, studio: o.studio, version: VERSION, broadcast, log });
+  if (o.scheduler !== false) safety.start();
+  const builtins = new Builtins({ studio: o.studio, broadcast, kvGet: (k) => kvGet(o.db, k), kvSet: kvSetCore, fetch: net, log, ...o.builtins });
   try { builtins.ensureFolders(); } catch (e) { log(`could not create the Models folders: ${(e as Error).message}`); }
   // Copied voices in videos follow the Pro switch (0.21); `licence` is made just below and read later.
-  const agent = new AgentService({ db: o.db, studio: o.studio, broadcast, fetch: o.fetch, log, builtins, proUnlocked: () => { const s = licence.status(); return !s.locks || s.unlocked; } });
+  const agent = new AgentService({ db: o.db, studio: o.studio, broadcast, fetch: net, log, builtins, checkpoints: safety.checkpoints, proUnlocked: () => { const s = licence.status(); return !s.locks || s.unlocked; } });
   // 0.22: the Video editor runs its own jobs (no chat model needed), with the same tool context as Work.
   const shelf = new Shelf(o.studio);
   const shelfJobs = new Map<string, AbortController>();
   const video = new VideoEditService({
     workDir: (id) => agent.workDir(id), broadcast,
-    toolCtx: (dir, signal, progress) => ({ db: o.db, studio: o.studio, builtins, proUnlocked: () => { const s = licence.status(); return !s.locks || s.unlocked; }, folders: [], kvSet: kvSetCore, kvGet: (k) => kvGet(o.db, k), fetch: o.fetch ?? fetch, memoryOn: false, workDir: dir, signal, progress }),
+    toolCtx: (dir, signal, progress) => ({ db: o.db, studio: o.studio, builtins, proUnlocked: () => { const s = licence.status(); return !s.locks || s.unlocked; }, folders: [], kvSet: kvSetCore, kvGet: (k) => kvGet(o.db, k), fetch: net, memoryOn: false, workDir: dir, signal, progress }),
   });
   // Phase 2: the task board, routines and their scheduler live here, next to the agent.
   const board = new BoardService({ db: o.db, agent, broadcast, log });
   agent.board = board;
   if (o.scheduler !== false) board.start();
   // MCP tool servers (Advanced mode): started now and whenever their list changes.
-  const mcp = new McpHub({ kvGet: (k) => kvGet(o.db, k), fetch: o.fetch, log, onChange: () => broadcast({ type: 'mcp' }) });
+  const mcp = new McpHub({ kvGet: (k) => kvGet(o.db, k), fetch: net, log, onChange: () => broadcast({ type: 'mcp' }) });
   agent.mcp = mcp;
   if (mcp.configs().length) void mcp.ready();
   // The local API for other apps (Advanced mode): off unless turned on in Settings.
   const localApi = new LocalApi({ db: o.db, builtins, fetch: o.fetch, log });
   if (o.scheduler !== false) localApi.apply();
-  const licence = new Licence({ dataDir: o.db.dir, fetch: o.fetch, log, ...o.licence });
+  const licence = new Licence({ dataDir: o.db.dir, fetch: net, log, ...o.licence });
   // The 30-day recheck: once shortly after start, then daily. It never blocks anything when offline.
   if (o.scheduler !== false) {
     const recheck = () => { licence.recheck().then((s) => broadcast({ type: 'pro', status: s })).catch(() => undefined); };
@@ -389,7 +397,9 @@ export function startServer(o: CoreOptions): CoreServer {
             if (method === 'notes_append') return json(req, { result: appendNote(o.studio, String(args.text ?? ''), args.file ? String(args.file) : undefined) });
             // 0.26: "Ask about my screen" on the island (the island hides itself first).
             if (method === 'screen_capture') { const s = await captureScreen(); return json(req, { result: { png: Buffer.from(s.png).toString('base64'), width: s.width, height: s.height } }); }
-            if (method === 'calendar_fetch') return json(req, { result: { events: await fetchCalendar(String(args.url ?? ''), o.fetch ?? fetch) } });
+            if (method === 'calendar_fetch') return json(req, { result: { events: await fetchCalendar(String(args.url ?? ''), net) } });
+            const sf = await safety.rpc(method, args);
+            if (sf.found) return json(req, { result: sf.value ?? null });
             if (method === 'local_api_status') return json(req, { result: localApi.apply() });
             if (method === 'mcp_status') return json(req, { result: mcp.status() });
             if (method === 'mcp_restart') return json(req, { result: await mcp.restart(optStr(args.id)) });
@@ -423,5 +433,5 @@ export function startServer(o: CoreOptions): CoreServer {
       message() { /* clients only listen */ },
     },
   });
-  return Object.assign(server, { agent, builtins, board, licence, mcp, localApi, video });
+  return Object.assign(server, { agent, builtins, board, licence, mcp, localApi, video, safety });
 }

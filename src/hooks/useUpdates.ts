@@ -1,3 +1,4 @@
+import { privacyOn } from '../lib/privacy';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   UpdateInfo, checkForUpdate, installUpdate, onUpdateProgress, updatesSupported, currentVersion,
@@ -69,7 +70,7 @@ export function useUpdates() {
 
   // Optional check shortly after launch (off by default: it is the one request Lotus makes to GitHub).
   useEffect(() => {
-    if (!updatesSupported || !autoCheck) return;
+    if (!updatesSupported || !autoCheck || privacyOn()) return; // 0.27: privacy mode: no update checks
     const t = setTimeout(() => void appPaths().then((p) => { if (!p?.store) void check(); }), 4000);
     return () => clearTimeout(t);
     // run once per launch, not whenever the toggle flips later

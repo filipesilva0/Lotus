@@ -29,6 +29,7 @@ import { contextItemFromText } from './chat/helpers';
 import { startScheduler } from './tasks/store';
 import { loadMemory } from './memory/store';
 import { SettingsModal, type SettingsTab } from './components/modals/SettingsModal';
+import { PrivacyBadge } from './components/common/PrivacyBadge';
 import { AccountModal, AccountView } from './components/account/AccountModal';
 import type { LibraryTab } from './components/library/LibraryPane';
 import { ollamaClient } from './services/ollamaService';
@@ -129,6 +130,8 @@ const DEFAULT_SETTINGS: LotusSettings = {
   autoRename: true,
   agentTools: true,
   agentApproval: 'risky',
+  agentPlanFirst: 'work',
+  privacyMode: false,
   agentFolders: [],
   agentDeny: DEFAULT_DENY,
 };
@@ -594,7 +597,8 @@ export default function App() {
   return (
     <div className="h-screen w-screen flex flex-col">
       <TitleBar canGoBack={past.length > 0} canGoForward={future.length > 0} onBack={goBack} onForward={goForward}
-        leftPanel={panels.left} rightPanel={panels.right} onToggleLeft={toggleLeft} onToggleRight={toggleRight} menus={menus} />
+        leftPanel={panels.left} rightPanel={panels.right} onToggleLeft={toggleLeft} onToggleRight={toggleRight} menus={menus}
+        badge={settings.privacyMode ? <PrivacyBadge onClick={() => openSettings('licenses')} /> : null} />
       {panel}
       <AccountModal open={accountView !== null} view={accountView ?? 'signin'} onView={setAccountView} onClose={() => setAccountView(null)} sessions={chat.sessions} engines={eng.engines} />
       <AlertHost />

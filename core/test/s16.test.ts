@@ -51,7 +51,7 @@ describe('work mode run', () => {
     stops.push(ol.stop);
     const db = openDb(tmp('work'));
     const studio = tmp('work-studio');
-    kvApply(db, { set: { 'lotus.engineUrls.v1': JSON.stringify({ ollama: ol.url }), 'lotus.settings.v1': JSON.stringify({ agentApproval: 'risky' }) }, remove: [] });
+    kvApply(db, { set: { 'lotus.engineUrls.v1': JSON.stringify({ ollama: ol.url }), 'lotus.settings.v1': JSON.stringify({ agentApproval: 'risky', agentPlanFirst: 'off' }) }, remove: [] });
     const events: Record<string, any>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
     const svc = new AgentService({ db, studio, broadcast: (e) => events.push(e) });
     expect(svc.toolsFor({ workId: 'w1' }).map((t) => t.name)).toEqual(expect.arrayContaining(['plan.set', 'artifact.write', 'agent.delegate', 'ask.user', 'web.search']));

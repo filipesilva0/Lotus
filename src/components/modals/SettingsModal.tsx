@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Cpu, Gem, MessageSquare, Volume2, Palette, Shield, Download, SunMoon, Sparkles, Server, Sun, Moon, Wrench, SlidersHorizontal, Blocks } from 'lucide-react';
+import { X, ArchiveRestore, Cpu, Gem, MessageSquare, Volume2, Palette, Shield, Download, SunMoon, Sparkles, Server, Sun, Moon, Wrench, SlidersHorizontal, Blocks } from 'lucide-react';
 import { LotusSettings } from '../../types/lotus';
 import { IslandSettingsPanel, VoiceSettingsPanel } from './IslandSettingsPanel';
 import { Toggle } from '../common/Toggle';
@@ -7,6 +7,7 @@ import { Segmented, Select, IconBtn, InfoNote, SettingRow } from '../common/ui';
 import { FONTS } from '../../styles/theme';
 import type { FontFamily } from '../../types/lotus';
 import { PrivacyPanel } from './PrivacyPanel';
+import { BackupPanel } from './BackupPanel';
 import { UpdatesPanel } from './UpdatesPanel';
 import { EngineScalingPanel, MemorySkillsPanel, WebSearchPanel } from './LocalAgentSettings';
 import type { Updates } from '../../hooks/useUpdates';
@@ -40,6 +41,7 @@ export type SettingsTab =
   | 'island'
   | 'appearance'
   | 'updates'
+  | 'backup'
   | 'licenses'
   | 'pro'
   | 'advanced';
@@ -89,6 +91,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'island', label: 'Island', icon: Cpu },
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'updates', label: 'Updates', icon: Download },
+    { id: 'backup', label: 'Backup', icon: ArchiveRestore },
     { id: 'licenses', label: 'Privacy', icon: Shield },
     ...(settings.advancedMode ? [{ id: 'advanced' as SettingsTab, label: 'Advanced', icon: Blocks }] : []),
     ...(showPro ? [{ id: 'pro' as SettingsTab, label: 'Lotus Pro', icon: Gem }] : []),
@@ -238,11 +241,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {tab === 'updates' && <UpdatesPanel u={updates} />}
 
+            {tab === 'backup' && <BackupPanel />}
+
             {tab === 'pro' && <ProSettings />}
 
             {tab === 'advanced' && <AdvancedPanel settings={settings} onUpdateSettings={onUpdateSettings} />}
 
-            {tab === 'licenses' && <PrivacyPanel settings={settings} />}
+            {tab === 'licenses' && <PrivacyPanel settings={settings} onUpdateSettings={onUpdateSettings} />}
             </div>
           </div>
         </div>

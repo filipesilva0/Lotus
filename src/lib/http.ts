@@ -1,5 +1,6 @@
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { authHeaderFor, engineForUrl } from '../services/engineConfig';
+import { checkUrl } from './privacy';
 
 /** True inside the Tauri desktop shell, false in a plain browser (vite dev preview). */
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -10,6 +11,8 @@ export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
  */
 const rawHttp: typeof fetch = (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  // 0.27: privacy mode stops anything bound for the internet here, before it leaves the PC.
+  try { checkUrl(url); } catch (e) { return Promise.reject(e); }
   const headers = new Headers(init?.headers);
   // An engine on another computer may sit behind a proxy that wants a key (session 11).
   const auth = authHeaderFor(url);

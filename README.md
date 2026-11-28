@@ -221,6 +221,10 @@ Models download in the background. Everything else lives in **Engines & Models**
 
 Lotus is local-first by design. Nothing leaves your computer unless you switch it on.
 
+**Privacy mode** (Settings → Privacy, since 0.27) is one switch that cuts Lotus off from the internet: web search, cloud models, downloads, update checks, licence checks, crash reports, the browser tool and tool servers you added all stop, and the title bar shows *Offline*. Engines on this computer or your home network keep working.
+
+**Backups** (Settings → Backup, since 0.27) are one `.lotusbackup` file (a gzipped tar) with your chats, memory, voices, pictures, Work files, tasks, settings and plugins; models only if you ask, saved keys only if you tick them. Lotus makes one every week by default and keeps the last three. Before an agent changes one of your files it keeps a copy, so **Put Back** under the reply undoes the job.
+
 The setup guide and the Models page download only what you pick, and only from each project's own site: Lotus's engines from github.com (llama.cpp, stable-diffusion.cpp and sherpa-onnx releases, found through api.github.com), outside engine installers from github.com (Ollama, Voicebox) and download.comfy.org (ComfyUI), and models from huggingface.co (chat GGUFs, image models), github.com (sherpa-onnx voice and Whisper models), ollama.com and Voicebox's own sources.
 
 | What | When it goes online | What is sent |

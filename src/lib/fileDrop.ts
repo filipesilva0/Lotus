@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { clipboardFiles, dragHasFiles, nameFiles } from './fileKinds';
+import { checkUrl } from './privacy';
 
 export { clipboardFiles, dragHasFiles, nameFiles, sortFiles } from './fileKinds';
 
@@ -18,7 +19,7 @@ async function droppedLinks(dt: DataTransfer): Promise<File[]> {
   const urls = raw.split(/\r?\n/).map((u) => u.trim()).filter((u) => u && !u.startsWith('#') && /^(blob:|data:image\/)/.test(u));
   const out: File[] = [];
   for (const u of urls.slice(0, 20)) {
-    try { const b = await (await fetch(u)).blob(); if (b.size) out.push(new File([b], 'image.png', { type: b.type || 'image/png' })); } catch { /* gone */ }
+    try { checkUrl(u); const b = await (await fetch(u)).blob(); if (b.size) out.push(new File([b], 'image.png', { type: b.type || 'image/png' })); } catch { /* gone */ }
   }
   return nameFiles(out);
 }

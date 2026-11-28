@@ -205,6 +205,7 @@ export const filesWrite: Tool = {
     mode: { type: 'string', description: 'create, overwrite or append.', enum: ['create', 'overwrite', 'append'] },
   }, required: ['path', 'content'] },
   describe: (a) => `${a.mode === 'overwrite' ? 'Replace' : a.mode === 'append' ? 'Add to' : 'Create'} ${String(a.path)} (${String(a.content ?? '').length.toLocaleString('en')} characters)`,
+  touches(a, ctx) { const r = resolveInFolders(ctx.folders, a.path, true); return 'error' in r ? [] : [r.path]; },
   destructive(a, ctx) {
     // STATE #9: blanking a file with spaces is deleting its contents, whatever the approval setting.
     if (a.mode !== 'overwrite' || String(a.content ?? '').trim()) return null;
@@ -243,6 +244,7 @@ export const filesEdit: Tool = {
     all: { type: 'boolean', description: 'Replace every place it appears (default false).' },
   }, required: ['path', 'find', 'replace'] },
   describe: (a) => `Change ${String(a.path)}: replace “${String(a.find ?? '').replace(/\s+/g, ' ').slice(0, 60)}${String(a.find ?? '').length > 60 ? '…' : ''}”`,
+  touches(a, ctx) { const r = resolveInFolders(ctx.folders, a.path, true); return 'error' in r ? [] : [r.path]; },
   destructive(a, ctx) {
     if (String(a.replace ?? '').trim()) return null;
     const r = resolveInFolders(ctx.folders, a.path, true);
