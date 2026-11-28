@@ -225,7 +225,7 @@ async function reply(a: AbortController, recent: CallTurn[]) {
       if (stale(mine)) return;
       set({ phase: 'speaking' });
       // Without interrupt by voice nothing listens while Lotus talks: play straight out (0.21.6).
-      if (clip) await playSpeech(clip, { direct: !watch }); else await speak(sentence);
+      if (clip) await playSpeech(clip, { direct: !watch, text: sentence }); else await speak(sentence);
       if (!stale(mine)) heard.add(key(sentence));
     });
   };

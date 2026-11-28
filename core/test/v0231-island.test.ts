@@ -59,12 +59,12 @@ describe('the island while Lotus works, and the look', () => {
     expect(work).toContain('Menu');
     expect(read('island/Home.tsx')).toContain('onShowWork');
   });
-  test('frosted glass: see-through, light or dark, floating; Mac stays black', () => {
+  test('frosted glass: see-through, light or dark, floating (0.25: on a Mac too)', () => {
     const g = islandLook(false, 'glass', false);
     expect(g.glass && g.floating && !g.dark).toBe(true);
     expect(g.vars['--is-bg']).toMatch(/rgba\(246,246,250,0\.7\d\)/);
     expect(islandLook(true, 'glass', false).dark).toBe(true);
-    expect(islandLook(false, 'glass', true).vars['--is-bg']).toBe('#000');
+    expect(islandLook(false, 'glass', true).glass).toBe(true);
     for (const l of [islandLook(true, 'auto', false), islandLook(false, 'auto', false), g]) expect(l.vars['--is-ink']).toMatch(/^#/);
   });
   test('the floating shadow fits inside the window (no cut-off straight edges)', () => {

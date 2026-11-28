@@ -11,8 +11,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
 
-/// Session 16: flush with the top edge, so the island reads as growing out of the screen's top
-/// (the notch on a MacBook), like the Dynamic Island.
+/// The window starts at the top edge; 0.25: the web layer leaves a gap above the pill inside it
+/// (src/island/look.ts FLOAT_GAP / MAC_TOP), so the island floats and never touches the edge.
 const TOP_MARGIN: f64 = 0.0;
 /// How close to the top edge, and how far either side of the centre, counts as "reaching for it" (logical px).
 const EDGE_PX: f64 = 3.0;
@@ -151,9 +151,102 @@ fn watch(app: AppHandle) {
     }
 }
 
+/// 0.25: real frosted glass. On Windows the island window gets Acrylic (the desktop behind it is
+/// blurred by Windows itself) and is cut to the pill's shape with a window region, so the blur never
+/// shows as a rectangle. `x, y, width, height, radius` are the pill inside the window, in logical px;
+/// the region is 1 px smaller all round so its hard pixel edge sits under the pill's soft drawn edge.
+/// `glass: false` takes the blur and the cut away again (the white and black islands draw a shadow
+/// around the pill, which needs the whole window). Answers whether the real blur is on, so the web
+/// layer can pick a lighter tint; false on other systems or when Windows refuses.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn island_shape(app: AppHandle, glass: bool, dark: bool, x: f64, y: f64, width: f64, height: f64, radius: f64) -> Result<bool, String> {
+    let w = island(&app)?;
+    #[cfg(windows)]
+    {
+        shape::apply(&w, glass, dark, (x, y, width, height, radius))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (w, glass, dark, x, y, width, height, radius);
+        Ok(false)
+    }
+}
+
+/// The region for a pill, in physical px: (left, top, right, bottom, corner diameter).
+pub fn pill_region(rect: (f64, f64, f64, f64, f64), scale: f64) -> (i32, i32, i32, i32, i32) {
+    let (x, y, w, h, r) = rect;
+    let px = |v: f64| (v * scale).round() as i32;
+    let (l, t) = (px(x) + 1, px(y) + 1);
+    let (rt, b) = (px(x + w) - 1, px(y + h) - 1);
+    let d = (px(r.min(h / 2.0)) * 2 - 2).max(2);
+    // CreateRoundRectRgn leaves out the right and bottom edges, hence the + 1.
+    (l, t, rt.max(l + 1) + 1, b.max(t + 1) + 1, d)
+}
+
+#[cfg(windows)]
+mod shape {
+    use super::pill_region;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use tauri::window::{Color, Effect, EffectsBuilder};
+    use tauri::WebviewWindow;
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn, HRGN};
+
+    /// 0 = off, 1 = light glass, 2 = dark glass (so the effect is only set again when it changes).
+    static ON: AtomicU8 = AtomicU8::new(0);
+
+    pub fn apply(w: &WebviewWindow, glass: bool, dark: bool, rect: (f64, f64, f64, f64, f64)) -> Result<bool, String> {
+        let hwnd = w.hwnd().map_err(|e| e.to_string())?;
+        let want = if !glass { 0 } else if dark { 2 } else { 1 };
+        if ON.load(Ordering::SeqCst) != want {
+            let res = if want == 0 {
+                w.set_effects(None)
+            } else {
+                // Almost no tint from Windows: the island draws its own (look.ts), so light and dark match the drawn frost.
+                let tint = if dark { Color(20, 20, 26, 30) } else { Color(246, 246, 250, 30) };
+                w.set_effects(EffectsBuilder::new().effect(Effect::Acrylic).color(tint).build())
+            };
+            if let Err(e) = res {
+                ON.store(0, Ordering::SeqCst);
+                unsafe {
+                    let _ = SetWindowRgn(hwnd, None, true);
+                }
+                return if glass { Ok(false) } else { Err(e.to_string()) };
+            }
+            ON.store(want, Ordering::SeqCst);
+        }
+        unsafe {
+            if want == 0 {
+                let _ = SetWindowRgn(hwnd, None, true);
+                return Ok(false);
+            }
+            let scale = w.scale_factor().unwrap_or(1.0);
+            let (l, t, r, b, d) = pill_region(rect, scale);
+            let rgn: HRGN = CreateRoundRectRgn(l, t, r, b, d, d);
+            if rgn.is_invalid() {
+                return Ok(false);
+            }
+            // Windows owns the region from here on (it frees the old one).
+            Ok(SetWindowRgn(hwnd, Some(rgn), true) != 0)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::at_top_centre;
+    use super::{at_top_centre, pill_region};
+
+    #[test]
+    fn pill_region_sits_inside_the_drawn_pill() {
+        // 200 x 34 pill at (26, 10), radius 17, at 150 % scaling.
+        let (l, t, r, b, d) = pill_region((26.0, 10.0, 200.0, 34.0, 17.0), 1.5);
+        assert_eq!((l, t), (40, 16));
+        assert_eq!((r, b), (339, 66));
+        assert_eq!(d, 50);
+        // A radius bigger than half the height is a pill, not more.
+        let (_, _, _, _, d2) = pill_region((0.0, 0.0, 100.0, 20.0, 80.0), 1.0);
+        assert_eq!(d2, 18);
+    }
 
     #[test]
     fn top_centre_of_each_screen() {

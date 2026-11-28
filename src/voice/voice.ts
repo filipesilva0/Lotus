@@ -49,6 +49,20 @@ export async function builtinSpeech(text: string, o: { voice?: string; speaker?:
   return rpc<SavedMedia>('tts_builtin', { voice, text, speaker: o.speaker ?? p.speaker, speed: o.speed ?? 1, reference: o.reference, referenceText: o.referenceText, steps: o.steps });
 }
 
+/**
+ * 0.25: the island's teleprompter. Each time Lotus starts saying something aloud, the island hears
+ * what it says and how long it takes (ms), so it can show it line by line, like song lyrics.
+ */
+let sayN = 0;
+/** How long `text` takes to say at an everyday pace (≈ 14 characters a second), when the audio doesn't say. */
+export const sayMs = (text: string) => Math.max(900, Math.round(text.length / 14 * 1000));
+export function announceSay(text: string, ms?: number) {
+  const t = text.trim();
+  if (!t) return;
+  void emitEvent('voice:say', { id: ++sayN, text: t, ms: ms && Number.isFinite(ms) && ms > 0 ? Math.round(ms) : sayMs(t), at: Date.now() }).catch(() => undefined);
+}
+const announceWhenPlaying = (a: HTMLAudioElement, text: string) => { a.onplaying = () => { a.onplaying = null; announceSay(text, a.duration * 1000); }; };
+
 async function viaBuiltin(text: string): Promise<boolean> {
   if (!builtinVoicePrefs().on) return false;
   try {
@@ -60,6 +74,7 @@ async function viaBuiltin(text: string): Promise<boolean> {
     void deleteMedia(m.path).catch(() => undefined); // spoken notices aren't kept
     const a = new Audio(url);
     current = a;
+    announceWhenPlaying(a, text);
     await new Promise<void>((done) => { a.onended = () => done(); a.onerror = () => done(); void a.play().catch(() => done()); });
     URL.revokeObjectURL(url);
     return true;
@@ -106,9 +121,9 @@ export async function synthesize(text: string): Promise<Blob | null> {
 }
 
 /** Plays audio made by synthesize(); resolves when it ends or hush() stops it. */
-export async function playSpeech(audio: Blob, o: { direct?: boolean } = {}): Promise<void> {
+export async function playSpeech(audio: Blob, o: { direct?: boolean; /** 0.25: what it says, for the island's teleprompter. */ text?: string } = {}): Promise<void> {
   setState('speaking');
-  try { await playThroughLoop(audio, o); } finally { if (state === 'speaking') setState('idle'); }
+  try { await playThroughLoop(audio, { direct: o.direct, onStart: o.text ? (sec) => announceSay(o.text!, sec * 1000) : undefined }); } finally { if (state === 'speaking') setState('idle'); }
 }
 
 /**
@@ -168,6 +183,7 @@ async function viaVoicebox(text: string, profile: string): Promise<boolean> {
     const g = await voicebox.waitFor(q.id);
     const a = new Audio(await voicebox.audioUrl(g.id));
     current = a;
+    announceWhenPlaying(a, text);
     await new Promise<void>((done) => { a.onended = () => done(); a.onerror = () => done(); void a.play().catch(() => done()); });
     return true;
   } catch { return false; }
@@ -179,6 +195,7 @@ function viaSystem(text: string): Promise<boolean> {
   return new Promise((done) => {
     const u = new SpeechSynthesisUtterance(text);
     u.rate = 1.03;
+    u.onstart = () => announceSay(text, sayMs(text) / 1.03);
     u.onend = () => done(true);
     u.onerror = () => done(false);
     synth.speak(u);

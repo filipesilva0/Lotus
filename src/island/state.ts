@@ -3,6 +3,7 @@
 import { kv } from '../lib/store';
 import type { IslandSurface } from './look';
 import { DEFAULT_PINS } from './actions';
+import type { LyricsMode } from './lrc';
 export type IslandView = 'strip' | 'peek' | 'chat' | 'approval';
 export type Mood = 'idle' | 'thinking' | 'speaking' | 'listening' | 'alert' | 'happy' | 'sleep';
 
@@ -33,8 +34,16 @@ export interface IslandSettings {
   /** 0.23: minutes for a focus timer. */
   focusMinutes: number;
   /** 0.23: 'auto' = white island in light mode, black in dark mode; 'black' = always black.
-   *  0.23.1: 'glass' = frosted glass, see-through, light or dark with Lotus. */
+   *  0.23.1: 'glass' = frosted glass, see-through, light or dark with Lotus. 0.25: 'white' = always white. */
   surface: IslandSurface;
+  /** 0.25: the pin on the island: it stays open until you unpin it. */
+  pinned: boolean;
+  /** 0.25: the teleprompter: while Lotus talks, what it says shows on the island line by line. */
+  prompter: boolean;
+  /** 0.25: lyrics for the music playing ('listen' = Whisper on this PC; 'online' = LRCLIB first). */
+  lyrics: LyricsMode;
+  /** 0.25: when a call starts, offer to write it down live (asks every time; Windows). */
+  callOffer: boolean;
   /** Settings format. 2 (session 11) = the one-time "start switched off" reset has been applied. */
   schema?: number;
 }
@@ -45,6 +54,7 @@ const SCHEMA = 2;
 const DEFAULTS: IslandSettings = {
   enabled: false, model: '', voiceProfileId: '', autoCollapse: true, agents: true,
   wake: true, pins: DEFAULT_PINS, media: true, autoPause: true, clipboard: false, translateTo: 'English', calendarUrl: '', focusMinutes: 25, surface: 'auto',
+  pinned: false, prompter: true, lyrics: 'listen', callOffer: true,
   schema: SCHEMA,
 };
 

@@ -1,3 +1,5 @@
+mod audiotap;
+mod calls;
 mod context_files;
 mod downloads;
 mod engines;
@@ -100,6 +102,11 @@ pub fn run() {
             island::island_focus,
             island::island_visible,
             island::island_watch,
+            island::island_shape,
+            audiotap::audio_tap_start,
+            audiotap::audio_tap_take,
+            audiotap::audio_tap_stop,
+            calls::call_detect,
             media::media_now,
             media::media_control,
             media::media_pause_if_playing,

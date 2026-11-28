@@ -7,7 +7,7 @@
 //   note box    ask Lotus, or keep a note in memory or on the task board
 import React, { useState } from 'react';
 import {
-  ArrowUp, Brain, CalendarClock, CircleCheck, Clapperboard, Image as ImageIcon, ListPlus, MessageSquare, Mic, Music2,
+  ArrowUp, Brain, MicVocal, CalendarClock, CircleCheck, Clapperboard, Image as ImageIcon, ListPlus, MessageSquare, Mic, Music2,
   Pause, Phone, Play, Repeat, ScrollText, SkipBack, SkipForward, Sparkles, SquareKanban, Timer, Briefcase, Volume2, X, Inbox,
 } from 'lucide-react';
 import { Mascot } from './Mascot';
@@ -19,6 +19,7 @@ import type { Activity, Mood } from './state';
 import type { NowPlaying, ShelfItem } from './sources';
 import type { NextRow } from './nextUp';
 import { Focus, focusLabel, focusLeft } from './focus';
+import { PinBtn } from './Prompter';
 
 export const ACTION_ICON: Record<string, React.FC<{ className?: string }>> = {
   ask: MessageSquare, dictate: Mic, call: Phone, image: ImageIcon, 'clip-summary': ScrollText, 'read-clip': Volume2, focus: Timer,
@@ -59,6 +60,12 @@ export interface HomeProps {
   onShowWork?: () => void;
   /** A short note from the island (a routine started, nothing copied). */
   notice?: string | null;
+  /** 0.25: the pin keeps the island open. */
+  pinned: boolean;
+  onPin: () => void;
+  /** 0.25: show the lyrics of what's playing (when Lyrics isn't off in Settings). */
+  onLyrics?: () => void;
+  lyricsOn?: boolean;
 }
 
 const pinIcon = (id: string) => ACTION_ICON[id] ?? (id.startsWith('routine:') ? Repeat : Sparkles);
@@ -92,6 +99,7 @@ export const Home: React.FC<HomeProps> = (p) => {
         {p.head && <span className="flex items-center gap-1.5 text-[12px] font-semibold tabular-nums text-[var(--color-accent-vibrant)]">
           {p.head.progress != null && !p.head.done && `${Math.round(p.head.progress * 100)}%`}<Ring progress={p.head.progress ?? null} done={p.head.done} size={20} /></span>}
         <IconBtn label="Open Lotus" onClick={p.onOpen}><LotusMark size={18} /></IconBtn>
+        <PinBtn pinned={p.pinned} onPin={p.onPin} />
         <IconBtn label="Hide until something new happens" onClick={p.onHide}><X className="w-4 h-4" /></IconBtn>
       </div>
 
@@ -115,6 +123,7 @@ export const Home: React.FC<HomeProps> = (p) => {
               <p className="truncate text-[13px] font-semibold text-[var(--is-text)]">{p.media.title}</p>
               <p className="truncate text-[11px] text-[var(--is-muted)]">{[p.media.artist, p.media.app].filter(Boolean).join(' · ')}</p>
             </div>
+            {p.onLyrics && <IconBtn label={p.lyricsOn ? 'Hide the lyrics' : 'Show the lyrics'} pressed={!!p.lyricsOn} onClick={p.onLyrics}><MicVocal className={`w-4 h-4 ${p.lyricsOn ? 'text-[var(--color-accent-vibrant)]' : ''}`} /></IconBtn>}
             <IconBtn label="Previous" onClick={() => p.onMedia('prev')}><SkipBack className="w-4 h-4" /></IconBtn>
             <IconBtn label={p.media.playing ? 'Pause' : 'Play'} tone="raised" big onClick={() => p.onMedia('toggle')}>{p.media.playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}</IconBtn>
             <IconBtn label="Next" onClick={() => p.onMedia('next')}><SkipForward className="w-4 h-4" /></IconBtn>

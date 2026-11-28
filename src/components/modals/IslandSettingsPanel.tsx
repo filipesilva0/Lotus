@@ -75,18 +75,35 @@ export const IslandSettingsPanel: React.FC<{ models: { id: string; name: string 
         <Row title="Open with the mouse" hint="Push the mouse against the top centre of any screen and the island opens there, with your quick buttons, a note box and what's next.">
           <Toggle checked={s.wake} onChange={(v) => set({ wake: v })} ariaLabel="Open with the mouse" />
         </Row>
-        <Row title="Colour" hint="Match Lotus: white in light mode, black in dark mode. Frosted glass: see-through, light or dark with Lotus. On a Mac it is always black, to blend with the notch.">
+        <Row title="Colour" hint="The island is a floating pill just below the top of your screen. Match Lotus: white in light mode, black in dark mode. Frosted glass: see-through, light or dark with Lotus; on Windows it really blurs whatever is behind it.">
           <Select value={s.surface} onChange={(e) => set({ surface: e.target.value as IslandSettings['surface'] })} className="!w-52" aria-label="Island colour">
             <option value="auto">Match Lotus</option>
-            <option value="black">Always black</option>
+            <option value="white">White</option>
+            <option value="black">Black</option>
             <option value="glass">Frosted glass</option>
           </Select>
+        </Row>
+        <Row title="Keep it open" hint="Pinned, the island stays open until you unpin it. There is a pin button on the island too.">
+          <Toggle checked={s.pinned} onChange={(v) => set({ pinned: v })} ariaLabel="Keep the island open" />
         </Row>
       </Group>
 
       <Group title="On the island">
         <Row title="Now playing" hint="Shows the song or video playing on this PC, with play, pause and skip.">
           <Toggle checked={s.media} onChange={(v) => set({ media: v })} ariaLabel="Now playing" />
+        </Row>
+        <Row title="Show what Lotus says" hint="While Lotus talks out loud (read-aloud, voice calls, spoken notices), its words show on the island line by line, like song lyrics.">
+          <Toggle checked={s.prompter} onChange={(v) => set({ prompter: v })} ariaLabel="Show what Lotus says" />
+        </Row>
+        <Row title="Lyrics" hint="A lyrics button on Now playing. Listen on this PC: Lotus's Whisper writes down the words it hears in the music (private, works offline, best with clear vocals; needs a Whisper model). Look up online first: asks LRCLIB (lrclib.net) for the song's timed lyrics, sending only its title, artist and length, and listens when it has none. Windows only for now.">
+          <Select value={s.lyrics} onChange={(e) => set({ lyrics: e.target.value as IslandSettings['lyrics'] })} className="!w-52" aria-label="Lyrics">
+            <option value="off">Off</option>
+            <option value="listen">Listen on this PC</option>
+            <option value="online">Look up online first</option>
+          </Select>
+        </Row>
+        <Row title="Offer to write down calls" hint="When a call or video call starts (Zoom, Teams, Discord, WhatsApp, a call in your browser…), the island asks whether to write it down live. Nothing is heard before you say yes, it stays on this PC, and you choose at the end whether to keep it. Tell everyone on the call first: in many places, transcribing a call needs everyone's agreement. Windows only for now; needs a Whisper model.">
+          <Toggle checked={s.callOffer} onChange={(v) => set({ callOffer: v })} ariaLabel="Offer to write down calls" />
         </Row>
         <Row title="Pause music while Lotus talks" hint="Your music pauses during calls, dictation and read-aloud, and plays again when they end.">
           <Toggle checked={s.autoPause} onChange={(v) => set({ autoPause: v })} ariaLabel="Pause music while Lotus talks" />
