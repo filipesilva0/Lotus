@@ -216,6 +216,13 @@ export class Builtins {
   private chat: ChatServer = { state: 'stopped' };
   private chatProc: Subprocess | null = null;
   private chatStarting: Promise<string> | null = null;
+  /**
+   * 0.29 Compare: a second llama-server for the second model when two built-in models answer at once.
+   * Only started when both fit in video memory; it stops when the comparison ends (or the main one stops).
+   */
+  private side: { model: string; url: string; ctx: number; memMb: number; proc: Subprocess } | null = null;
+  /** The main server was started small so a second model fits next to it; the next Auto chat sizes it again. */
+  private pairSized = false;
   private releaseCache = new Map<BuiltinId, { at: number; data: ReturnType<typeof parseReleases> }>();
   private imageBusy = false;
 
@@ -625,6 +632,7 @@ export class Builtins {
     const m = all[id];
     if (!m) return false;
     if (this.chat.model === id) this.stopChat();
+    if (this.side?.model === id) this.stopSide();
     // Shared image files (one text encoder for two models) stay while another installed model uses them.
     const others = new Set(Object.values(all).filter((x) => x.id !== id).flatMap((x) => x.files));
     for (const f of m.files) if (!others.has(f)) removeTree(join(this.modelsDir, f));
@@ -655,7 +663,9 @@ export class Builtins {
     const running = this.chat.state === 'ready' && this.chat.model === modelId && this.chatProc && this.chatProc.exitCode === null && this.chat.url ? this.chat.url : null;
     if (this.chatStarting && this.chat.model === modelId) return this.chatStarting;
     if (o.auto) {
-      if (running && (this.chat.auto || this.chat.grown)) return Promise.resolve(running);
+      // While Compare runs two models, the main one is left as it is; afterwards Auto sizes it again.
+      if (running && (this.side || ((this.chat.auto || this.chat.grown) && !this.pairSized))) return Promise.resolve(running);
+      if (running && this.pairSized) return this.launchChat(modelId, o);
       return (async () => {
         // A server started by hand with a context too big for the GPU is restarted at the size that fits.
         if (running) { try { if ((this.chat.ctx ?? 0) <= (await this.chatFit(modelId)).ctx) return running; } catch { return running; } }
@@ -715,6 +725,7 @@ export class Builtins {
   private async startChat(modelId: string, o: { ctx?: number; auto?: boolean; grow?: boolean }): Promise<string> {
     const prev = this.chatProc;
     this.stopChat(false);
+    this.pairSized = false;
     const { m, gguf, info, weightsMb, hasVision } = this.modelFiles(modelId);
     // Measure free memory only once the old server has let go of its share.
     if (prev && o.auto) { await Promise.race([prev.exited, Bun.sleep(5000)]); await Bun.sleep(500); }
@@ -762,6 +773,7 @@ export class Builtins {
   }
 
   stopChat(emit = true) {
+    this.stopSide();
     const p = this.chatProc;
     this.chatProc = null;
     if (p && p.exitCode === null) { try { p.kill(); } catch { /* gone */ } }
@@ -769,6 +781,91 @@ export class Builtins {
     if (emit) this.emit();
     return true;
   }
+
+  // ── 0.29 Compare: two built-in models at once ─────────────────────────
+  /**
+   * Can models `a` and `b` answer at the same time, each with `ctx` tokens of context? Only when the
+   * graphics card (or a Mac's shared memory) has room for both. Without a graphics card, or when they
+   * don't fit, the answer is no and Compare runs them one after another (on a processor two models at
+   * once are not faster, they just share it).
+   */
+  async pairFit(a: string, b: string, ctx: number): Promise<{ fits: boolean; needMb: number; budgetMb: number | null; reason?: 'no-gpu' | 'too-big' | 'same' }> {
+    if (a === b) return { fits: false, needMb: 0, budgetMb: null, reason: 'same' };
+    const fa = this.modelFiles(a), fb = this.modelFiles(b);
+    const c = Math.min(MAX_CHAT_CTX, Math.max(MIN_CHAT_CTX, ctx));
+    const needMb = memoryMb(fa.info, fa.weightsMb, fa.hasVision, c) + memoryMb(fb.info, fb.weightsMb, fb.hasVision, c);
+    const base = await this.chatBudgetMb();
+    if (base === null) return { fits: false, needMb, budgetMb: null, reason: 'no-gpu' };
+    // What our own second server holds is free for this pair too.
+    const budgetMb = Math.round(base + (this.side && this.side.proc.exitCode === null ? this.side.memMb : 0));
+    return needMb <= budgetMb ? { fits: true, needMb, budgetMb } : { fits: false, needMb, budgetMb, reason: 'too-big' };
+  }
+
+  /**
+   * Starts `a` on the main server and `b` on a second one, both with at least `ctx` tokens, and returns
+   * both addresses; or null (with the reason) when they don't fit together.
+   */
+  async ensurePair(a: string, b: string, ctx: number): Promise<{ urls: [string, string] | null; reason?: string }> {
+    const fit = await this.pairFit(a, b, ctx);
+    if (!fit.fits) return { urls: null, reason: fit.reason };
+    const c = Math.min(MAX_CHAT_CTX, Math.max(MIN_CHAT_CTX, ctx));
+    const fb = this.modelFiles(b);
+    const needB = memoryMb(fb.info, fb.weightsMb, fb.hasVision, c);
+    // Keep the main server if it already runs `a` with enough context and still leaves room for `b`;
+    // otherwise start it again at the smaller size (an Auto server usually takes all the free memory).
+    const running = this.chat.state === 'ready' && this.chat.model === a && this.chatProc?.exitCode === null && (this.chat.ctx ?? 0) >= c;
+    const fa = this.modelFiles(a);
+    const mainMb = running ? this.chat.memMb ?? memoryMb(fa.info, fa.weightsMb, fa.hasVision, this.chat.ctx ?? c) : memoryMb(fa.info, fa.weightsMb, fa.hasVision, c);
+    let urlA: string;
+    if (running && fit.budgetMb !== null && fit.budgetMb - mainMb >= needB) urlA = this.chat.url!;
+    else {
+      const keepSide = this.side;
+      this.side = null; // startChat stops the side server; keep it if it already runs `b`
+      try { urlA = await this.launchChat(a, { ctx: c }); } finally { if (keepSide && keepSide.proc.exitCode === null) { if (keepSide.model === b && keepSide.ctx >= c) this.side = keepSide; else { try { keepSide.proc.kill(); } catch { /* gone */ } } } }
+      this.pairSized = true;
+    }
+    const urlB = await this.ensureSide(b, c, needB);
+    return { urls: [urlA, urlB] };
+  }
+
+  private async ensureSide(modelId: string, ctx: number, memMb: number): Promise<string> {
+    if (this.side && this.side.model === modelId && this.side.ctx >= ctx && this.side.proc.exitCode === null) return this.side.url;
+    this.stopSide();
+    const { m, gguf } = this.modelFiles(modelId);
+    const exe = this.exe('llama', 'llama-server');
+    const help = await this.sdcppHelp(exe);
+    const port = await freePort();
+    const args = ['-m', join(this.modelsDir, gguf), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-np', '1', '--alias', modelId, '--no-webui', '--jinja'];
+    if (m.mmproj) args.push('--mmproj', join(this.modelsDir, m.mmproj));
+    if (help.includes('--reasoning-format')) args.push('--reasoning-format', 'deepseek');
+    const logPath = join(this.enginesDir, ENGINE_DIR.llama, 'server-2.log');
+    mkdirSync(dirname(logPath), { recursive: true });
+    this.d.log?.(`llama-server (second, for Compare): ${gguf} on ${port}, context ${ctx} (about ${memMb} MB)`);
+    const proc = Bun.spawn([exe, ...args], { cwd: dirname(exe), stdout: Bun.file(logPath), stderr: Bun.file(logPath), stdin: 'ignore', windowsHide: true });
+    const url = `http://127.0.0.1:${port}`;
+    this.side = { model: modelId, url, ctx, memMb, proc };
+    const f = this.d.fetch ?? fetch;
+    const t0 = now();
+    while (now() - t0 < 300_000) {
+      if (proc.exitCode !== null || this.side?.proc !== proc) {
+        if (this.side?.proc === proc) this.side = null;
+        throw new Error(`The second chat engine stopped while loading ${m.title}. There may not be room for two models; Compare will run them one after another.`);
+      }
+      try { const r = await f(`${url}/health`, { signal: AbortSignal.timeout(2000) }); if (r.ok) return url; } catch { /* loading */ }
+      await Bun.sleep(400);
+    }
+    this.stopSide();
+    throw new Error(`${m.title} took more than five minutes to load as the second model.`);
+  }
+
+  /** Stops the second server (Compare finished); its memory is free again. */
+  stopSide() {
+    const s = this.side;
+    this.side = null;
+    if (s && s.proc.exitCode === null) { try { s.proc.kill(); } catch { /* gone */ } }
+    return true;
+  }
+  sideStatus() { return this.side ? { model: this.side.model, url: this.side.url, ctx: this.side.ctx, memMb: this.side.memMb } : null; }
 
   /** Stops llama-server and waits until it has really exited and the GPU driver has freed its memory. */
   async stopChatAndWait(): Promise<void> {

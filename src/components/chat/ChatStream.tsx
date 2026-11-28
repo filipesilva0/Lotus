@@ -19,6 +19,7 @@ import { AgentSteps, CheckpointBar, UnverifiedNote } from './AgentSteps';
 import { draftLabel } from '../../chat/rethink';
 import type { ChatToolCall } from '../../types/lotus';
 import type { ChatSession as Session } from '../../types/lotus';
+import { CompareView } from './CompareView';
 
 interface Props {
   session: ChatSession; isStreaming: boolean; autoScroll: boolean; reasoningMode: 'collapsed' | 'expanded' | 'hidden';
@@ -38,6 +39,8 @@ interface Props {
   onRewind?: (msgId: string) => void; onCancelRewind?: () => void; onBranch?: (msgId: string) => void;
   /** 0.25: every chat (for the branch map) and opening another one. */
   allSessions?: Session[]; onOpenChat?: (id: string) => void;
+  /** 0.29: keep one answer of a comparison (an index, or 'combined'). */
+  onKeep?: (msgId: string, choice: number | 'combined') => void;
 }
 
 export const ThinkingDrawer: React.FC<{ m: ChatMessage; mode: 'collapsed' | 'expanded' | 'hidden' }> = ({ m, mode }) => {
@@ -70,7 +73,7 @@ export const ThinkingDrawer: React.FC<{ m: ChatMessage; mode: 'collapsed' | 'exp
   );
 };
 
-export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, reasoningMode, onEdit, onRegenerate, onSwitch, onMemory, onOpenArtifact, onAnswer, onInstall, onImage, onFeedback, onStep, onRewind, onCancelRewind, onBranch, allSessions = [], onOpenChat }) => {
+export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, reasoningMode, onEdit, onRegenerate, onSwitch, onMemory, onOpenArtifact, onAnswer, onInstall, onImage, onFeedback, onStep, onRewind, onCancelRewind, onBranch, allSessions = [], onOpenChat, onKeep }) => {
   const modelName = session.model || 'The model';
   const end = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -97,7 +100,8 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
-      <div className="max-w-[760px] mx-auto space-y-5">
+      {/* 0.29: a chat with compared answers gets room for two or three columns. */}
+      <div className={cx('mx-auto space-y-5', shown.some((m) => m.compare) ? 'max-w-[1180px]' : 'max-w-[760px]')}>
         {(session.branchOf || points.length > 0 || children.length > 0) && (
           <BranchMap parentTitle={session.branchOf ? parent?.title ?? session.branchOf.title : null} parentGone={!!session.branchOf && !parent}
             onParent={parent && onOpenChat ? () => onOpenChat(parent.id) : undefined}
@@ -121,8 +125,16 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                   <User className="w-3.5 h-3.5" />
                 </div>
               )}
+              {m.compare ? (
+                <div className="min-w-0 flex-1">
+                  <ReplyHeader live={!!m.isStreaming} detail={`compared ${m.compare.answers.length} answers`} />
+                  <CompareView m={m} canKeep={!!onKeep && isLast && !m.isStreaming && !isStreaming} onKeep={(choice) => onKeep?.(m.id, choice)} />
+                  {m.interrupted && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)]">Stopped here.</p>}
+                  {isLast && !m.isStreaming && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)]">Keep one to carry on with it. If you just write your next message, the {m.compare.combine && m.content ? 'combined reply' : 'first answer'} is kept and the others stay as its other versions.</p>}
+                </div>
+              ) : (
               <div className={cx('min-w-0', user ? 'max-w-[85%] flex flex-col items-end' : 'max-w-full')}>
-                {!user && <ReplyHeader live={!!m.isStreaming} />}
+                {!user && <ReplyHeader live={!!m.isStreaming} detail={m.from ? `· ${m.from}` : undefined} />}
                 {!user && <ThinkingDrawer m={m} mode={reasoningMode} />}
                 {!user && <AgentSteps steps={(m.tools ?? []).filter((t) => t.tool)} onDecide={m.isStreaming && onStep ? (t, allow, always, change) => onStep(m.id, t, allow, always, change) : undefined} />}
                 {!user && !m.isStreaming && <CheckpointBar steps={(m.tools ?? []).filter((t) => t.tool)} />}
@@ -259,6 +271,7 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                   {!user && m.tokensPerSec ? <span className="ml-1.5 text-[12px] text-[var(--color-text-muted)] tabular-nums">{m.tokensPerSec} tok/s</span> : null}
                 </div>
               </div>
+              )}
             </div>
           );
         })}

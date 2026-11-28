@@ -61,6 +61,14 @@ export interface ChatMessage {
   /** Thumbs up / down on a reply, and the note shown after the click (session 13). */
   feedback?: 'good' | 'bad';
   feedbackNote?: string;
+  /** 0.29: answers from several models side by side (chat/compare.ts); content is the combined reply, if any. */
+  compare?: import('../chat/compare').CompareData;
+  /** 0.29: who wrote this reply, when it came from a comparison ("Fast coder · On this PC"). */
+  from?: string;
+  /** 0.29: in a side-by-side chat, which side this reply belongs to. */
+  lane?: 0 | 1;
+  /** 0.29: why a side-by-side reply hasn't started yet ("Starts when the answer before it finishes"). */
+  wait?: string;
 }
 
 export interface ChatSession {
@@ -106,6 +114,10 @@ export interface ChatSession {
   personalityId?: string;
   /** 0.25: how replies are written in this chat; missing = the default in Settings (chat/replyStyle.ts). */
   replyStyle?: ReplyStyle;
+  /** 0.29: every message in this chat is answered by the models picked in Compare (settings.compare). */
+  compareOn?: boolean;
+  /** 0.29: two chats side by side, each with its own model (a preset, 'current' or 'model:<id>'). */
+  split?: { picks: [string, string]; labels?: [string, string] };
 }
 
 export type ReplyStyle = 'normal' | 'concise' | 'explanatory' | 'learning' | 'proactive';
@@ -242,6 +254,8 @@ export interface LotusSettings {
   activePresetId?: string;
   /** 0.28: OpenAI-style cloud services you added (Settings → Models). Their keys live with the engine keys. */
   cloudProviders?: CloudProvider[];
+  /** 0.29: what Compare asks (picks), and whether one model combines the answers into one reply. */
+  compare?: import('../chat/compare').CompareSettings;
   /** 0.25: personalities you made (the ready-made ones live in chat/personalities.ts). */
   personalities?: Personality[];
   /** 0.25: personality for new chats ('' = none). */

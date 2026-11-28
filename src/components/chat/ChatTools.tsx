@@ -1,7 +1,8 @@
 // 0.25: the Chat page's extra tray tools: Style (personality and reply style for this chat), Export,
 // and the sign that shows which rules files this chat follows. 0.28: Presets, and the cloud note.
+// 0.29: Compare (several answers side by side, optionally combined into one) and the side-by-side chat.
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Cloud, Download, FileCode2, Layers, Palette, Plus, ScrollText } from 'lucide-react';
+import { Check, Cloud, Columns2, Download, FileCode2, GitCompareArrows, Layers, Palette, Plus, ScrollText, Square, SquareCheck } from 'lucide-react';
 import type { ModelPreset } from '../../chat/presets';
 import { PRESET_IDEAS } from '../../chat/presets';
 import type { ThinkLevel } from '../../chat/thinkLevel';
@@ -186,3 +187,66 @@ export const LeavesPcNote: React.FC<{ service: string; onLocal: () => void }> = 
     <button type="button" className="font-medium text-[var(--color-accent-vibrant)] hover:underline" onClick={onLocal}>Use this PC instead</button>
   </p>
 );
+
+/** 0.29: one thing that can answer in Compare (what is chosen now, a preset, or a model). */
+export interface CompareOption { pick: string; label: string; hint: string; cloud?: boolean }
+
+/**
+ * 0.29 Compare: switch it on for this chat, pick two or three answerers, and choose whether one model
+ * combines their answers into one reply. Also starts a side-by-side chat with the first two.
+ */
+export const CompareMenu: React.FC<{
+  on: boolean; onToggle: (on: boolean) => void;
+  options: CompareOption[]; picks: string[]; onPicks: (p: string[]) => void;
+  combine: boolean; onCombine: (v: boolean) => void; combiner: string; onCombiner: (p: string) => void;
+  how: string; onSplit: () => void; max: number;
+}> = ({ on, onToggle, options, picks, onPicks, combine, onCombine, combiner, onCombiner, how, onSplit, max }) => {
+  const chosen = picks.filter((p) => options.some((o) => o.pick === p));
+  const toggle = (p: string) => onPicks(chosen.includes(p) ? chosen.filter((x) => x !== p) : chosen.length >= max ? chosen : [...chosen, p]);
+  return (
+    <TrayMenu icon={<GitCompareArrows className="w-4 h-4" />} label={on ? `Compare · ${chosen.length}` : 'Compare'} active={on} width={340}
+      tip="Ask once and see answers from two or three models side by side, then keep the best or combine them">
+      {(close) => (<>
+        <div className="flex items-center gap-2 px-2.5 py-1.5">
+          <span className="flex-1 text-[13px] font-medium">Compare answers in this chat</span>
+          <Toggle checked={on} onChange={(v) => onToggle(v)} ariaLabel="Compare answers in this chat" size="sm" disabled={!on && chosen.length < 2} />
+        </div>
+        <p className="px-2.5 pb-1 text-[12px] text-[var(--color-text-muted)] leading-snug">
+          {chosen.length < 2 ? `Pick two or three to compare (${chosen.length} picked).` : `${chosen.length} answer every message. Keep the best one; the others stay as its other versions.`}
+        </p>
+        <Heading>Who answers (up to {max})</Heading>
+        {options.map((o) => {
+          const sel = chosen.includes(o.pick);
+          return (
+            <button key={o.pick} type="button" role="menuitemcheckbox" aria-checked={sel} onClick={() => toggle(o.pick)} disabled={!sel && chosen.length >= max}
+              className={cx('w-full flex items-start gap-2 px-2.5 py-1.5 rounded-[6px] text-left text-[13px] disabled:opacity-50 focus:outline-none focus-visible:bg-[var(--hover)]', sel ? 'bg-[var(--color-accent-pastel)]' : 'hover:bg-[var(--hover)]')}>
+              <span className="w-4 shrink-0 mt-0.5">{sel ? <SquareCheck className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" /> : <Square className="w-3.5 h-3.5 text-[var(--color-text-muted)]" />}</span>
+              <span className="min-w-0 flex-1"><span className="block truncate">{o.label}</span><span className="block text-[12px] text-[var(--color-text-muted)] truncate">{o.hint}</span></span>
+              {o.cloud && <Cloud className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--c-orange)]" aria-label="Cloud: leaves this PC" />}
+            </button>
+          );
+        })}
+        {options.length < 2 && <p className="px-2.5 pb-1.5 text-[12px] text-[var(--color-text-muted)] leading-snug">You need two models or presets. Save a preset next to the message box, or get another model in Models.</p>}
+        <div role="separator" className="my-1 mx-2 h-px bg-[var(--sep)]" />
+        <div className="flex items-center gap-2 px-2.5 py-1.5">
+          <span className="flex-1 min-w-0"><span className="block text-[13px]">Combine into one reply</span><span className="block text-[12px] text-[var(--color-text-muted)] leading-snug">One model reads every answer and writes one reply from the best parts.</span></span>
+          <Toggle checked={combine} onChange={onCombine} ariaLabel="Combine the answers into one reply" size="sm" />
+        </div>
+        {combine && (
+          <label className="flex items-center gap-2 px-2.5 pb-1.5 text-[12px] text-[var(--color-text-muted)]">
+            Combined by
+            <select value={options.some((o) => o.pick === combiner) ? combiner : 'current'} onChange={(e) => onCombiner(e.target.value)}
+              className="flex-1 min-w-0 h-7 px-1.5 rounded-[6px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] text-[13px] text-[var(--color-text-main)] focus:outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]">
+              {options.map((o) => <option key={o.pick} value={o.pick}>{o.label}</option>)}
+            </select>
+          </label>
+        )}
+        {chosen.length >= 2 && <p className="px-2.5 py-1 text-[12px] text-[var(--color-text-muted)] leading-snug">{how}</p>}
+        <p className="px-2.5 pb-1 text-[12px] text-[var(--color-text-muted)] leading-snug">Compared answers don’t use tools, web search or memory, so each model answers from your words alone.</p>
+        <div role="separator" className="my-1 mx-2 h-px bg-[var(--sep)]" />
+        <Item title="Two chats side by side" hint={chosen.length >= 2 ? 'A new chat in two columns with the first two picked, each keeping its own conversation' : 'Pick two above first'}
+          icon={<Columns2 className="w-3.5 h-3.5 text-[var(--color-text-muted)]" />} onClick={() => { if (chosen.length >= 2) { close(); onSplit(); } }} />
+      </>)}
+    </TrayMenu>
+  );
+};

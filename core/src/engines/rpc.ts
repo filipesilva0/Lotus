@@ -13,6 +13,9 @@
 //   job_cancel { jobId }
 //   chat_ensure { model, ctx? }                 → { url }       (starts llama-server with that model)
 //   chat_stop
+//   chat_pair_fit { a, b, ctx }                 → { fits, needMb, budgetMb, reason? }   (0.29 Compare: room for two models at once?)
+//   chat_pair { a, b, ctx }                     → { urls: [a, b] | null, reason? }   starts both when they fit
+//   chat_side_stop                              stops the second server
 //   comfy_link_models { root? }                 → { files }   (ComfyUI reads Lotus Studio/Models/image)
 //   image_builtin { profile, prompt, … dir?, refs?, genId } → { images: MediaRow[], references, dir, … }   events { type: 'builtin-image', genId, step, total }
 //                                               (0.9.5: everything goes in Images/<dir>/ as Reference N and Output N)
@@ -139,6 +142,9 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
     // The context Auto would give this model now (Settings → Chat shows it).
     case 'chat_fit': return { found: true, value: await b.chatFit(str(a.model)) };
     case 'chat_stop': return { found: true, value: b.stopChat() };
+    case 'chat_pair_fit': return { found: true, value: await b.pairFit(str(a.a), str(a.b), num(a.ctx, 8192)) };
+    case 'chat_pair': return { found: true, value: await b.ensurePair(str(a.a), str(a.b), num(a.ctx, 8192)) };
+    case 'chat_side_stop': return { found: true, value: b.stopSide() };
     // Lets ComfyUI read Lotus Studio/Models/image (root = ComfyUI's own folder, if known).
     case 'comfy_link_models': return { found: true, value: { files: linkComfy(join(b.modelsDir, 'image'), { root: str(a.root) || undefined, desktopConfigDir: a.desktop === false ? undefined : comfyDesktopConfigDir() }) } };
     case 'image_builtin': {
