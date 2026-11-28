@@ -41,3 +41,15 @@ export function thinkFromCommand(arg: string, current: ThinkLevel): ThinkLevel |
   if (a === 'med') return 'medium';
   return isThinkLevel(a) ? a : null;
 }
+
+/**
+ * 0.24: which passes a thinking level runs in src/chat/thinking.ts (the browser preview, or Chat with tools off). Low: a short
+ * analysis, then the answer. Medium: a full analysis, then the answer. High: analyse, draft, check, final
+ * (the old Think on). Max: the same with more room for the analysis and the check.
+ */
+export function passesFor(level: ThinkLevel): { analyse: number; check: boolean; review: number } {
+  if (level === 'low') return { analyse: 500, check: false, review: 0 };
+  if (level === 'medium') return { analyse: 1200, check: false, review: 0 };
+  if (level === 'max') return { analyse: 2400, check: true, review: 1600 };
+  return { analyse: 1200, check: true, review: 900 };
+}

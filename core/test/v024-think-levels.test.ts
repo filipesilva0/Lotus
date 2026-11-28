@@ -16,8 +16,7 @@ import { thinkLevel, thinkPlan, type ThinkLevel } from '../src/agent/think';
 import { ALL_TOOLS } from '../src/agent/service';
 import type { AgentEvent } from '../src/agent/types';
 import { fakeOllama, last } from './fakes';
-import { THINK_LEVELS, thinkFromCommand, thinkLevelOf } from '../../src/chat/thinkLevel';
-import { passesFor } from '../../src/chat/thinking';
+import { THINK_LEVELS, passesFor, thinkFromCommand, thinkLevelOf } from '../../src/chat/thinkLevel';
 
 const dirs: string[] = [];
 const stops: (() => void)[] = [];

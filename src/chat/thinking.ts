@@ -8,7 +8,7 @@
 // each pass. Pass outputs are shown in the reply's "Thought for…" drawer, never mixed into the answer.
 
 import type { ChatOptions, ChatStats, ChatTurn } from '../services/ollamaService';
-import type { ThinkLevel } from './thinkLevel';
+import { passesFor, type ThinkLevel } from './thinkLevel';
 import { llm } from '../services/llm';
 
 export interface Stage { id: 'analyse' | 'draft' | 'check' | 'final'; label: string }
@@ -59,17 +59,6 @@ Apply every fix from the review${/^\s*NO ISSUES\s*$/i.test(review) ? ' (there we
 export const thinkValue = (model: string, level: ThinkLevel = 'high'): boolean | 'low' | 'medium' | 'high' =>
   (/gpt-oss/i.test(model) ? (level === 'low' ? 'low' : level === 'medium' ? 'medium' : 'high') : true);
 
-/**
- * 0.24: which passes a thinking level runs here (the browser preview, or Chat with tools off). Low: a short
- * analysis, then the answer. Medium: a full analysis, then the answer. High: analyse, draft, check, final
- * (the old Think on). Max: the same with more room for the analysis and the check.
- */
-export function passesFor(level: ThinkLevel): { analyse: number; check: boolean; review: number } {
-  if (level === 'low') return { analyse: 500, check: false, review: 0 };
-  if (level === 'medium') return { analyse: 1200, check: false, review: 0 };
-  if (level === 'max') return { analyse: 2400, check: true, review: 1600 };
-  return { analyse: 1200, check: true, review: 900 };
-}
 
 /**
  * Runs the passes and yields the final answer's tokens. `turns` is the normal request
