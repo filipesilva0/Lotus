@@ -1,4 +1,4 @@
-// How the island moves and how much it says (0.24.2), after Apple's Live Activities / Dynamic Island
+// How the island moves and how much it says (0.24.3), after Apple's Live Activities / Dynamic Island
 // guidance: glanceable essentials only (a leading glyph and one short trailing value when slim, one
 // line when it peeks), margins concentric with the pill's round ends, medium-or-heavier text, and
 // animations that keep the elements and morph between sizes rather than popping in.

@@ -71,7 +71,7 @@ const WIN = typeof navigator !== 'undefined' && /Win/.test(navigator.platform);
 const COMPACT = { w: 200, h: 34 };
 /** The teleprompter's last line stays this long after Lotus stops talking. */
 const SAY_LINGER = 2600;
-/** 0.24.2: the slim pill's glyph sits concentric with its round ends; so does the peek's face. */
+/** 0.24.3: the slim pill's glyph sits concentric with its round ends; so does the peek's face. */
 const PILL_INSET = concentric(34, 22);
 const PEEK_GLYPH = 32, PEEK_INSET = concentric(56, 32);
 /** 0.24.1: room around the glass pill inside its window (px). */
@@ -626,7 +626,7 @@ export const Island: React.FC = () => {
 
   const line = voice === 'listening' ? 'Listening…' : voice === 'transcribing' ? 'Got it, writing it down…' : voice === 'speaking' ? 'Speaking…' : head ? head.label : '';
   // Compact trailing value: a number when there is one, else a word (Dynamic Island keeps it to one value).
-  // 0.24.2: one short value at most (a number or a time); words became symbols (Apple: compact = glanceable).
+  // 0.24.3: one short value at most (a number or a time); words became symbols (Apple: compact = glanceable).
   const trailing = voice !== 'idle' ? '' : head ? (head.done ? '' : head.progress != null ? `${Math.round(head.progress * 100)}%` : running.length > 1 ? `${running.length}` : '')
     : focus ? focusLabel(left) : '';
   const kicker = voice !== 'idle' ? 'Voice' : head ? wordOf(head) : new Date(now).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
@@ -639,7 +639,7 @@ export const Island: React.FC = () => {
   const radius = pillRadius(drawn.h);
   const motion = reduceMotion();
   const closing = phase === 'closing';
-  // 0.24.2: a real spring to open and morph (Apple keeps elements and morphs between sizes), a soft fold to close.
+  // 0.24.3: a real spring to open and morph (Apple keeps elements and morphs between sizes), a soft fold to close.
   const spring = closing ? FOLD : SPRING;
   const dur = motion ? '.01s' : closing ? `${CLOSE_MS / 1000}s` : `${OPEN_MS / 1000}s`;
   const surfaceStyle: React.CSSProperties = {
@@ -653,7 +653,7 @@ export const Island: React.FC = () => {
     transition: ['width', 'height', 'border-radius', 'left', 'transform'].map((k) => `${k} ${dur} ${spring}`).concat(`opacity ${motion ? '.12s' : closing ? '.22s' : '.16s'} ease`).join(', '),
   };
   // The content shows once the island has room for it, and goes first when it closes.
-  // 0.24.2: it eases in (fades up from a slight blur and 97 % size) just after the pill starts to grow,
+  // 0.24.3: it eases in (fades up from a slight blur and 97 % size) just after the pill starts to grow,
   // and leaves first when it folds. Reduce Motion: a plain fade.
   const contentStyle: React.CSSProperties = motion
     ? { opacity: small ? 0 : 1, transition: 'opacity .15s ease' }
@@ -683,7 +683,7 @@ export const Island: React.FC = () => {
                     </span>
                   </div>
                 ) : (
-                  // 0.24.2: one line (Apple: the expanded view shows the essentials, not a paragraph), the glyph
+                  // 0.24.3: one line (Apple: the expanded view shows the essentials, not a paragraph), the glyph
                   // concentric with the round end, the full text in the tooltip and for screen readers.
                   <div style={{ padding: PEEK_INSET }} title={title}>
                     <div className="flex items-center gap-3">
