@@ -11,7 +11,10 @@ import { kv, storeMode } from '../lib/store';
 import { reportActivity } from '../lib/bus';
 import { uid } from '../lib/persist';
 import { builtinGenerate, builtinUpscale } from '../services/builtinImages';
-import { settingsFor, sizeFor, type ImageProfile } from '../models/imageProfiles';
+import { FAMILIES, guessFamily, settingsFor, sizeFor, type ImageProfile } from '../models/imageProfiles';
+import { areaPrompt, areaRegions, areasPrompt, FIX, fixRegions, guideLabel, guideSupport, guideToolFor, isUnionFile, NO_GUIDES, sizeForShape, type AreaBox, type FixPart, type GuideKind, type Region } from '../images/guides';
+import { cutOut, fitGuide, pasteBack } from '../images/guideCanvas';
+import { IMAGE_TOOLS } from '../images/tools';
 
 export interface GenSession {
   id: string; title: string; ts: number; pinned?: boolean; folderId?: string;
@@ -33,6 +36,19 @@ export interface ImageParams {
   hires?: boolean; hiresScale?: number; hiresStrength?: number;
   /** 0.30: patterns and textures that repeat with no seams (Lotus's engine). */
   seamless?: boolean;
+  /** 0.31: find faces after each picture and redraw them in more detail. */
+  fixFaces?: boolean;
+}
+
+/** 0.31: the guide in the prompt box, used by the next Generate. */
+export interface ActiveGuide {
+  kind: GuideKind; image: Blob; url: string; w: number; h: number;
+  /** How closely to follow it (0..2; 1 = fully). */
+  strength: number;
+  /** A guide model file the user added (Models/image/controlnet) instead of the one Lotus downloads. */
+  file?: string;
+  /** Make the picture the guide's shape (on by default). */
+  followShape: boolean;
 }
 
 /** One pass's pictures; each can carry its own details (a round's strength, a grid cell's settings). */
@@ -42,7 +58,13 @@ interface PassOpts {
   /** undefined: the seed in the parameters; null: a new random one. */
   seed?: number | null; count?: number;
   start?: Blob | string; mask?: Blob; seamless?: boolean; dir?: string;
+  /** 0.31: a guide already fitted to the picture's size. */
+  guide?: { kind: GuideKind; image: Blob; strength: number; file?: string };
+  /** 0.31: what to say while a guide model downloads the first time. */
+  note?: (text: string) => void;
 }
+/** ComfyUI's names for the kinds of guide SDXL's union model takes (SetUnionControlNetType). */
+const COMFY_UNION: Record<GuideKind, string> = { pose: 'openpose', depth: 'depth', sketch: 'hed/pidi/scribble/ted', edges: 'canny/lineart/anime_lineart/mlsd' };
 const axisName = (a: GridAxis) => GRID_AXES.find((x) => x.id === a)!.label;
 const imageSize = async (b: Blob): Promise<[number, number]> => { const bmp = await createImageBitmap(b); const r: [number, number] = [bmp.width, bmp.height]; bmp.close(); return r; };
 
@@ -287,11 +309,28 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
       return builtinGenerate(r.prof, {
         prompt, negative: p.negative, width: r.width, height: r.height, seed, count: o.count ?? p.count, steps: r.steps, cfg: r.cfg, sampler: p.sampler, scheduler: p.scheduler,
         loras: p.loras?.filter((l) => l.name), reference: o.reference, references: o.references, strength: o.strength, start: o.start, mask: o.mask, seamless: o.seamless,
-        dir: o.dir ?? ref.current.find((x) => x.id === activeRef.current)?.dir,
-      }, { signal, onStep });
+        dir: o.dir ?? ref.current.find((x) => x.id === activeRef.current)?.dir, guide: o.guide,
+      }, { signal, onStep, onNote: o.note });
     }
     if (o.seamless) throw new Error('Seamless patterns need Lotus’s own image engine. Switch Images to Lotus in Settings → Engines.');
     const inp: TxtToImageInput = { prompt, negativePrompt: p.negative, checkpoint: p.checkpoint, steps: p.steps, cfg: p.cfg, width: r.width, height: r.height, seed, sampler: p.sampler, scheduler: p.scheduler, count: o.count ?? p.count, loras: p.loras?.filter((l) => l.name) };
+    if (o.guide) {
+      // ComfyUI reads the guide model from its controlnet folder (Lotus's, once the folders are shared).
+      const fam = guessFamily(p.checkpoint);
+      const tool = guideToolFor(fam, o.guide.kind);
+      if (!o.guide.file && !tool) throw new Error(NO_GUIDES);
+      if (!o.guide.file && tool && core) {
+        const genId = `t${Date.now().toString(36)}`;
+        await rpc('image_tool_ensure', { id: tool, genId });
+      }
+      const name = o.guide.file ?? IMAGE_TOOLS[tool!].file;
+      const unionType = fam === 'sdxl' && (!o.guide.file || isUnionFile(o.guide.file)) ? COMFY_UNION[o.guide.kind] : undefined;
+      try { return await comfy.guided({ ...inp, signal }, o.guide.image, { name, strength: o.guide.strength, unionType }); }
+      catch (e) {
+        if (/control_net_name|not in list|ControlNetLoader/i.test((e as Error).message)) throw new Error(`ComfyUI can't see the guide model ${name}. In Settings → Engines, share Lotus’s model folders with ComfyUI, or put the file in ComfyUI’s models/controlnet folder.`);
+        throw e;
+      }
+    }
     const from = o.start ?? o.reference ?? o.references?.[0];
     if (!from) return comfy.txt2img({ ...inp, signal });
     const blob = typeof from === 'string' ? await loadMedia(from) : from;
@@ -337,7 +376,11 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
       });
     }
     return run(reference ? 'img2img' : 'txt2img', 'Generating', metaFor(prompt, p, r, { denoise: reference ? p.denoise : undefined, seamless: seamless || undefined }),
-      (_t, signal, onStep) => pass(prompt, p, { references, reference: engine === 'builtin' ? undefined : reference, strength: reference ? p.denoise : undefined, seamless }, signal, onStep));
+      async (_t, signal, onStep, note) => {
+        const out = await pass(prompt, p, { references, reference: engine === 'builtin' ? undefined : reference, strength: reference ? p.denoise : undefined, seamless }, signal, onStep);
+        // 0.31: "Fix faces after every picture".
+        return p.fixFaces && !seamless ? withFixedFaces(out, prompt, p, signal, onStep, note) : out;
+      });
   };
 
   /** Same prompt, new seeds, nudged from the chosen image (img2img at moderate denoise). */
@@ -478,6 +521,142 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
     });
   };
 
+  // ── 0.31: guided images ────────────────────────────────────────────────
+
+  /** The model's own size, for sizing a guide's shape and the parts that are redrawn. */
+  const baseFor = (p: ImageParams) => {
+    const prof = engine === 'builtin' ? profileFor(p) : undefined;
+    if (prof) return FAMILIES[prof.family].base;
+    const d = dimensionsFor('1:1', p.checkpoint);
+    return d.width;
+  };
+  /** Why a guide can't be used with this model, or null. */
+  const guideProblem = (p: ImageParams, g: ActiveGuide): string | null => {
+    const fam = engine === 'builtin' ? profileFor(p)?.family : guessFamily(p.checkpoint);
+    if (!fam) return 'No image model is ready. Get one in Settings → Models, or finish its setup there.';
+    const sup = guideSupport(fam);
+    if (sup === 'none') return NO_GUIDES;
+    if (sup === 'own-file' && !g.file) return 'Z-Image needs a Z-Image guide file. Add it in Settings → Models as a Guide (ControlNet), then pick it under Guide model in the guide window.';
+    return null;
+  };
+
+  /**
+   * Redraws parts of a picture one after the other: each part is cut out, enlarged to about the
+   * model's size (room for detail), redrawn from itself, and pasted back with soft edges.
+   */
+  const redrawParts = async (src: Blob, regions: (Region & { prompt: string; negative?: string; strength: number })[], p: ImageParams, seed: number, signal: AbortSignal, onStep: (s: number, t: number) => void, note: (t: string) => void, what: (k: number, n: number) => string, shape: 'oval' | 'box', dir?: string) => {
+    let cur = src;
+    let secs = 0;
+    for (let k = 0; k < regions.length; k++) {
+      const r = regions[k];
+      note(what(k, regions.length));
+      const crop = await cutOut(cur, r);
+      const one = await pass(r.prompt, { ...p, count: 1, negative: r.negative ?? p.negative }, { start: crop, strength: r.strength, width: r.workW, height: r.workH, seed: seed + k + 1, count: 1, dir }, signal, onStep);
+      dir ??= one.dir;
+      secs += one.generationTimeSec;
+      cur = await pasteBack(cur, one.items[0].blob, r, shape);
+      dropFiles(one.items);
+    }
+    return { blob: cur, secs, dir };
+  };
+  /** Faces or hands found and redrawn; the picture is given back unchanged when none are found. */
+  const fixChain = async (src: Blob, part: FixPart, prompt: string, p: ImageParams, seed: number, signal: AbortSignal, onStep: (s: number, t: number) => void, note: (t: string) => void, strength?: number, dir?: string) => {
+    // The finders (MediaPipe, ~15 MB with its engine) load only when first used.
+    const d = await import('../images/detect');
+    const boxes = part === 'face' ? await d.findFaces(src, note, signal) : await d.findHands(src, note, signal);
+    const [w, h] = await imageSize(src);
+    const f = FIX[part];
+    const regions = fixRegions(boxes, w, h, part, baseFor(p)).map((r) => ({ ...r, prompt: `${f.prompt}, ${prompt}`, negative: [p.negative, f.negative].filter(Boolean).join(', '), strength: strength ?? f.strength }));
+    if (!regions.length) return { blob: src, secs: 0, found: 0, dir };
+    const word = part === 'face' ? 'face' : 'hand';
+    const r = await redrawParts(src, regions, p, seed, signal, onStep, note, (k, n) => (n > 1 ? `Redrawing ${word} ${k + 1} of ${n}` : `Redrawing the ${word}`), 'oval', dir);
+    return { ...r, found: regions.length };
+  };
+
+  /**
+   * Makes pictures steered by a guide (a pose, a depth map, a sketch or outlines). The picture takes
+   * the guide's shape unless that is turned off; the guide is fitted to the exact size.
+   */
+  const guided = (prompt: string, p: ImageParams, g: ActiveGuide, references: Blob[] = []) => {
+    if (engine === 'builtin' && !profileFor(p)) return noProfile();
+    const why = guideProblem(p, g);
+    if (why) { setError(why); return Promise.resolve(); }
+    const size = g.followShape ? sizeForShape(g.w, g.h, Math.round(Math.sqrt(runSettings(p).width * runSettings(p).height))) : undefined;
+    const r = runSettings(p, size ?? {});
+    const label = guideLabel(g.kind);
+    return run('guided', `Generating with the ${label.toLowerCase()} guide`, metaFor(prompt, p, r, { guide: label, note: `${label} guide` }), async (_t, signal, onStep, note) => {
+      const image = await fitGuide(g.image, r.width, r.height);
+      const out = await pass(prompt, p, { width: r.width, height: r.height, references, reference: engine === 'builtin' ? undefined : references[0], strength: references.length ? p.denoise : undefined, guide: { kind: g.kind, image, strength: g.strength, file: g.file }, note }, signal, onStep);
+      return p.fixFaces ? withFixedFaces(out, prompt, p, signal, onStep, note) : out;
+    });
+  };
+
+  /** "Fix faces after every picture": each picture's faces are redrawn, the rest is kept. */
+  const withFixedFaces = async (out: PassResult, prompt: string, p: ImageParams, signal: AbortSignal, onStep: (s: number, t: number) => void, note: (t: string) => void): Promise<PassResult> => {
+    const items: PassResult['items'] = [];
+    for (let k = 0; k < out.items.length; k++) {
+      const it = out.items[k];
+      const f = await fixChain(it.blob, 'face', prompt, p, out.seed + k * 10, signal, onStep, note, undefined, out.dir);
+      out.generationTimeSec += f.secs;
+      if (!f.found) { items.push(it); continue; }
+      dropFiles([it]);
+      items.push({ blob: f.blob, url: URL.createObjectURL(f.blob), meta: { note: f.found > 1 ? `${f.found} faces fixed` : 'Face fixed' } });
+    }
+    return { ...out, items };
+  };
+
+  /** Edit › Fix Faces / Fix Hands: find them and redraw each in more detail. */
+  const fixParts = (img: GeneratedImage, part: FixPart, p: ImageParams, strength?: number) => {
+    const q: ImageParams = { ...p, count: 1, profile: img.profile ?? p.profile, checkpoint: engine === 'builtin' ? p.checkpoint : img.checkpoint };
+    if (engine === 'builtin' && !profileFor(q)) return noProfile();
+    const r = runSettings(q, sizeOf(img).w ? { width: sizeOf(img).w, height: sizeOf(img).h } : {});
+    const what = part === 'face' ? 'faces' : 'hands';
+    return run('fix', `Fixing ${what}`, metaFor(img.prompt, q, r, { note: part === 'face' ? 'Faces fixed' : 'Hands fixed', denoise: strength ?? FIX[part].strength }), async (_t, signal, onStep, note) => {
+      const src = img.blob ?? await loadMedia(img.file!);
+      const f = await fixChain(src, part, img.prompt, q, img.seed, signal, onStep, note, strength);
+      if (!f.found) throw new Error(part === 'face' ? 'Lotus found no faces in this picture. Faces that are very small, turned away or drawn in a strong style can be missed: paint over them with Edit › Paint Over an Area instead.' : 'Lotus found no hands in this picture. Hands that are small or hidden can be missed: paint over them with Edit › Paint Over an Area instead.');
+      return { items: [{ blob: f.blob, url: URL.createObjectURL(f.blob), meta: { note: f.found > 1 ? `${f.found} ${what} fixed` : `${part === 'face' ? 'Face' : 'Hand'} fixed` } }], seed: img.seed, generationTimeSec: f.secs, dir: f.dir };
+    });
+  };
+
+  /**
+   * Areas with their own prompt. A new picture is made first with every area's words in the prompt
+   * (or the current picture is used), then each area is redrawn with its own prompt and blended in.
+   */
+  const areas = (prompt: string, p: ImageParams, boxes: AreaBox[], from?: GeneratedImage, strength = 0.7) => {
+    const q: ImageParams = { ...p, count: 1, profile: from?.profile ?? p.profile };
+    if (engine === 'builtin' && !profileFor(q)) return noProfile();
+    const live = boxes.filter((b) => b.prompt.trim());
+    if (!live.length) { setError('Give at least one area its own words first.'); return Promise.resolve(); }
+    const r = from ? runSettings(q, { width: sizeOf(from).w, height: sizeOf(from).h }) : runSettings(q);
+    return run('areas', 'Drawing the areas', metaFor(areasPrompt(prompt, live), q, r, { note: `${live.length} area${live.length > 1 ? 's' : ''} with their own prompt` }), async (_t, signal, onStep, note) => {
+      let src: Blob, seed: number, secs = 0, dir: string | undefined;
+      if (from) { src = from.blob ?? await loadMedia(from.file!); seed = from.seed; }
+      else {
+        note('Making the whole picture first');
+        const first = await pass(areasPrompt(prompt, live), q, { count: 1 }, signal, onStep);
+        src = first.items[0].blob; seed = first.seed; secs = first.generationTimeSec; dir = first.dir;
+        dropFiles(first.items);
+      }
+      const [w, h] = await imageSize(src);
+      const regions = areaRegions(live, w, h, baseFor(q)).map((x) => ({ ...x, prompt: areaPrompt(prompt, x.prompt), strength }));
+      const done = await redrawParts(src, regions, q, seed, signal, onStep, note, (k, n) => `Drawing area ${k + 1} of ${n}`, 'box', dir);
+      return { items: [{ blob: done.blob, url: URL.createObjectURL(done.blob) }], seed, generationTimeSec: secs + done.secs, dir: done.dir };
+    });
+  };
+
+  /** Colour Sketch: rough colours where they should go, turned into a picture (works with every model). */
+  const fromSketch = (prompt: string, p: ImageParams, sketch: Blob, sw: number, sh: number, strength: number) => {
+    if (engine === 'builtin' && !profileFor(p)) return noProfile();
+    const size = sizeForShape(sw, sh, Math.round(Math.sqrt(runSettings(p).width * runSettings(p).height)));
+    const r = runSettings(p, size);
+    return run('sketch', 'Painting from your sketch', metaFor(prompt, p, r, { denoise: strength, note: 'From a colour sketch' }), async (_t, signal, onStep, note) => {
+      const start = await resizeBlob(sketch, r.width, r.height);
+      const out = await pass(prompt, p, { start, strength, width: r.width, height: r.height }, signal, onStep);
+      return p.fixFaces ? withFixedFaces(out, prompt, p, signal, onStep, note) : out;
+    });
+  };
+
   /** 0.30: one click, the background made see-through (BiRefNet, run inside the app). */
   const removeBg = (img: GeneratedImage) => run('nobg', 'Removing the background', { prompt: img.prompt, negativePrompt: img.negativePrompt, steps: img.steps, cfg: img.cfg, dimensions: img.dimensions, checkpoint: img.checkpoint, profile: img.profile, note: 'Background removed' },
     async (_t, signal, _s, note) => {
@@ -495,5 +674,6 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
   const selectVersion = (i: number) => patch(active.id, (s) => ({ ...s, index: i }));
 
   return { sessions, active, activeId: active.id, setActiveId, current, busy, busyId, label, elapsed, step, error: error ?? saveError, info, comfyUp, engine,
-    newSession, remove, removeVersion, patch, generate, variation, remix, upscale, inpaint, outpaint, loopback, grid, removeBg, toggleFavourite, cancel, stepVersion, selectVersion, setError };
+    newSession, remove, removeVersion, patch, generate, variation, remix, upscale, inpaint, outpaint, loopback, grid, removeBg, toggleFavourite, cancel, stepVersion, selectVersion, setError,
+    guided, fixParts, areas, fromSketch };
 }

@@ -171,7 +171,7 @@ const Editor: React.FC<{ p: ImageProfile; files: (f: ImageFolder) => string[]; h
 };
 
 const FOLDERS: { id: ImageFolder; label: string }[] = [
-  { id: 'checkpoints', label: 'Checkpoints' }, { id: 'diffusion_models', label: 'Diffusion models' }, { id: 'text_encoders', label: 'Text encoders' }, { id: 'vae', label: 'VAEs' }, { id: 'loras', label: 'LoRAs' },
+  { id: 'checkpoints', label: 'Checkpoints' }, { id: 'diffusion_models', label: 'Diffusion models' }, { id: 'text_encoders', label: 'Text encoders' }, { id: 'vae', label: 'VAEs' }, { id: 'loras', label: 'LoRAs' }, { id: 'controlnet', label: 'Guides (ControlNet)' },
 ];
 
 const FilesOnDisk: React.FC<{ onError: (m: string) => void; usedBy: (folder: ImageFolder, f: string) => string[] }> = ({ onError, usedBy }) => {

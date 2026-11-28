@@ -9,7 +9,7 @@
 export type ImageFamily = 'sd15' | 'sdxl' | 'sd35' | 'flux1' | 'flux2' | 'zimage' | 'qwen-image';
 export type Slot = 'model' | 'vae' | 'clip_l' | 'clip_g' | 't5xxl' | 'llm';
 /** The model folders, named like ComfyUI's, under Lotus Studio/Models/image. */
-export type ImageFolder = 'checkpoints' | 'diffusion_models' | 'text_encoders' | 'vae' | 'loras';
+export type ImageFolder = 'checkpoints' | 'diffusion_models' | 'text_encoders' | 'vae' | 'loras' | 'controlnet';
 
 export interface SlotSpec { slot: Slot; label: string; folder: ImageFolder; required: boolean; hint: string }
 
@@ -227,6 +227,13 @@ export interface SdRun {
   mask?: string;
   /** 0.30: the switches that make a seamless, repeating pattern on this sd-cli build (sdcppSeamless). */
   seamless?: string[];
+  /**
+   * 0.31: a guide (ControlNet): its model file, its picture (the same size as the picture made), how
+   * closely to follow it, and the kind of guide for SDXL's union model (--control-type).
+   */
+  control?: { net: string; image: string; strength: number; type?: string };
+  /** 0.31: the switches that keep the guide model in normal memory (images/guides.ts sdcppGuideCpu). */
+  controlCpu?: string[];
 }
 
 /**
@@ -294,6 +301,13 @@ export function sdcppArgs(p: ImageProfile, run: SdRun, path: (folder: ImageFolde
   if (run.init) { add('-i', run.init); add('--strength', run.strength ?? 0.65); }
   if (run.init && run.mask) add('--mask', run.mask);
   if (run.seamless?.length) args.push(...run.seamless);
+  if (run.control) {
+    add('--control-net', run.control.net);
+    add('--control-image', run.control.image);
+    add('--control-strength', Math.round(Math.max(0, Math.min(2, run.control.strength)) * 100) / 100);
+    if (run.control.type) add('--control-type', run.control.type);
+    if (run.controlCpu?.length) args.push(...run.controlCpu);
+  }
   if (FAMILIES[p.family].refImages) for (const r of (run.refs ?? []).slice(0, 8)) add('-r', r);
   // Split models are big: run the attention in flash mode, and on smaller GPUs keep weights in RAM
   // until each part is needed and decode the image in tiles.

@@ -31,7 +31,7 @@ interface State {
   loaded: boolean;
 }
 
-const EMPTY_FILES: ImageFiles = { checkpoints: [], diffusion_models: [], text_encoders: [], vae: [], loras: [] };
+const EMPTY_FILES: ImageFiles = { checkpoints: [], diffusion_models: [], text_encoders: [], vae: [], loras: [], controlnet: [] };
 let state: State = { available: false, machine: null, engines: [], jobs: [], chat: { state: 'stopped' }, models: [], imageFiles: EMPTY_FILES, modelsDir: '', loaded: false };
 const subs = new Set<() => void>();
 const set = (p: Partial<State>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };

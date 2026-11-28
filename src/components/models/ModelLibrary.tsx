@@ -309,7 +309,7 @@ export const EnginesRow: React.FC<{ kind: KindFilter; settings: LotusSettings }>
   );
 };
 
-const FOLDER_LABEL: Record<ImageFolder, string> = { checkpoints: 'Checkpoint', diffusion_models: 'Diffusion model', text_encoders: 'Text encoder', vae: 'VAE', loras: 'LoRA' };
+const FOLDER_LABEL: Record<ImageFolder, string> = { checkpoints: 'Checkpoint', diffusion_models: 'Diffusion model', text_encoders: 'Text encoder', vae: 'VAE', loras: 'LoRA', controlnet: 'Guide (ControlNet)' };
 
 /** Any other model: a Hugging Face GGUF repo, or a link to one file. */
 const AddByLink: React.FC<{ kind: KindFilter; onError: (m: string | null) => void; available: boolean; onSizes: (source: string) => void }> = ({ kind, onError, available, onSizes }) => {

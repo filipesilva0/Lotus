@@ -211,3 +211,22 @@ export function graphScale(file: string, factor: number) {
     '9': { class_type: 'SaveImage', inputs: { filename_prefix: 'lotus-up', images: ['11', 0] } },
   };
 }
+
+/**
+ * 0.31: a guide (ControlNet) on top of text → image. The guide model is a file in ComfyUI's
+ * controlnet folder (Lotus Studio/Models/image/controlnet once the folders are shared); SDXL's union
+ * model is told the kind of guide first.
+ */
+export interface ComfyGuide { file: string; name: string; strength: number; unionType?: string }
+export function graphGuided(i: TxtToImageInput, seed: number, g: ComfyGuide) {
+  onlyTxt2Img(i);
+  const graph = graphTxt2Img(i, seed) as Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+  graph['50'] = { class_type: 'ControlNetLoader', inputs: { control_net_name: g.name } };
+  let net: [string, number] = ['50', 0];
+  if (g.unionType) { graph['51'] = { class_type: 'SetUnionControlNetType', inputs: { control_net: net, type: g.unionType } }; net = ['51', 0]; }
+  graph['52'] = { class_type: 'LoadImage', inputs: { image: g.file } };
+  graph['53'] = { class_type: 'ControlNetApplyAdvanced', inputs: { positive: ['6', 0], negative: ['7', 0], control_net: net, image: ['52', 0], strength: g.strength, start_percent: 0, end_percent: 1, vae: vae(i) } };
+  graph['3'].inputs.positive = ['53', 0];
+  graph['3'].inputs.negative = ['53', 1];
+  return graph;
+}

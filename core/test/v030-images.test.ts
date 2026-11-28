@@ -125,7 +125,8 @@ describe('the gallery', () => {
 
 describe('helper models allow selling', () => {
   test('Real-ESRGAN and BiRefNet only (no BRIA background remover)', () => {
-    for (const id of IMAGE_TOOL_IDS) expect(licenceUse(IMAGE_TOOLS[id].licence)).toBe('open');
+    // 0.31: the SD 1.5 guide models are CreativeML OpenRAIL-M like SD 1.5 itself (selling allowed, with use limits).
+    for (const id of IMAGE_TOOL_IDS) expect(licenceUse(IMAGE_TOOLS[id].licence)).toBe(id.startsWith('cn-sd15') ? 'limits' : 'open');
     expect(JSON.stringify(IMAGE_TOOLS)).not.toMatch(/bria|rmbg/i);
     expect(imageToolPath(IMAGE_TOOLS['esrgan-photo'])).toBe('image/upscale_models/RealESRGAN_x4plus.pth');
   });

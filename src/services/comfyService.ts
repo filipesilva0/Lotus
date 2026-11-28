@@ -3,7 +3,7 @@
 import { http, EngineError, errorText, timeoutSignal } from '../lib/http';
 import { engineUrl } from './engineConfig';
 import { recipeFor } from '../setup/catalog';
-import { dimensionsFor, GraphError, graphImg2Img, graphInpaint, graphOutpaint, graphScale, graphTxt2Img, type LoraUse } from './comfyGraph';
+import { dimensionsFor, GraphError, graphGuided, graphImg2Img, graphInpaint, graphOutpaint, graphScale, graphTxt2Img, type ComfyGuide, type LoraUse } from './comfyGraph';
 
 export { dimensionsFor, type LoraUse };
 
@@ -204,6 +204,13 @@ class ComfyService {
     const seed = i.seed ?? Math.floor(Math.random() * 2 ** 31);
     const file = await this.upload(source);
     return this.pack(await this.execute(this.graphOutpaint(i, seed, file, pad), i.signal, i.onTick), seed);
+  }
+
+  /** 0.31: text → image steered by a guide picture (fitted to the size) and a guide model file. */
+  async guided(i: TxtToImageInput, guide: Blob, g: Omit<ComfyGuide, 'file'>): Promise<ComfyBatch> {
+    const seed = i.seed ?? Math.floor(Math.random() * 2 ** 31);
+    const file = await this.upload(guide);
+    return this.pack(await this.execute(wrap(() => graphGuided(i, seed, { ...g, file })), i.signal, i.onTick), seed);
   }
 
   async upscale(source: Blob, factor: 2 | 4, signal?: AbortSignal, onTick?: (ms: number, queued: boolean) => void): Promise<ComfyBatch> {
