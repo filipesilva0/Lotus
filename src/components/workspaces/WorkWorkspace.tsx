@@ -586,10 +586,9 @@ export const WorkWorkspace: React.FC<Props> = ({ work, settings, onSettings, mod
                 </>}
                 chips={<>
                 <ThinkMenu value={thinkLevelOf(item)} onChange={(l) => { work.patch(item.id, (x) => ({ ...x, thinkLevel: l, think: l !== 'off' })); ta.current?.focus(); }} />
-                <ModeButton on={talk} onClick={() => setTalk((t) => !t)} icon={<AudioLines className="w-4 h-4" />} label={talk ? (vs === 'listening' ? 'Listening' : vs === 'speaking' ? 'Speaking' : 'Talk') : 'Talk'} title={`Talk with ${name} hands-free: it listens, works, answers aloud and listens again`} />
                 </>}
                 picker={<ModelMenu model={model} models={models} onModel={(id) => onSettings({ selectedModel: id })} onOpenModels={onOpenModels} title={model ? `Model for this work (${model})` : 'Model for this work'} onPicked={() => ta.current?.focus()} />}
-                mic={<DictateButton disabled={talk} onText={(said) => setText((p) => (p ? `${p} ${said}` : said))} onNotice={setNotice} />}
+                mic={<DictateButton talk={{ on: talk, state: vs === 'listening' ? 'listening' : vs === 'speaking' ? 'speaking' : 'idle', onToggle: () => setTalk((t) => !t), tip: `${name} listens, works, answers out loud and listens again.` }} onText={(said) => setText((p) => (p ? `${p} ${said}` : said))} onNotice={setNotice} />}
                 send={work.busy ? <SendButton stop onClick={() => work.stop()} label="Stop working" /> : <SendButton disabled={(!text.trim() && !files.length) || !model} onClick={() => void go()} label="Start" tip={settings.sendOnEnter !== false ? 'Start (Enter)' : 'Start (Ctrl+Enter)'} />} />
             </PromptShell>
         </PromptDock>
