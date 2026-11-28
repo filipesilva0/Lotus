@@ -25,7 +25,7 @@ import { AgentFace } from '../common/AgentFace';
 import { MarkdownLite } from '../../lib/markdownLite';
 import { InspectorPane, SidebarPane, groupByDate } from '../common/Pane';
 import { Btn, IconBtn, Segmented, TextArea, cx, useFlash } from '../common/ui';
-import { ModeButton, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayRow, VramMeter } from '../common/PromptBox';
+import { ModeButton, PromptDock, PromptNotice, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayRow, VramMeter } from '../common/PromptBox';
 import { useAssistantName } from '../../lib/identity';
 import { BuiltinNotice, EngineNotice } from '../common/EngineNotice';
 import { Tip } from '../common/Tip';
@@ -38,8 +38,10 @@ import type { LotusSettings } from '../../types/lotus';
 import { attachWithDialog } from '../../lib/pickFiles';
 import { FileCard, KindTile, OfficePreview, kindLabel, openLabel, opensOutside } from './workFiles';
 import { usePanels } from '../../lib/panels';
-import { AttachmentChips, DictateButton, ModelMenu, useAttachments, useAutoGrow } from '../common/PromptParts';
+import { AttachmentChips, DictateButton, ModelMenu, ThinkMenu, useAttachments } from '../common/PromptParts';
+import { thinkLevelOf } from '../../chat/thinkLevel';
 import type { LibraryTab } from '../library/LibraryPane';
+import { copyText } from '../../lib/copyText';
 
 
 // KIND_ICON, the file cards and the Office previews live in workFiles.tsx (0.21).
@@ -132,7 +134,7 @@ const TextArtifact: React.FC<{ workId: string; a: ArtifactInfo; nonce: number }>
         {previewable && <Segmented label="View" value={mode} onChange={setMode} options={[{ id: 'preview', label: 'Preview' }, { id: 'source', label: 'Source' }]} />}
         <span className="flex-1" />
         {opensOutside(a.kind) && isTauri && <Btn size="sm" variant="secondary" icon={<ExternalLink className="w-3.5 h-3.5" />} onClick={() => void workOpen(workId, a.file)}>{openLabel(a.kind)}</Btn>}
-        <IconBtn label="Copy" onClick={() => void navigator.clipboard.writeText(text)}><Copy className="w-3.5 h-3.5" /></IconBtn>
+        <IconBtn label="Copy" onClick={() => void copyText(text)}><Copy className="w-3.5 h-3.5" /></IconBtn>
         <IconBtn label="Download" onClick={() => void download()}><Download className="w-3.5 h-3.5" /></IconBtn>
       </div>
       <div className="flex-1 min-h-0 overflow-auto">
@@ -305,7 +307,7 @@ const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'co
           flush();
           return out;
         })()}
-        {answer && <div className="text-[14px] leading-relaxed"><MarkdownLite text={answer} onDark={false} /></div>}
+        {answer && <div className="selectable text-[14px] leading-relaxed"><MarkdownLite text={answer} onDark={false} /></div>}
         {made.length > 0 && (
           <div className="flex flex-wrap gap-2 mt-3 mb-1" aria-label="Files made">
             {made.map((a) => <FileCard key={a.file} file={a.file} title={a.title} kind={a.kind} onPreview={() => onArtifact(a.file)} onOpen={isTauri && onOpenFile ? () => onOpenFile(a.file) : undefined} />)}
@@ -328,7 +330,7 @@ const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'co
         {m.unverified?.length ? <UnverifiedNote items={m.unverified} /> : null}
         {!live && (m.content || m.error || (m.stopped && !m.interrupted)) && (
           <div className="mt-1.5 flex items-center gap-0.5 text-[var(--color-text-muted)]">
-            <IconBtn label={copied ? 'Copied' : 'Copy'} className="!w-6 !h-6" onClick={() => { void navigator.clipboard.writeText(m.content); flash(); }}>{copied ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
+            <IconBtn label={copied ? 'Copied' : 'Copy'} className="!w-6 !h-6" onClick={() => { void copyText(answer || m.content).then((ok) => { if (ok) flash(); }); }}>{copied ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
             {!busy && <IconBtn label="Try again" className="!w-6 !h-6" onClick={onRetry}><RefreshCw className="w-3.5 h-3.5" /></IconBtn>}
             {m.content && <IconBtn label="Read aloud" className="!w-6 !h-6" onClick={() => void speak(m.content)}><AudioLines className="w-3.5 h-3.5" /></IconBtn>}
             {m.tokensPerSec ? <span className="ml-1.5 text-[12px] tabular-nums">{m.tokensPerSec} tok/s</span> : null}
@@ -353,11 +355,11 @@ const Request: React.FC<{ m: WorkMsg; busy: boolean; onEdit: (text: string) => v
             onKeyDown={(e) => { if (e.key === 'Escape') setEditing(false); if (e.key === 'Enter' && !e.shiftKey && draft.trim()) { e.preventDefault(); onEdit(draft.trim()); setEditing(false); } }} />
           <div className="flex justify-end gap-2"><Btn size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Btn><Btn size="sm" variant="primary" disabled={!draft.trim() || busy} onClick={() => { onEdit(draft.trim()); setEditing(false); }}>Send</Btn></div>
         </div>
-      ) : <div className="max-w-[80%] px-3.5 py-2 rounded-[16px] bg-[var(--color-accent-pastel)] text-[14px] whitespace-pre-wrap">{m.content}</div>}
+      ) : <div className="selectable max-w-[80%] px-3.5 py-2 rounded-[16px] bg-[var(--color-accent-pastel)] text-[14px] whitespace-pre-wrap">{m.content}</div>}
       {!editing && (
         <div className="flex items-center gap-0.5 text-[var(--color-text-muted)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
           {!busy && <IconBtn label="Edit request" className="!w-6 !h-6" onClick={() => { setDraft(m.content); setEditing(true); }}><Pencil className="w-3.5 h-3.5" /></IconBtn>}
-          <IconBtn label={copied ? 'Copied' : 'Copy'} className="!w-6 !h-6" onClick={() => { void navigator.clipboard.writeText(m.content); flash(); }}>{copied ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
+          <IconBtn label={copied ? 'Copied' : 'Copy'} className="!w-6 !h-6" onClick={() => { void copyText(m.content).then((ok) => { if (ok) flash(); }); }}>{copied ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
         </div>
       )}
     </div>
@@ -409,7 +411,6 @@ export const WorkWorkspace: React.FC<Props> = ({ work, settings, onSettings, mod
   const att = useAttachments();
   const files = att.files;
   const ta = useRef<HTMLTextAreaElement>(null);
-  useAutoGrow(ta, text);
   const fileInput = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => voiceState.on(setVs), []);
@@ -550,13 +551,12 @@ export const WorkWorkspace: React.FC<Props> = ({ work, settings, onSettings, mod
           </div>
         </div>
 
-        <div className="px-6 pb-4 pt-2 shrink-0">
-          <div className="max-w-[760px] mx-auto">
+        <PromptDock>
             <AskCard work={work} />
-            {ollamaUp === false && settings.llmBackend === 'ollama' && <EngineNotice id="ollama" purpose="to work" className="mb-2" />}
-            {ollamaUp === false && settings.llmBackend === 'builtin' && <BuiltinNotice kind="chat" purpose="to work" className="mb-2" />}
-            {!agentAvailable() && <p className="mb-2 text-[12px] text-[var(--color-text-muted)]">Work mode runs in the desktop app (it needs the Lotus core).</p>}
-            {notice && <p role="status" className="mb-2 px-1 text-[12px] text-[var(--c-orange)]">{notice}</p>}
+            {ollamaUp === false && settings.llmBackend === 'ollama' && <EngineNotice id="ollama" purpose="to work" className="mb-2 px-1" />}
+            {ollamaUp === false && settings.llmBackend === 'builtin' && <BuiltinNotice kind="chat" purpose="to work" className="mb-2 px-1" />}
+            {!agentAvailable() && <PromptNotice>Work mode runs in the desktop app (it needs the Lotus core).</PromptNotice>}
+            {notice && <PromptNotice tone="error">{notice}</PromptNotice>}
             <PromptShell drag={drag}
               tray={<TrayRow
               actions={<>
@@ -585,15 +585,14 @@ export const WorkWorkspace: React.FC<Props> = ({ work, settings, onSettings, mod
                 <RoundIcon label="Attach files" tip="Attach images, PDFs, documents, spreadsheets, text or code (or paste or drop them)" onClick={() => void attachWithDialog(addFiles, () => fileInput.current?.click(), setNotice)}><Plus className="w-[18px] h-[18px]" /></RoundIcon>
                 </>}
                 chips={<>
-                <ModeButton on={!!item.think} onClick={() => work.patch(item.id, (x) => ({ ...x, think: !x.think }))} icon={<Brain className="w-4 h-4" />} label="Think" title="Let the model think before it acts; its reasoning shows above the reply (slower, often better plans)" />
+                <ThinkMenu value={thinkLevelOf(item)} onChange={(l) => { work.patch(item.id, (x) => ({ ...x, thinkLevel: l, think: l !== 'off' })); ta.current?.focus(); }} />
                 <ModeButton on={talk} onClick={() => setTalk((t) => !t)} icon={<AudioLines className="w-4 h-4" />} label={talk ? (vs === 'listening' ? 'Listening' : vs === 'speaking' ? 'Speaking' : 'Talk') : 'Talk'} title={`Talk with ${name} hands-free: it listens, works, answers aloud and listens again`} />
                 </>}
                 picker={<ModelMenu model={model} models={models} onModel={(id) => onSettings({ selectedModel: id })} onOpenModels={onOpenModels} title={model ? `Model for this work (${model})` : 'Model for this work'} onPicked={() => ta.current?.focus()} />}
                 mic={<DictateButton disabled={talk} onText={(said) => setText((p) => (p ? `${p} ${said}` : said))} onNotice={setNotice} />}
                 send={work.busy ? <SendButton stop onClick={() => work.stop()} label="Stop working" /> : <SendButton disabled={(!text.trim() && !files.length) || !model} onClick={() => void go()} label="Start" tip={settings.sendOnEnter !== false ? 'Start (Enter)' : 'Start (Ctrl+Enter)'} />} />
             </PromptShell>
-          </div>
-        </div>
+        </PromptDock>
       </div>
 
       <ArtifactsPanel work={work} open={openArtifact} onOpen={setOpenArtifact} />

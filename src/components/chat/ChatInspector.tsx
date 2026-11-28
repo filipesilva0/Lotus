@@ -14,6 +14,7 @@ import { openExternal } from '../../lib/open';
 import { RawExchange } from '../../hooks/useChat';
 import { count } from '../../lib/plural';
 import { offerUndo } from '../common/Alerts';
+import { copyText } from '../../lib/copyText';
 
 export type InspectorTab = 'artifacts' | 'context' | 'research' | 'params';
 
@@ -64,7 +65,7 @@ const ArtifactsTab: React.FC<{ messages: ChatMessage[]; focus: Props['focusArtif
         <div className="flex items-center gap-2">
           {canPreview && <Segmented label="View" value={mode} onChange={setMode} options={[{ id: 'preview', label: 'Preview' }, { id: 'code', label: 'Code' }]} />}
           <div className="flex-1" />
-          <IconBtn label="Copy code" onClick={() => void navigator.clipboard.writeText(code)}><Copy className="w-3.5 h-3.5" /></IconBtn>
+          <IconBtn label="Copy code" onClick={() => void copyText(code)}><Copy className="w-3.5 h-3.5" /></IconBtn>
           <IconBtn label="Download" onClick={download}><Download className="w-3.5 h-3.5" /></IconBtn>
         </div>
       </div>

@@ -3,6 +3,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Brain, BrainCircuit, Globe, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, FileText, Loader2, Pencil, RefreshCw, ThumbsDown, ThumbsUp, Wrench, User, AlertCircle, PanelRight } from 'lucide-react';
 import { ChatMessage, ChatSession } from '../../types/lotus';
 import { MarkdownLite } from '../../lib/markdownLite';
+import { copyText } from '../../lib/copyText';
+import { thinkLabel } from '../../chat/thinkLevel';
 import { openExternal } from '../../lib/open';
 import { Btn, IconBtn, TextArea, cx } from '../common/ui';
 import { parseChoices } from '../../chat/choices';
@@ -54,7 +56,7 @@ export const ThinkingDrawer: React.FC<{ m: ChatMessage; mode: 'collapsed' | 'exp
               <span><span className="font-medium">{t.label}</span>{t.detail && <span className="text-[var(--color-text-muted)]"> · {t.detail}</span>}</span>
             </div>
           ))}
-          {m.thinking && <div className="text-[12px] leading-relaxed text-[var(--color-text-muted)] max-h-72 overflow-y-auto"><MarkdownLite text={m.thinking} onDark={false} /></div>}
+          {m.thinking && <div className="selectable text-[12px] leading-relaxed text-[var(--color-text-muted)] max-h-72 overflow-y-auto"><MarkdownLite text={m.thinking} onDark={false} /></div>}
         </div>
       )}
     </div>
@@ -69,7 +71,14 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
   const [draft, setDraft] = useState('');
   useEffect(() => { if (autoScroll) end.current?.scrollIntoView({ behavior: 'smooth' }); }, [session.messages, isStreaming, autoScroll]);
 
-  const copy = (t: string, id: string) => { void navigator.clipboard.writeText(t); setCopied(id); setTimeout(() => setCopied(null), 1500); };
+  // 0.24: copies the reply as you see it (without the hidden choice / install / image blocks) and only says
+  // "Copied" when the clipboard took it.
+  const [copyFailed, setCopyFailed] = useState<string | null>(null);
+  const copy = async (t: string, id: string) => {
+    const ok = await copyText(t.trim());
+    if (ok) { setCopied(id); setCopyFailed(null); setTimeout(() => setCopied(null), 1500); }
+    else { setCopyFailed(id); setTimeout(() => setCopyFailed(null), 3000); }
+  };
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
@@ -104,7 +113,7 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                     </div>
                   </div>
                 ) : (
-                  <div className={cx('rounded-[12px] px-3.5 py-2.5 text-[14px] leading-relaxed', user ? 'bg-[var(--color-accent-fill)] text-white' : 'bg-[var(--color-bg-sidebar)] shadow-[0_0_0_0.5px_var(--sep)]')}>
+                  <div className={cx('selectable rounded-[12px] px-3.5 py-2.5 text-[14px] leading-relaxed', user ? 'bg-[var(--color-accent-fill)] text-white' : 'bg-[var(--color-bg-sidebar)] shadow-[0_0_0_0.5px_var(--sep)]')}>
                     {m.files?.map((f) => f.kind === 'image' && f.url
                       ? <img key={f.name} src={f.url} alt={f.name} className="mb-2 max-w-[240px] rounded-[8px]" />
                       : <span key={f.name} className="mb-2 mr-1 inline-flex items-center gap-1 px-2 h-6 rounded-[6px] bg-black/10 text-[12px]"><FileText className="w-3 h-3" />{f.name}</span>)}
@@ -112,7 +121,7 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                     {body
                       ? <MarkdownLite text={body} onDark={user} sources={m.sources}
                           codeActions={(lang, code) => (<>
-                            <button type="button" onClick={() => void navigator.clipboard.writeText(code)} className="h-6 px-2 rounded-[5px] bg-black/50 text-white text-[12px]">Copy</button>
+                            <button type="button" onClick={() => void copyText(code)} className="h-6 px-2 rounded-[5px] bg-black/50 text-white text-[12px]">Copy</button>
                             <button type="button" onClick={() => onOpenArtifact(lang, code)} className="h-6 px-2 rounded-[5px] bg-black/50 text-white text-[12px] inline-flex items-center gap-1"><PanelRight className="w-3 h-3" />Open in Artifacts</button>
                           </>)} />
                       : m.isStreaming ? <span className="text-[var(--color-text-muted)] animate-pulse">{m.tools?.some((t) => t.status === 'waiting') ? 'Waiting for your answer above…' : m.tools?.find((t) => t.status === 'running')?.label.concat('…') ?? (m.thinking ? `${modelName} is reasoning before it answers…` : `${modelName} is reading your message…`)}</span> : null}
@@ -179,7 +188,7 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
 
                 {!user && !m.isStreaming && (m.recall || m.mode) && (
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-[var(--color-text-muted)]">
-                    {m.mode?.thinking && <span className="inline-flex items-center gap-1"><Brain className="w-3 h-3" />Thinking mode</span>}
+                    {m.mode?.thinking && <span className="inline-flex items-center gap-1"><Brain className="w-3 h-3" />{m.mode.think ? `Thinking: ${thinkLabel(m.mode.think)}` : 'Thinking mode'}</span>}
                     {m.mode?.web && <span className="inline-flex items-center gap-1"><Globe className="w-3 h-3" />Web search</span>}
                     {m.recall && (() => {
                       const r = m.recall;
@@ -205,7 +214,8 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                     </span>
                   )}
                   {user && !isStreaming && <IconBtn label="Edit message" className="!w-6 !h-6" onClick={() => { setDraft(m.content); setEditing(m.id); }}><Pencil className="w-3.5 h-3.5" /></IconBtn>}
-                  <IconBtn label="Copy" className="!w-6 !h-6" onClick={() => copy(m.content, m.id)}>{copied === m.id ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
+                  <IconBtn label={copied === m.id ? 'Copied' : 'Copy'} className="!w-6 !h-6" onClick={() => void copy(user ? m.content : body, m.id)}>{copied === m.id ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
+                  {copyFailed === m.id && <span role="alert" className="text-[12px] text-[var(--c-red)]">Couldn’t copy. Select the text and press Ctrl+C.</span>}
                   {!user && !m.isStreaming && !isStreaming && <IconBtn label="Try again" className="!w-6 !h-6" onClick={() => onRegenerate(m.id)}><RefreshCw className="w-3.5 h-3.5" /></IconBtn>}
                   {!user && !m.isStreaming && onFeedback && (<>
                     <IconBtn label="Good reply" active={m.feedback === 'good'} className="!w-6 !h-6" onClick={() => onFeedback(m.id, 'good')}><ThumbsUp className="w-3.5 h-3.5" /></IconBtn>

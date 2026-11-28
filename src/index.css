@@ -107,6 +107,11 @@
     -webkit-user-select: none; user-select: none;
   }
   input, textarea, [contenteditable], .selectable, pre, code, p { -webkit-user-select: text; user-select: text; }
+  /* 0.24: whole replies (lists, headings, tables, bold text…) can be selected and copied, not only their
+     paragraphs. Before, only <p>, <pre> and <code> were selectable, so a drag that crossed a list item or a
+     heading lost the selection half-way ("copying is buggy sometimes"). Buttons inside stay unselectable. */
+  .selectable *, .gfm, .gfm * { -webkit-user-select: text; user-select: text; }
+  .selectable button, .selectable [role="button"], .gfm button { -webkit-user-select: none; user-select: none; }
   code, pre, kbd { font-family: var(--font-mono); }
   button { cursor: default; }
   :focus-visible { outline: 3px solid var(--ring); outline-offset: 1px; border-radius: inherit; }

@@ -12,7 +12,7 @@ import { DEFAULT_PARAMS, Gallery, ImageParams } from '../../hooks/useGallery';
 import { comfy, ComfyStats, dimensionsFor } from '../../services/comfyService';
 import { engineUrl } from '../../services/engineConfig';
 import { usePanels } from '../../lib/panels';
-import { VramMeter, ModeButton, PickerButton, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayNote, TrayRow } from '../common/PromptBox';
+import { VramMeter, ModeButton, PickerButton, PromptDock, PromptNotice, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayNote, TrayRow } from '../common/PromptBox';
 import { prettyModelName } from '../../models/names';
 import { usePersisted, uid } from '../../lib/persist';
 import { useFileIntake } from '../../lib/fileDrop';
@@ -25,6 +25,7 @@ import { ImageViewer } from '../images/ImageViewer';
 import { recipeFor } from '../../setup/catalog';
 import { FAMILIES, RESOLUTIONS, imageStage, resolutionFit, sizeFor, type ImageProfile } from '../../models/imageProfiles';
 import { putBack, takeOut } from '../../lib/undoList';
+import { copyText } from '../../lib/copyText';
 
 const ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '21:9'];
 interface Style { id: string; name: string; prompt: string; negative?: string }
@@ -173,7 +174,7 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
   const drag = useFileIntake(takeRefs, { enabled: !viewing && !maskOpen });
   const multiRef = builtin && !!profile && !!FAMILIES[profile.family]?.refImages;
 
-  const copyPrompt = () => { if (!cur) return; void navigator.clipboard.writeText(cur.prompt); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  const copyPrompt = () => { if (!cur) return; void copyText(cur.prompt); setCopied(true); setTimeout(() => setCopied(false), 1500); };
   const download = () => { if (!cur) return; const a = document.createElement('a'); a.href = cur.url; a.download = `lotus-${cur.seed}-${cur.id}.png`; a.click(); };
   const useAsReference = () => { if (cur?.blob && refs.length < MAX_REFS) setRefs((l) => [...l, { id: uid('ref'), blob: cur.blob!, url: cur.url, name: 'Current image' }]); };
   const reuse = (im: GeneratedImage) => { setPrompt(im.prompt); set({ negative: im.negativePrompt ?? params.negative, steps: im.steps, cfg: im.cfg, seed: im.seed, checkpoint: im.checkpoint, loras: im.loras ?? [], ...(im.sampler ? { sampler: im.sampler } : {}) }); };
@@ -300,8 +301,7 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
         </div>
 
         {/* Prompt deck */}
-        <div className="px-6 pb-4 shrink-0">
-          <div className="max-w-[820px] mx-auto relative">
+        <PromptDock>
             {menu && (
               <div role="listbox" className="absolute bottom-full mb-2 left-0 w-[340px] max-h-56 overflow-y-auto p-1 rounded-[10px] material-overlay z-20">
                 {menu === 'slash' ? slashItems.map((c, i) => (
@@ -315,8 +315,8 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
                 ))}
               </div>
             )}
-            {comfyUp === false && (builtin ? <BuiltinNotice kind="image" purpose="to generate images" className="mb-1.5 px-1" /> : <EngineNotice id="comfyui" purpose="to generate images" className="mb-1.5 px-1" />)}
-            {notice && <p role="status" className="mb-1.5 px-1 text-[12px] text-[var(--color-text-muted)]">{notice}</p>}
+            {comfyUp === false && (builtin ? <BuiltinNotice kind="image" purpose="to generate images" className="mb-2 px-1" /> : <EngineNotice id="comfyui" purpose="to generate images" className="mb-2 px-1" />)}
+            {notice && <PromptNotice>{notice}</PromptNotice>}
             <PromptShell drag={drag}
               tray={<TrayRow actions={<>
                 <TrayButton onClick={() => { setTab('params'); setShowInspector(true); }} icon={<SlidersHorizontal className="w-4 h-4" />} label="Parameters" title="Canvas, images per run, negative prompt, sampling" />
@@ -344,7 +344,7 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
                   {drag && !refs.length && <p className="text-[12px] text-[var(--color-text-muted)] py-2">Drop images to use them as references. You can also paste them.</p>}
                 </div>
               )}
-              <PromptText value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onKey} rows={2} aria-label="Prompt"
+              <PromptText value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={onKey} aria-label="Prompt"
                 placeholder="Describe the image… (/ for settings, @ for saved styles)" />
               <PromptRow
                 attach={<>
@@ -387,8 +387,7 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
                   ? <SendButton stop onClick={g.cancel} label="Stop generating" />
                   : <SendButton disabled={!prompt.trim() || (builtin ? !profile : !params.checkpoint) || !comfyUp} onClick={go} label="Generate" tip="Generate (Enter)" />} />
             </PromptShell>
-          </div>
-        </div>
+        </PromptDock>
       </div>
 
       {showInspector && (

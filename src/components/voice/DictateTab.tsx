@@ -6,6 +6,7 @@ import { emitEvent } from '../../lib/bus';
 import { Btn, Card, Select, Label, Banner, Empty, Spinner, IconBtn, useFlash, cx } from '../common/ui';
 import { kv } from '../../lib/store';
 import { confirmAlert } from '../common/Alerts';
+import { copyText } from '../../lib/copyText';
 
 export const DictateTab: React.FC<{ onSpeak: (text: string) => void; onOpenModels: () => void }> = ({ onSpeak, onOpenModels }) => {
   const [recording, setRecording] = useState(false);
@@ -92,7 +93,7 @@ const CaptureCard: React.FC<{ c: Capture; onChange: (c: Capture) => void; onDele
           <Btn size="sm" variant="ghost" loading={refining} icon={<Sparkles className="w-3 h-3" />}
             onClick={async () => { setRefining(true); try { onChange(await voicebox.refineCapture(c.id)); } finally { setRefining(false); } }}>Clean Up</Btn>
         )}
-        <IconBtn label={copied ? 'Copied' : 'Copy'} onClick={() => { void navigator.clipboard.writeText(text); flash(); }}>{copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
+        <IconBtn label={copied ? 'Copied' : 'Copy'} onClick={() => { void copyText(text).then((ok) => { if (ok) flash(); }); }}>{copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
         <IconBtn label="Speak this" onClick={() => onSpeak(text)}><Volume2 className="w-3.5 h-3.5" /></IconBtn>
         <IconBtn label="Send to chat" onClick={() => void emitEvent('chat:prefill', text)}><MessageSquare className="w-3.5 h-3.5" /></IconBtn>
         <IconBtn label="Delete" className="hover:!text-[var(--c-red)] focus-visible:!text-[var(--c-red)]" onClick={onDelete}><Trash2 className="w-3.5 h-3.5" /></IconBtn>

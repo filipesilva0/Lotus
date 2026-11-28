@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, X, FileText, Navigation, AtSign, Brain, Globe, FolderOpen, Puzzle, BookOpen, BrainCircuit, EyeOff, FlaskConical } from 'lucide-react';
+import { Plus, X, FileText, Navigation, AtSign, Globe, FolderOpen, Puzzle, BookOpen, BrainCircuit, EyeOff, FlaskConical } from 'lucide-react';
 import { IconBtn, cx } from '../common/ui';
-import { EdgeMeter, ModeButton, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayRow, TrayToggle } from '../common/PromptBox';
-import { AttachmentChips, DictateButton, ModelMenu, useAttachments, useAutoGrow } from '../common/PromptParts';
+import { EdgeMeter, ModeButton, PromptDock, PromptNotice, PromptRow, PromptShell, PromptText, RoundIcon, SendButton, TrayButton, TrayRow, TrayToggle } from '../common/PromptBox';
+import { AttachmentChips, DictateButton, ModelMenu, ThinkMenu, useAttachments } from '../common/PromptParts';
+import type { ThinkLevel } from '../../chat/thinkLevel';
 import { useAssistantName } from '../../lib/identity';
 import { isTauri } from '../../lib/http';
 import { folderName } from '../../chat/folder';
@@ -16,7 +17,7 @@ export const SLASH: SlashCommand[] = [
   { name: 'incognito', help: 'Toggle incognito for this chat' },
   { name: 'research', args: '<question>', help: 'Start a deep research task (plan, agents, cited report)' },
   { name: 'search', help: 'Toggle searching academic sources before answering' },
-  { name: 'think', help: 'Toggle Thinking mode (slower, more careful answers)' },
+  { name: 'think', args: '[off|low|medium|high|max]', help: 'Set how much the model thinks (alone: on or off)' },
   { name: 'web', help: 'Toggle searching the web before answering' },
   { name: 'memory', help: 'Turn memory on or off for this chat' },
   { name: 'model', args: '<name>', help: 'Switch the model' },
@@ -41,7 +42,8 @@ interface Props {
   /** The folder Lotus may read and edit for this chat (desktop), and how to take it away. */
   folder?: string | null; onClearFolder?: () => void;
   extraCommands?: ExtraCommand[];
-  thinkingOn: boolean; onToggleThinking: () => void;
+  /** 0.24: thinking level (Off, Low, Medium, High, Max). */
+  thinkLevel: ThinkLevel; onThinkLevel: (l: ThinkLevel) => void;
   webOn: boolean; onToggleWeb: () => void;
   /** Per-chat memory and incognito (icon-only toggles in the tray under the box). */
   memoryOn: boolean; incognito: boolean; onToggleMemory: () => void; onToggleIncognito: () => void;
@@ -55,9 +57,11 @@ interface Props {
   onSend: (text: string, files: File[]) => Promise<string[]> | string[];
   onCommand: (name: string, arg: string) => string | void;
   onStop: () => void;
+  /** Notices shown above the box (engine not running…), in the same place on every page. */
+  above?: React.ReactNode;
 }
 
-export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEnter, models, onModel, onOpenModels, onAttachFolder, folder, onClearFolder, extraCommands = [], thinkingOn, onToggleThinking, webOn, onToggleWeb, memoryOn, incognito, onToggleMemory, onToggleIncognito, contextUsed, contextTitle, onOpenLibrary, onResearch, mentions, prefill, onSend, onCommand, onStop }) => {
+export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEnter, models, onModel, onOpenModels, onAttachFolder, folder, onClearFolder, extraCommands = [], thinkLevel, onThinkLevel, webOn, onToggleWeb, memoryOn, incognito, onToggleMemory, onToggleIncognito, contextUsed, contextTitle, onOpenLibrary, onResearch, mentions, prefill, onSend, onCommand, onStop, above }) => {
   const [text, setText] = useState('');
   const name = useAssistantName();
   const [researchMode, setResearchMode] = useState(false);
@@ -78,7 +82,6 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
     catch (e) { setNotice(`Couldn't read that folder. ${(e as Error).message ?? e}`); }
     finally { setFolderBusy(false); }
   };
-  useAutoGrow(ta, text);
 
   // Slash menu: shown while the text is "/word" with no space yet. @ menu: shown for a trailing "@word".
   const slashQ = /^\/(\w*)$/.exec(text)?.[1];
@@ -143,8 +146,7 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
   const trayToggle = (on: boolean, onClick: () => void, icon: React.ReactNode, tip: string, disabled?: boolean) => <TrayToggle on={on} onClick={onClick} icon={icon} tip={tip} disabled={disabled} align="end" />;
 
   return (
-    <div className="px-6 pb-4 pt-2 shrink-0">
-      <div className="max-w-[760px] mx-auto relative">
+    <PromptDock>
         {menu && (
           <div role="listbox" aria-label={menu === 'slash' ? 'Commands' : 'Mentions'} className="absolute bottom-full mb-2 left-0 w-[360px] max-h-60 overflow-y-auto p-1 rounded-[10px] material-overlay z-20">
             {menu === 'slash' ? slashItems.map((c, i) => (
@@ -161,7 +163,8 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
           </div>
         )}
 
-        {notice && <p role="alert" className="mb-2 px-1 text-[12px] text-[var(--c-red)]">{notice}</p>}
+        {above}
+        {notice && <PromptNotice tone="error">{notice}</PromptNotice>}
 
         {/* The box sits on a tray: the tray holds per-chat context actions and the memory / incognito toggles. */}
         <PromptShell drag={drag} tray={<TrayRow
@@ -197,8 +200,7 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
               <RoundIcon label="Attach files" tip="Attach images, PDFs, documents, spreadsheets, text or code (or paste or drop them)" onClick={() => void attachWithDialog(addFiles, () => fileInput.current?.click(), setNotice)}><Plus className="w-[18px] h-[18px]" /></RoundIcon>
               </>}
               chips={<>
-              {modeBtn(thinkingOn, onToggleThinking, <Brain className="w-4 h-4" />, 'Think',
-                thinkingOn ? 'Thinking on: the model analyses, drafts and checks before answering (slower)' : 'Thinking: analyse, draft and check before answering. Takes longer, answers better.')}
+              <ThinkMenu value={thinkLevel} onChange={(l) => { onThinkLevel(l); ta.current?.focus(); }} />
               {modeBtn(webOn, onToggleWeb, <Globe className="w-4 h-4" />, 'Web',
                 webOn ? 'Web search on: when a message needs current facts, Lotus searches the web (using the whole conversation) and reads the top pages' : 'Web search: search the current web and read the top pages before answering')}
               {modeBtn(researchMode, () => setResearchMode((v) => !v), <FlaskConical className="w-4 h-4" />, 'Research',
@@ -213,7 +215,6 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
                     tip={steer ? 'Steer: stop the reply here and continue from your message' : sendOnEnter ? 'Send (Enter)' : 'Send (Ctrl+Enter)'}
                     icon={steer ? <Navigation className="w-4 h-4" /> : undefined} />} />
         </PromptShell>
-      </div>
-    </div>
+    </PromptDock>
   );
 };

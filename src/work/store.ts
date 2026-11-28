@@ -11,6 +11,7 @@ import { reportActivity } from '../lib/bus';
 import { uid } from '../lib/persist';
 import type { LotusSettings } from '../types/lotus';
 import { speak, voicePrefs } from '../voice/voice';
+import { thinkLevelOf, type ThinkLevel } from '../chat/thinkLevel';
 
 export const WORK_KEY = 'lotus.work.v1';
 
@@ -54,7 +55,7 @@ export function attachedText(files: WorkAttachment[], cap = 60_000): string {
     return `Attached file "${f.name}":\n\`\`\`\n${body}\n\`\`\``;
   }).join('\n\n');
 }
-export interface WorkItem { id: string; title: string; ts: number; pinned?: boolean; messages: WorkMsg[]; /** A folder the agent may read and edit for this work (0.9.1). */ folder?: string; /** 0.11.0: the model thinks before it acts (shown above the reply). */ think?: boolean }
+export interface WorkItem { id: string; title: string; ts: number; pinned?: boolean; messages: WorkMsg[]; /** A folder the agent may read and edit for this work (0.9.1). */ folder?: string; /** 0.11.0: the model thinks before it acts (shown above the reply). Before 0.24 on/off; read it with `thinkLevelOf`. */ think?: boolean; /** 0.24: thinking level. */ thinkLevel?: ThinkLevel }
 export interface PendingAsk { workId: string; runId: string; askId: string; question: string; options: string[] }
 
 const blank = (): WorkItem => ({ id: uid('work'), title: 'New work', ts: Date.now(), messages: [] });
@@ -210,7 +211,7 @@ export function useWork(settings: LotusSettings) {
         // 0.21: Think works as in Chat: the model reasons in its own turns (shown in the Thinking pill), and
         // the tool turns stay plain. Before, `options.think` made every turn reason, and on engines that
         // don't send reasoning apart that reasoning came out as the answer's text.
-        think: !!item.think,
+        think: thinkLevelOf(item),
         messages: [{ role: 'system', content: (s.systemPrompt ?? '') + pluginSystemBlock(t) }, ...history],
       }, (e) => {
         const rid = (e as unknown as { runId?: string }).runId;

@@ -148,9 +148,43 @@ export const TrayRow: React.FC<{ actions?: React.ReactNode; status?: React.React
   </>
 );
 
-/** The text field inside the box (same size, padding and placeholder colour on every page). */
-export const PromptText = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(({ className, ...p }, ref) => (
-  <textarea ref={ref} {...p}
-    className={cx('w-full resize-none bg-transparent px-4 pt-4 pb-1 text-[14px] leading-relaxed placeholder:text-[var(--color-text-muted)] focus:outline-none max-h-48', className)} />
-));
+/**
+ * The text field inside the box (same size, padding and placeholder colour on every page). 0.24: it starts
+ * one line tall on every page and grows with the text up to about eight lines, then scrolls (Images used to
+ * start at two lines and never grow; Voice had its own field).
+ */
+export const PromptText = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(({ className, rows = 1, ...p }, ref) => {
+  const own = React.useRef<HTMLTextAreaElement | null>(null);
+  const setRef = React.useCallback((el: HTMLTextAreaElement | null) => {
+    own.current = el;
+    if (typeof ref === 'function') ref(el); else if (ref) (ref as React.MutableRefObject<HTMLTextAreaElement | null>).current = el;
+  }, [ref]);
+  React.useLayoutEffect(() => {
+    const el = own.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, PROMPT_MAX_PX)}px`;
+  }, [p.value]);
+  return (
+    <textarea ref={setRef} rows={rows} {...p}
+      className={cx('w-full resize-none bg-transparent px-4 pt-4 pb-1 text-[14px] leading-relaxed placeholder:text-[var(--color-text-muted)] focus:outline-none max-h-48 overflow-y-auto', className)} />
+  );
+});
 PromptText.displayName = 'PromptText';
+const PROMPT_MAX_PX = 192;
+
+/**
+ * 0.24: where every page's typing box sits. Chat, Work, Images and Voice each wrapped their box by hand
+ * (760 or 820 px wide, different gaps, notices in three colours), so the box looked different from page
+ * to page. Now they all use this: the same width, the same space around it, and the same notice line.
+ */
+export const PromptDock: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => (
+  <div className={cx('px-6 pb-4 pt-2 shrink-0', className)}>
+    <div className="max-w-[760px] mx-auto relative">{children}</div>
+  </div>
+);
+
+/** A short line above the box: problems in red (read out at once), anything else muted. */
+export const PromptNotice: React.FC<{ tone?: 'error' | 'info'; children: React.ReactNode }> = ({ tone = 'info', children }) => (
+  <p role={tone === 'error' ? 'alert' : 'status'} className={cx('mb-2 px-1 text-[12px] leading-snug', tone === 'error' ? 'text-[var(--c-red)]' : 'text-[var(--color-text-muted)]')}>{children}</p>
+);

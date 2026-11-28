@@ -12,6 +12,7 @@ import { contextItemFromText, contextPayload, detectMemory, estimateTokens, newS
 import { readPage, searchWebFull, webContextBlock, WebResult } from '../chat/webSearch';
 import { planSearch } from '../chat/searchPlan';
 import { STAGES, thinkingStream } from '../chat/thinking';
+import { thinkLevelOf, type ThinkLevel } from '../chat/thinkLevel';
 import { rethinkRequest, rethinkRounds } from '../chat/rethink';
 import { effectiveNumCtx, hardware, modelCapabilities } from '../hardware/monitor';
 import { agentPool } from '../agents/pool';
@@ -70,7 +71,7 @@ const indexable = (s: ChatSession, ms: ChatMessage[]) =>
 export interface SendOptions { files?: File[]; modelOverride?: string; forceFiles?: string[] }
 export interface RawExchange { request: unknown; response: unknown; at: number }
 
-interface GenOpts { model: string; search?: boolean; web?: boolean; thinking?: boolean; force?: string[]; query?: string }
+interface GenOpts { model: string; search?: boolean; web?: boolean; /** 0.24: thinking level; 'off' or unset = none. */ think?: ThinkLevel; force?: string[]; query?: string }
 
 export function useChat(settings: LotusSettings) {
   const initial = useRef<ChatSession[]>(null as unknown as ChatSession[]);
@@ -123,7 +124,7 @@ export function useChat(settings: LotusSettings) {
     if (st.autoMemory && shouldReflect(userTurns, lastUser)) void reflect(turns, undefined, sid).catch(() => undefined);
     // Once a day: merge duplicates, let stale short-term notes fade, move what keeps coming up to long-term.
     maybeTidy(ref.current.map((x) => x.id));
-    if (st.autoSkills && !usedSkillIds.length && isComplexExchange(turns, { thinking: o.thinking })) void considerSkill(turns).catch(() => undefined);
+    if (st.autoSkills && !usedSkillIds.length && isComplexExchange(turns, { thinking: !!o.think && o.think !== 'off' })) void considerSkill(turns).catch(() => undefined);
   }, []);
 
   /** After the first reply: let the background tasks model name the chat (only if Lotus chose the title). */
@@ -251,7 +252,8 @@ export function useChat(settings: LotusSettings) {
       }
       const ri = recall.info;
       if (ri.memories || ri.sessions || ri.skills.length || ri.projectFiles) patchMsg(sid, aiId, { recall: { ...ri, skillIds: usedSkillIds } });
-      patchMsg(sid, aiId, { mode: o.thinking || o.web ? { thinking: o.thinking || undefined, web: o.web || undefined } : undefined });
+      const thinkOn = !!o.think && o.think !== 'off';
+      patchMsg(sid, aiId, { mode: thinkOn || o.web ? { thinking: thinkOn || undefined, think: thinkOn ? o.think : undefined, web: o.web || undefined } : undefined });
 
       const turns: ChatTurn[] = [
         { role: 'system', content: system },
@@ -294,7 +296,7 @@ export function useChat(settings: LotusSettings) {
           model: o.model, prompt: o.query ?? '', chatId: sid,
           messages: turns.map((t) => ({ role: t.role as 'system' | 'user' | 'assistant', content: t.content, images: t.images })),
           options: { temperature: s.temperature, topP: s.topP, topK: s.topK, numCtx, seed: s.seed ?? undefined, numPredict: s.maxTokens > 0 ? s.maxTokens : undefined, stop: s.stopSequences, frequencyPenalty: s.frequencyPenalty, presencePenalty: s.presencePenalty },
-          think: !!o.thinking,
+          think: thinkOn ? o.think : false,
           memoryOn: memOn, web: !!o.web, folders: session0.folder ? [session0.folder] : [],
         }, (e) => {
           if (e.kind === 'token') { acc += e.text; patchMsg(sid, aiId, { content: acc }); }
@@ -316,8 +318,8 @@ export function useChat(settings: LotusSettings) {
         if (done.unverified.length) patchMsg(sid, aiId, { unverified: done.unverified });
         setRaw((r) => ({ request: r?.request ?? null, response: { agent: true, mode: done.mode, steps: done.steps, unverified: done.unverified }, at: Date.now() }));
       } else {
-        const stream = o.thinking
-          ? thinkingStream(turns, { ...opts, nativeThinking }, {
+        const stream = thinkOn
+          ? thinkingStream(turns, { ...opts, nativeThinking, level: o.think! }, {
             onStage: (id, status, detail) => {
               const label = STAGES.find((x) => x.id === id)!.label;
               const k = tools.findIndex((t) => t.label === label);
@@ -386,7 +388,7 @@ export function useChat(settings: LotusSettings) {
   const stop = useCallback(() => abort.current?.abort(), []);
 
   const genOpts = (s: ChatSession, model: string, text: string, force?: string[]): GenOpts =>
-    ({ model, search: s.searchSources, web: s.webSearch, thinking: s.thinking, force, query: text.replace(/\s+/g, ' ').slice(0, 400) });
+    ({ model, search: s.searchSources, web: s.webSearch, think: thinkLevelOf(s), force, query: text.replace(/\s+/g, ' ').slice(0, 400) });
 
   /** Reads attachments: images → vision payload; text/code → mounted context files. */
   const readFiles = async (files: File[]) => {

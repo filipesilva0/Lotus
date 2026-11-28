@@ -5,6 +5,38 @@
 
 import type { Step, Tool } from './types';
 
+/** 0.24: Chat's and Work's thinking level (src/chat/thinkLevel.ts). `true` is what Think on meant before 0.24. */
+export type ThinkLevel = 'off' | 'low' | 'medium' | 'high' | 'max';
+
+export interface ThinkPlan {
+  /** Tokens for the thinking turn before acting; 0 skips it. */
+  analyse: number;
+  /** How many times the answer is checked before it is shown (0 = never). */
+  reviews: number;
+  /** Reasoning depth asked of models that take one (gpt-oss, Inkling); others just think or don't. */
+  effort?: 'low' | 'medium' | 'high';
+}
+
+const PLANS: Record<ThinkLevel, ThinkPlan> = {
+  off: { analyse: 0, reviews: 0 },
+  low: { analyse: 500, reviews: 0, effort: 'low' },
+  medium: { analyse: 1200, reviews: 0, effort: 'medium' },
+  high: { analyse: 1200, reviews: 1, effort: 'high' },
+  max: { analyse: 2400, reviews: 2, effort: 'high' },
+};
+
+export function thinkLevel(v: unknown): ThinkLevel {
+  if (v === true) return 'high';
+  return typeof v === 'string' && v in PLANS ? (v as ThinkLevel) : 'off';
+}
+
+/**
+ * What a level does. Every level keeps the tool turns plain (no reasoning): a small model on a small card
+ * could think for minutes before a tool call. Higher levels add a longer thinking turn first and checks of
+ * the answer after, so they cost time but no extra memory, on any computer.
+ */
+export const thinkPlan = (v: unknown): ThinkPlan => PLANS[thinkLevel(v)];
+
 export function analysePrompt(tools: Pick<Tool, 'name' | 'label'>[]): string {
   const list = tools.length ? `\nTools you will be able to use next: ${tools.map((t) => `${t.name} (${t.label.toLowerCase()})`).join(', ')}.` : '';
   return `Before answering, analyse the user's latest message carefully. Do NOT answer it yet and do NOT call tools yet.

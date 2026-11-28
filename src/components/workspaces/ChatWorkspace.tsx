@@ -24,6 +24,7 @@ import { expandCommand, pluginCommands, usePlugins } from '../../plugins/store';
 import type { LibraryTab } from '../library/LibraryPane';
 import type { ResearchApi } from '../../research/store';
 import { ResearchView } from '../research/ResearchWorkspace';
+import { THINK_LEVELS, thinkFromCommand, thinkLabel, thinkLevelOf } from '../../chat/thinkLevel';
 
 export interface ModelOption { id: string; name: string; tag: string }
 
@@ -106,7 +107,12 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
       case 'new': chat.newChat(); return;
       case 'clear': chat.clearChat(); return;
       case 'incognito': chat.patchSession(session.id, (s) => ({ ...s, incognito: !s.incognito })); return session.incognito ? 'Incognito off. This chat will be saved.' : 'Incognito on. This chat won’t be saved and creates no memories.';
-      case 'think': chat.patchSession(session.id, (s) => ({ ...s, thinking: !s.thinking })); return session.thinking ? 'Thinking off.' : 'Thinking on: replies take longer and are checked before you see them.';
+      case 'think': {
+        const next = thinkFromCommand(arg, thinkLevelOf(session));
+        if (!next) return 'Use /think off, low, medium, high or max.';
+        chat.patchSession(session.id, (s) => ({ ...s, thinkLevel: next, thinking: next !== 'off' }));
+        return next === 'off' ? 'Thinking off.' : `Thinking: ${thinkLabel(next)}. ${THINK_LEVELS.find((l) => l.id === next)!.hint}`;
+      }
       case 'web': chat.patchSession(session.id, (s) => ({ ...s, webSearch: !s.webSearch })); return session.webSearch ? 'Web search off.' : `Web search on: when a message needs it, Lotus searches ${settings.webSearchProvider === 'searxng' ? 'your SearXNG' : 'the web (DuckDuckGo, Bing or Wikipedia)'} and reads the top pages.`;
       case 'memory': if (session.incognito) return 'Incognito chats never use memory.'; toggleMemory(); return memOn ? 'Memory off for this chat: nothing is recalled or learned.' : 'Memory on: Lotus recalls and learns again.';
       case 'search': chat.patchSession(session.id, (s) => ({ ...s, searchSources: !s.searchSources })); return session.searchSources ? 'Source search off.' : 'Source search on: keywords go to OpenAlex, arXiv and PubMed.';
@@ -186,16 +192,16 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
             onImage={(id, proposal, yes) => { chat.decideImage(id, yes); if (yes) onCreateImage?.(proposal); }}
             onStep={(id, step, allow, always) => chat.decideAgentStep(id, step, allow, always)} />
         )}
-        {offline && (settings.llmBackend === 'builtin' ? <BuiltinNotice kind="chat" purpose="to chat" className="max-w-[808px] w-full mx-auto px-6 pb-1" /> : <EngineNotice id="ollama" purpose="to chat" className="max-w-[808px] w-full mx-auto px-6 pb-1" />)}
         <Composer model={settings.selectedModel} streaming={chat.isStreaming} disabled={offline} sendOnEnter={settings.sendOnEnter}
           models={models} onModel={(id) => onSettings({ selectedModel: id })} onOpenModels={onOpenModels}
           onAttachFolder={attachFolder} folder={session.folder ?? null} onClearFolder={() => chat.patchSession(session.id, (x) => ({ ...x, folder: undefined, folderOff: [] }))} extraCommands={pluginCmds.map((c) => ({ name: c.name, args: c.args || undefined, help: c.help }))}
-          thinkingOn={!!session.thinking} onToggleThinking={() => chat.patchSession(session.id, (s) => ({ ...s, thinking: !s.thinking }))}
+          thinkLevel={thinkLevelOf(session)} onThinkLevel={(l) => chat.patchSession(session.id, (s) => ({ ...s, thinkLevel: l, thinking: l !== 'off' }))}
           webOn={!!session.webSearch} onToggleWeb={() => chat.patchSession(session.id, (s) => ({ ...s, webSearch: !s.webSearch }))}
           memoryOn={memOn} incognito={!!session.incognito} onToggleMemory={toggleMemory}
           onToggleIncognito={() => chat.patchSession(session.id, (s) => ({ ...s, incognito: !s.incognito }))}
           contextUsed={frac} contextTitle={`Context: ${used.exact ? '' : 'about '}${used.n.toLocaleString()} of ${numCtx.toLocaleString()} tokens used${used.exact ? ' (measured by the model server)' : ' (estimated)'}${settings.autoScale ? '. Context is sized to free video memory.' : ''}`}
           onOpenLibrary={onOpenLibrary} onResearch={(q) => startResearch(q)}
+          above={offline ? (settings.llmBackend === 'builtin' ? <BuiltinNotice kind="chat" purpose="to chat" className="mb-2 px-1" /> : <EngineNotice id="ollama" purpose="to chat" className="mb-2 px-1" />) : undefined}
           mentions={mentions} prefill={starter && (!prefill || starter.nonce > prefill.nonce) ? starter : prefill} onSend={onSend} onCommand={onCommand} onStop={chat.stop} />
       </div>
 

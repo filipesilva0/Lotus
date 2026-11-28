@@ -12,6 +12,7 @@ import { draftPlugin, DraftResult } from '../../plugins/creator';
 import type { LotusSettings } from '../../types/lotus';
 import { count } from '../../lib/plural';
 import { openExternal } from '../../lib/open';
+import { copyText } from '../../lib/copyText';
 
 export type LibraryTab = 'skills' | 'memory' | 'soul' | 'plugins';
 
@@ -114,7 +115,7 @@ const DocsPane: React.FC<{ tab: Exclude<LibraryTab, 'plugins'>; settings: LotusS
           <span className="text-[13px] font-semibold truncate">{doc.title}</span>
           <div className="flex-1" />
           {!editing && <Segmented label="View" value={view} onChange={setView} options={[{ id: 'read', label: 'Read' }, { id: 'source', label: 'Source' }]} />}
-          <IconBtn label={copied ? 'Copied' : 'Copy text'} onClick={() => { void navigator.clipboard.writeText(doc.text); flash(); }}><Copy className="w-4 h-4" /></IconBtn>
+          <IconBtn label={copied ? 'Copied' : 'Copy text'} onClick={() => { void copyText(doc.text).then((ok) => { if (ok) flash(); }); }}><Copy className="w-4 h-4" /></IconBtn>
           {isSoul && !editing && <Btn size="sm" onClick={() => { setDraft(settings.systemPrompt); setEditing(true); }}>Edit</Btn>}
         </div>
         {doc.readOnly && <p className="px-4 pt-2.5 text-[12px] text-[var(--color-text-muted)] flex items-center gap-1.5"><Lock className="w-3 h-3" />{doc.readOnly}</p>}

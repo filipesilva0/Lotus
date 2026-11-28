@@ -7,6 +7,7 @@ import { VoiceData } from './useVoiceData';
 import { VoiceMode } from './VoiceSidebar';
 import { Banner, Btn, IconBtn, Progress, TextArea, cx } from '../common/ui';
 import { InspectorPane, KV, Section } from '../common/Pane';
+import { copyText } from '../../lib/copyText';
 
 type Tab = string;
 const tabsFor = (mode: VoiceMode): { id: Tab; label: string }[] => {
@@ -107,7 +108,7 @@ const Raw: React.FC<{ online: boolean }> = ({ online }) => {
       <Section title="Latest generation" action={<Btn size="sm" variant="ghost" onClick={load}>Refresh</Btn>}>
         {g ? (<>
           <KV k="Engine" v={g.engine ?? '—'} /><KV k="Audio length" v={g.duration ? fmtDuration(g.duration) : '—'} /><KV k="Seed" v={g.seed ?? '—'} /><KV k="Status" v={g.status} />
-          <div className="flex items-center justify-between mt-3 mb-1"><span className="text-[12px] font-medium">Record (JSON)</span><IconBtn label="Copy JSON" className="!w-6 !h-6" onClick={() => void navigator.clipboard.writeText(text)}><Copy className="w-3.5 h-3.5" /></IconBtn></div>
+          <div className="flex items-center justify-between mt-3 mb-1"><span className="text-[12px] font-medium">Record (JSON)</span><IconBtn label="Copy JSON" className="!w-6 !h-6" onClick={() => void copyText(text)}><Copy className="w-3.5 h-3.5" /></IconBtn></div>
           <pre className="max-h-72 overflow-auto p-2 rounded-[8px] bg-[var(--hover)] text-[12px] font-mono whitespace-pre-wrap break-all">{text}</pre>
         </>) : <p className="text-[13px] text-[var(--color-text-muted)]">Nothing generated yet.</p>}
         <p className="mt-3 text-[12px] text-[var(--color-text-muted)] leading-snug">Engine, delivery, effects, speed and seed controls sit in the card beside the script. Playback speed is in the player.</p>
@@ -159,7 +160,7 @@ const Api: React.FC<{ data: VoiceData }> = ({ data }) => {
     <div className="overflow-y-auto flex-1">
       <Section title="Voicebox server">
         <KV k="Address" v={url} mono /><KV k="Status" v={data.status === 'online' ? 'Online' : 'Offline'} /><KV k="Voices" v={data.profiles.length} />
-        <div className="flex items-center justify-between mt-3 mb-1"><span className="text-[12px] font-medium">Speak from any script</span><IconBtn label="Copy example" className="!w-6 !h-6" onClick={() => void navigator.clipboard.writeText(sample)}><Copy className="w-3.5 h-3.5" /></IconBtn></div>
+        <div className="flex items-center justify-between mt-3 mb-1"><span className="text-[12px] font-medium">Speak from any script</span><IconBtn label="Copy example" className="!w-6 !h-6" onClick={() => void copyText(sample)}><Copy className="w-3.5 h-3.5" /></IconBtn></div>
         <pre className="p-2 rounded-[8px] bg-[var(--hover)] text-[12px] font-mono whitespace-pre-wrap break-all">{sample}</pre>
         <p className="mt-2 text-[12px] text-[var(--color-text-muted)] leading-snug">Per-agent voice bindings and the global dictation hotkey belong to Voicebox's own app and are not part of Lotus. Change the address in Engines.</p>
       </Section>
