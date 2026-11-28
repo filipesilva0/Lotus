@@ -12,6 +12,25 @@ pub struct NowPlaying {
     playing: bool,
     can_next: bool,
     can_prev: bool,
+    /// 0.25: how far into the song it is now (ms), and how long it is, when the player says (for lyrics).
+    position_ms: Option<u64>,
+    length_ms: Option<u64>,
+}
+
+/// Where a song is now: the player's last reported position plus the time since it reported it, while
+/// it plays (all in 100 ns units, Windows' clock). None when the player gives no timeline.
+pub fn position_now(position: i64, updated: i64, now: i64, playing: bool, end: i64) -> Option<u64> {
+    if position <= 0 && end <= 0 {
+        return None;
+    }
+    let mut p = position;
+    if playing && updated > 0 && now > updated {
+        p += now - updated;
+    }
+    if end > 0 {
+        p = p.min(end);
+    }
+    Some((p.max(0) / 10_000) as u64)
 }
 
 /// A friendly name for the app that plays: "Spotify.exe" / "SpotifyAB.SpotifyMusic_…!Spotify" → "Spotify".
@@ -43,13 +62,22 @@ mod win {
         let props = s.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
         let info = s.GetPlaybackInfo().ok()?;
         let controls = info.Controls().ok();
+        let playing = info.PlaybackStatus().map(|p| p == Status::Playing).unwrap_or(false);
+        let tl = s.GetTimelineProperties().ok();
+        let (pos, end, upd) = tl
+            .map(|t| (t.Position().map(|d| d.Duration).unwrap_or(0), t.EndTime().map(|d| d.Duration).unwrap_or(0), t.LastUpdatedTime().map(|d| d.UniversalTime).unwrap_or(0)))
+            .unwrap_or((0, 0, 0));
+        // Now, on Windows' clock (100 ns since 1601).
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| (d.as_nanos() / 100) as i64 + 116_444_736_000_000_000).unwrap_or(0);
         Some(NowPlaying {
             title: props.Title().map(|t| t.to_string()).unwrap_or_default(),
             artist: props.Artist().map(|t| t.to_string()).unwrap_or_default(),
             app: s.SourceAppUserModelId().map(|t| app_name(&t.to_string())).unwrap_or_default(),
-            playing: info.PlaybackStatus().map(|p| p == Status::Playing).unwrap_or(false),
+            playing,
             can_next: controls.as_ref().and_then(|c| c.IsNextEnabled().ok()).unwrap_or(false),
             can_prev: controls.as_ref().and_then(|c| c.IsPreviousEnabled().ok()).unwrap_or(false),
+            position_ms: super::position_now(pos, upd, now, playing, end),
+            length_ms: (end > 0).then_some((end / 10_000) as u64),
         })
     }
 
@@ -215,7 +243,16 @@ pub fn clip_text() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::app_name;
+    use super::{app_name, position_now};
+
+    #[test]
+    fn song_position_moves_on_while_playing() {
+        // Reported 10 s in, 2 s ago: 12 s now. Paused: still 10 s. Never past the end.
+        assert_eq!(position_now(100_000_000, 1_000, 1_000 + 20_000_000, true, 0), Some(12_000));
+        assert_eq!(position_now(100_000_000, 1_000, 1_000 + 20_000_000, false, 0), Some(10_000));
+        assert_eq!(position_now(100_000_000, 1_000, 1_000 + 900_000_000, true, 150_000_000), Some(15_000));
+        assert_eq!(position_now(0, 0, 5, true, 0), None);
+    }
 
     #[test]
     fn friendly_app_names() {

@@ -17,7 +17,8 @@ import { AgentFace } from '../components/common/AgentFace';
 import { droppedFiles, dragHasFiles } from '../lib/fileDrop';
 import { openExternal, revealPath } from '../lib/open';
 import { speak, transcribe } from '../voice/voice';
-import { FLOAT_GAP, islandLook } from './look';
+import { isTauri } from '../lib/http';
+import { FLOAT_GAP, MAC_TOP, islandLook, pillRadius } from './look';
 import { Pill, Ring } from './parts';
 import { Home, pinOptions, pinsFrom } from './Home';
 import { DropZones, ShelfView, type DropZone } from './ShelfView';
@@ -27,10 +28,15 @@ import { FOCUS_KEY, Focus, focusLabel, focusLeft, focusMore, focusPause, focusRe
 import { nextUp } from './nextUp';
 import { askPrompt, isAudio, type UsePage } from './shelfRules';
 import { shelf, useAutoPause, useBoard, useCalendar, useNowPlaying, type ShelfItem } from './sources';
+import { CallDone, CallOffer, PinBtn, Prompter } from './Prompter';
+import { keepRecent, timedLines, transcriptText, type PromptLine, type Who } from './teleprompter';
+import { startLive } from './live';
+import { fetchLyrics, lyricLines, type LrcLine } from './lyrics';
+import { useCallNow } from './calls';
 
 /**
- * The island, 0.23 redesign. It grows out of the top centre of the screen: pure black and flush with the
- * edge in dark mode (the notch on a MacBook), a white card just below the edge in light mode (look.ts).
+ * The island. 0.25: always a floating pill just below the top centre of the screen (never joined to the
+ * edge), black, white or frosted glass that really blurs what's behind it on Windows (look.ts).
  * One accent, the app's; Petal keeps its pink face.
  *
  * It is not there unless something is happening, or you reach for it:
@@ -42,7 +48,9 @@ import { shelf, useAutoPause, useBoard, useCalendar, useNowPlaying, type ShelfIt
  *   - drag a file to the top: drop zones (keep, ask, convert, use in)
  *   - copy some text (if turned on): a few things Lotus can do with it
  *   - the quick chat, when you summon it (Ctrl+Alt+Space / tray / Ask)
- * The × hides it until the next new event.
+ *   - 0.25 the teleprompter: what Lotus says aloud, line by line; the lyrics of the song playing; the live
+ *     transcript of a call (asked first, when a call starts)
+ * The × hides it until the next new event. 0.25: the pin keeps it open.
  */
 
 type Ask = { runId: string; askId: string; question: string; options: string[] };
@@ -58,15 +66,14 @@ const CLOSE_MS = 260;
 const FOLD_AFTER_LEAVE = 260, FOLD_UNTOUCHED = 1100;
 const reduceMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const CLIP_MS = 8000;
-/**
- * macOS: the island sits over the notch. Its compact form keeps Petal and the status on either side
- * of the notch (the middle 200 pt is hidden by the camera housing) and expanded content starts below it.
- * ⚠️ Not yet seen on a real Mac; on Macs without a notch the middle is simply empty black.
- */
+/** macOS: 0.25: the pill floats just below the menu bar and notch (⚠️ not yet seen on a real Mac). */
 const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
-const NOTCH_W = 200, NOTCH_H = 32;
-/** Size of the flared top corners (black island only). */
-const EAR = 9;
+/** Real blur behind the frosted glass is drawn by Windows (src-tauri/src/island.rs island_shape). */
+const WIN = typeof navigator !== 'undefined' && /Win/.test(navigator.platform);
+/** The slim pill. */
+const COMPACT = { w: 200, h: 34 };
+/** The teleprompter's last line stays this long after Lotus stops talking. */
+const SAY_LINGER = 2600;
 
 const systemDark = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
 const appDark = () => { const a = mainSettings().appearance; return a === 'auto' ? systemDark() : a === 'dark'; };
@@ -110,8 +117,26 @@ export const Island: React.FC = () => {
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const entered = useRef(false);
   const coreRuns = useCoreRuns();
+  /** 0.25: Windows really blurs the desktop behind the frosted glass (answered by the app shell). */
+  const [realBlur, setRealBlur] = useState(false);
+  // 0.25 teleprompter: what Lotus is saying (timed lines) and until when to show it.
+  const [said, setSaid] = useState<PromptLine[]>([]);
+  const [sayUntil, setSayUntil] = useState(0);
+  const [promptHidden, setPromptHidden] = useState(false);
+  // 0.25 live captions: lyrics of the song playing, or a call's transcript.
+  const [caption, setCaption] = useState<null | { kind: 'lyrics' | 'call'; title: string; started: number; app?: string; online?: boolean; song?: string }>(null);
+  const [capLines, setCapLines] = useState<PromptLine[]>([]);
+  const [capNote, setCapNote] = useState<string | null>(null);
+  const [callAsked, setCallAsked] = useState(0);
+  const [callNote, setCallNote] = useState<string | null>(null);
+  const [callDone, setCallDone] = useState<null | { app: string; lines: PromptLine[]; started: number }>(null);
+  const liveStop = useRef<(() => void) | null>(null);
+  const lrc = useRef<LrcLine[] | null>(null);
+  const [pnow, setPnow] = useState(Date.now());
 
-  const look = islandLook(dark, settings.surface, MAC);
+  const look = islandLook(dark, settings.surface, MAC, realBlur);
+  const pinned = settings.pinned && settings.enabled;
+  const togglePin = useCallback(() => setSettings(saveIsland({ pinned: !loadIsland().pinned })), []);
   const setFocus = useCallback((f: Focus | null) => { setFocusState(f); saveFocus(f); }, []);
   const flash = useCallback((m: string) => { setNotice(m); setTimeout(() => setNotice((cur) => (cur === m ? null : cur)), 3200); }, []);
 
@@ -151,6 +176,13 @@ export const Island: React.FC = () => {
     void onEvent('island:open-chat', openChat).then((u) => offs.push(u));
     void onEvent('island:dictate', () => withChat((c) => setTimeout(() => c.toggleDictation(), 90))).then((u) => offs.push(u));
     void onEvent<VoiceState>('voice:state', (s) => setVoice(s)).then((u) => offs.push(u));
+    // 0.25: what Lotus starts saying aloud, for the teleprompter (src/voice/voice.ts announceSay).
+    void onEvent<{ id: number; text: string; ms: number; at: number }>('voice:say', (e) => {
+      if (!e?.text) return;
+      const at = Date.now();
+      setSaid((l) => [...keepRecent(l, at, 6).filter((x) => x.at < at), ...timedLines(e.id, e.text, at, e.ms)]);
+      setSayUntil(at + e.ms + SAY_LINGER);
+    }).then((u) => offs.push(u));
     void onEvent<number>('petal:hue', (h) => setHue(h)).then((u) => offs.push(u));
     // 0.23: the mouse touched the top centre of the screen (src-tauri/src/island.rs).
     void onEvent('island:wake', () => { setWoken((was) => { if (!was) { setView('auto'); entered.current = false; } return true; }); setDismissed(''); }).then((u) => offs.push(u));
@@ -184,17 +216,25 @@ export const Island: React.FC = () => {
   const firstSeen = useRef(new Map<string, number>());
   for (const a of items) if (!firstSeen.current.has(a.id)) firstSeen.current.set(a.id, Date.now());
   const left = focus ? focusLeft(focus, now) : 0;
-  type Mode = 'hidden' | 'pill' | 'home' | 'ask' | 'perm' | 'claude' | 'chat' | 'clip' | 'drop' | 'focus-done';
+  type Mode = 'hidden' | 'pill' | 'home' | 'ask' | 'perm' | 'claude' | 'chat' | 'clip' | 'drop' | 'focus-done' | 'prompter' | 'call-offer' | 'call-done';
   // A key for "the thing on screen", so × hides only that and the next new thing shows again.
   const key = claude ? `c${claude.requestId}` : ask ? `a${ask.askId}` : perm ? `p${perm.stepId}` : voice !== 'idle' ? `v${voice}` : head ? `h${head.id}${head.done ? 'd' : ''}` : focus ? 'focus' : '';
   const on = settings.enabled;
+  // 0.25: a call started (and this one wasn't asked about yet), the teleprompter.
+  const callNow = useCallNow(on && (settings.callOffer || caption?.kind === 'call'));
+  const offerCall = !!callNow && callNow.since !== callAsked && !caption && settings.callOffer;
+  const saying = settings.prompter && said.length > 0 && (voice === 'speaking' || pnow < sayUntil);
+  const prompting = !!caption || saying;
   const mode: Mode = chatOpen ? 'chat' : claude ? 'claude' : ask ? 'ask' : perm ? 'perm'
     : !on ? 'hidden'
       : focusDone ? 'focus-done'
         : dragging ? 'drop'
-          : clip ? 'clip'
-            : woken || (hovered && !!key) ? 'home'
-              : key && key !== dismissed ? 'pill' : 'hidden';
+          : offerCall ? 'call-offer'
+            : callDone ? 'call-done'
+              : clip ? 'clip'
+                : prompting && view === 'auto' && (!promptHidden || woken || pinned) ? 'prompter'
+                  : woken || pinned || (hovered && !!key) ? 'home'
+                    : key && key !== dismissed ? 'pill' : 'hidden';
   const mood: Mood = mode === 'ask' || mode === 'perm' || mode === 'claude' ? 'alert' : voice === 'listening' ? 'listening' : voice === 'speaking' ? 'speaking'
     : mode === 'chat' ? chatMood : running.length ? 'thinking' : head?.done ? 'happy' : 'idle';
 
@@ -226,12 +266,12 @@ export const Island: React.FC = () => {
   }, [focus, mode, workTick]);
   useEffect(() => { if (focus && focus.since !== null && left <= 0) { setFocusDone(true); setDismissed(''); } }, [focus, left]);
 
-  // A woken island that the mouse never enters, or leaves, folds away (not while you type).
+  // A woken island that the mouse never enters, or leaves, folds away (not while you type, 0.25: or pinned).
   useEffect(() => {
-    if (!woken || hovered) return;
+    if (!woken || hovered || pinned) return;
     const t = setTimeout(() => { if (!typing) { setWoken(false); setView('auto'); } }, entered.current ? FOLD_AFTER_LEAVE : FOLD_UNTOUCHED);
     return () => clearTimeout(t);
-  }, [woken, hovered, typing]);
+  }, [woken, hovered, typing, pinned]);
   // The copied-text peek leaves on its own unless you hover it.
   useEffect(() => {
     if (!clip || hovered) return;
@@ -241,7 +281,7 @@ export const Island: React.FC = () => {
 
   // ── Data for the home ───────────────────────────────────────────────────
   const homeOpen = mode === 'home';
-  const [media, mediaControl] = useNowPlaying(settings.media && (homeOpen || mode === 'pill'));
+  const [media, mediaControl] = useNowPlaying(settings.media && (homeOpen || mode === 'pill' || caption?.kind === 'lyrics'));
   const board = useBoard(homeOpen);
   const cal = useCalendar(settings.calendarUrl);
   const next = useMemo(() => nextUp({ now, tasks: board.tasks, routines: board.routines, events: cal.events }), [now, board, cal.events]);
@@ -367,10 +407,104 @@ export const Island: React.FC = () => {
   const busy = !!head;
   const workView = busy && view === 'auto';
 
+  // ── 0.25: teleprompter, lyrics and calls ───────────────────────────────────
+  // The teleprompter's clock: a few times a second while it shows, so the bright line follows the voice.
+  useEffect(() => {
+    if (!prompting) return;
+    setPnow(Date.now());
+    const t = setInterval(() => setPnow(Date.now()), 150);
+    return () => clearInterval(t);
+  }, [prompting]);
+  // A new thing said shows the teleprompter again after × (× hides only what was on screen).
+  useEffect(() => { if (voice === 'speaking') setPromptHidden(false); }, [voice]);
+  // Old speech lines go once the teleprompter has folded away.
+  useEffect(() => { if (!saying && said.length && !caption && voice === 'idle') { const t = setTimeout(() => setSaid([]), 600); return () => clearTimeout(t); } }, [saying, said.length, caption, voice]);
+
+  const addCaption = useCallback((text: string, who: Who) => {
+    const at = Date.now();
+    setCapLines((l) => keepRecent([...l, ...timedLines(`${who}-${at}`, text, at, Math.min(4000, text.length * 55)).map((x) => ({ ...x, who }))], at, 200));
+  }, []);
+  const stopCaption = useCallback(() => { liveStop.current?.(); liveStop.current = null; lrc.current = null; setCaption(null); setCapLines([]); setCapNote(null); }, []);
+  useEffect(() => () => liveStop.current?.(), []);
+  const listenLive = (sources: ('system' | 'mic')[], pieceMs: number) => {
+    liveStop.current?.();
+    liveStop.current = startLive({ sources, pieceMs, onLine: addCaption, onError: (m) => setCapNote(m) });
+  };
+  const songOf = (m: { title: string; artist: string }) => `${m.artist} — ${m.title}`;
+  const startLyrics = async () => {
+    if (!media) return;
+    if (caption?.kind === 'lyrics') { stopCaption(); return; }
+    stopCaption();
+    const song = songOf(media);
+    setCaption({ kind: 'lyrics', title: `Lyrics · ${media.title}${media.artist ? ` · ${media.artist}` : ''}`, started: Date.now(), song });
+    setView('auto'); setPromptHidden(false);
+    if (settings.lyrics === 'online' && media.positionMs != null) {
+      const l = await fetchLyrics(media.title, media.artist, media.lengthMs);
+      if (l) { lrc.current = l; setCaption((c) => (c ? { ...c, online: true } : c)); setCapLines(lyricLines(l, media.positionMs ?? 0, Date.now(), song)); return; }
+    }
+    listenLive(['system'], 4000);
+  };
+  // Timed lyrics follow the song: re-timed on every report of where it is, fetched again for a new song.
+  useEffect(() => {
+    if (caption?.kind !== 'lyrics' || !media) return;
+    const song = songOf(media);
+    if (song !== caption.song) {
+      setCaption((c) => (c ? { ...c, song, title: `Lyrics · ${media.title}${media.artist ? ` · ${media.artist}` : ''}` } : c));
+      setCapLines([]);
+      if (caption.online || settings.lyrics === 'online') {
+        lrc.current = null;
+        void fetchLyrics(media.title, media.artist, media.lengthMs).then((l) => { if (l) { liveStop.current?.(); liveStop.current = null; lrc.current = l; setCapLines(lyricLines(l, media.positionMs ?? 0, Date.now(), song)); } else if (!liveStop.current) listenLive(['system'], 4000); });
+      }
+      return;
+    }
+    if (lrc.current && media.positionMs != null) setCapLines(lyricLines(lrc.current, media.playing ? media.positionMs : media.positionMs, Date.now(), song));
+  }, [media, caption?.kind, caption?.song]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startCall = (app: string, since: number) => {
+    setCallAsked(since); setCallNote(null); stopCaption();
+    setCaption({ kind: 'call', title: `Live transcript · call ${app === 'your browser' ? 'in your browser' : `in ${app}`}`, started: Date.now(), app });
+    setView('auto'); setPromptHidden(false);
+    listenLive(['system', 'mic'], 5000);
+  };
+  // The call ended: stop listening and ask whether to keep what was written down.
+  useEffect(() => {
+    // (A plain browser has no call detection: screenshots keep their demo call.)
+    if (caption?.kind !== 'call' || callNow || !isTauri) return;
+    const lines = capLines;
+    const c = caption;
+    stopCaption();
+    if (lines.length) setCallDone({ app: c.app ?? 'the call', lines, started: c.started });
+  }, [callNow, caption?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keepTranscript = async () => {
+    const d = callDone;
+    if (!d) return;
+    setCallDone(null);
+    const day = new Date(d.started);
+    const name = `Call ${d.app === 'your browser' ? 'in browser' : d.app} ${day.toISOString().slice(0, 10)} ${String(day.getHours()).padStart(2, '0')}.${String(day.getMinutes()).padStart(2, '0')}.txt`;
+    const text = transcriptText(d.lines, `Call ${d.app === 'your browser' ? 'in your browser' : `in ${d.app}`}`, d.started);
+    try {
+      await shelf.add(new File([text], name, { type: 'text/plain' }));
+      try { await navigator.clipboard.writeText(text); } catch { /* the window may not have focus */ }
+      refreshShelf();
+      flash(`Kept “${name}” on the shelf and copied it.`);
+    } catch (e) { flash((e as Error).message); }
+  };
+  // Screenshots and previews in a plain browser.
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__islandSayDemo = (text: string, ms: number, at = Date.now()) => { setSaid(text ? timedLines('demo', text, at, ms) : []); setSayUntil(text ? at + ms + 60_000 : 0); setVoice(text ? 'speaking' : 'idle'); setPromptHidden(false); };
+    w.__islandCaptionDemo = (kind: 'lyrics' | 'call', title: string, lines: { text: string; who: Who }[]) => {
+      const at = Date.now() - lines.length * 2000;
+      setCaption({ kind, title, started: at, app: 'Zoom', song: kind === 'lyrics' ? 'Marconi Union — Weightless' : undefined }); setView('auto'); setPromptHidden(false);
+      setCapLines(lines.map((l, i) => ({ key: `d${i}`, text: l.text, who: l.who, at: at + i * 2000 })));
+    };
+    w.__islandCallDoneDemo = (app: string, n: number) => setCallDone({ app, lines: Array.from({ length: n }, (_, i) => ({ key: `x${i}`, text: 'Hello', who: 'you' as const, at: i })), started: Date.now() });
+  });
+
   // ── Window size and visibility ───────────────────────────────────────────
   const content = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState(0);
-  const measuredMode = mode === 'home' || mode === 'clip' || mode === 'drop' || mode === 'focus-done' || (mode === 'pill' && peek);
+  const measuredMode = mode === 'home' || mode === 'clip' || mode === 'drop' || mode === 'focus-done' || mode === 'prompter' || mode === 'call-offer' || mode === 'call-done' || (mode === 'pill' && peek);
   useLayoutEffect(() => {
     const el = content.current;
     if (!el || !measuredMode) return;
@@ -381,8 +515,10 @@ export const Island: React.FC = () => {
     // The content exists only once the window is open, so measure again then (0.23.1).
   }, [measuredMode, mode, view, workView, phase === 'closed']);
 
-  const top = MAC ? NOTCH_H : 0;
+  const top = 0;
   const dims = useMemo(() => {
+    if (mode === 'prompter') return { w: 460, h: Math.max(measured, 100) };
+    if (mode === 'call-offer' || mode === 'call-done') return { w: 440, h: Math.max(measured, 100) };
     if (mode === 'chat') return { w: 460, h: top + (hasChat ? 500 : 214) };
     if (mode === 'claude') return { w: 480, h: top + 236 };
     if (mode === 'ask') return { w: 440, h: top + 92 + (ask?.options.length ? 40 : 0) + 44 };
@@ -390,8 +526,8 @@ export const Island: React.FC = () => {
     if (mode === 'home' || mode === 'drop') return { w: 440, h: top + Math.max(measured, 120) };
     if (mode === 'clip' || mode === 'focus-done') return { w: 420, h: top + Math.max(measured, 60) };
     if (mode === 'pill' && peek) return { w: 380, h: top + Math.max(measured, 56) };
-    // Compact: a leading glyph and a short trailing value on either side of the (real or imagined) notch.
-    return { w: MAC ? NOTCH_W + 92 : 200, h: MAC ? NOTCH_H : 34 };
+    // Compact: a leading glyph and a short trailing value, Dynamic Island style.
+    return COMPACT;
   }, [mode, hasChat, ask?.options.length, peek, measured, top]);
 
   const shown = mode !== 'hidden';
@@ -418,10 +554,11 @@ export const Island: React.FC = () => {
   }, [shown]);
   // Drawn smaller while opening and closing; the window keeps the full size meanwhile.
   const small = phase !== 'open';
-  const drawn = small ? { w: MAC ? NOTCH_W + 92 : 200, h: MAC ? NOTCH_H : 34 } : dims;
-  const padX = look.floating ? FLOAT_GAP.side : EAR;
-  const padTop = look.floating ? FLOAT_GAP.top : 0;
-  const padBottom = look.floating ? FLOAT_GAP.bottom : 0;
+  const drawn = small ? COMPACT : dims;
+  // 0.25: always floating, with a gap above (never touching the top of the screen).
+  const padX = FLOAT_GAP.side;
+  const padTop = MAC ? MAC_TOP : FLOAT_GAP.top;
+  const padBottom = FLOAT_GAP.bottom;
   const winW = dims.w + 2 * padX, winH = dims.h + padTop + padBottom;
   const prev = useRef({ w: 0, h: 0 });
   useEffect(() => {
@@ -433,9 +570,47 @@ export const Island: React.FC = () => {
     return () => clearTimeout(t);
   }, [winW, winH, shown]);
 
-  const close = useCallback(() => { setChatOpen(false); setWoken(false); setView('auto'); setClip(null); setDismissed(key); }, [key]);
+  // 0.25: real frosted glass on Windows. The app shell blurs the desktop behind the window and cuts the
+  // window to the pill's shape; while the pill springs open or folds, the shape follows it frame by frame.
+  const wantGlass = settings.surface === 'glass' && WIN && isTauri;
+  const shapeSent = useRef('');
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && (mode === 'chat' || mode === 'pill' || mode === 'home' || mode === 'clip')) close(); };
+    if (!WIN || !isTauri || phase === 'closed' || phase === 'opening') return;
+    if (!wantGlass) {
+      if (shapeSent.current) { shapeSent.current = ''; void invokeNative('island_shape', { glass: false, dark: look.dark, x: 0, y: 0, width: 0, height: 0, radius: 0 }).catch(() => undefined); }
+      setRealBlur(false);
+      return;
+    }
+    let raf = 0;
+    const until = performance.now() + 560;
+    const send = () => {
+      const el = surface.current;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || radius;
+        const sig = [r.left, r.top, r.width, r.height, rad, look.dark].map((v) => (typeof v === 'number' ? Math.round(v) : v)).join(',');
+        if (sig !== shapeSent.current) {
+          shapeSent.current = sig;
+          void invokeNative<boolean>('island_shape', { glass: true, dark: look.dark, x: r.left, y: r.top, width: r.width, height: r.height, radius: rad })
+            .then((ok) => setRealBlur(!!ok)).catch(() => setRealBlur(false));
+        }
+      }
+      if (performance.now() < until) raf = requestAnimationFrame(send);
+    };
+    send();
+    // Animation frames stop in a hidden window: one last shape once the spring has settled.
+    const t = setTimeout(send, 600);
+    return () => { cancelAnimationFrame(raf); clearTimeout(t); };
+  }, [wantGlass, phase, drawn.w, drawn.h, winW, winH, look.dark]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const close = useCallback(() => {
+    setChatOpen(false); setWoken(false); setView('auto'); setClip(null); setDismissed(key);
+    if (prompting) setPromptHidden(true);
+    // 0.25: × on a pinned island unpins it too (otherwise it couldn't close).
+    if (loadIsland().pinned) setSettings(saveIsland({ pinned: false }));
+  }, [key, prompting]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && (mode === 'chat' || mode === 'pill' || mode === 'home' || mode === 'clip' || mode === 'prompter')) close(); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [mode, close]);
@@ -453,7 +628,8 @@ export const Island: React.FC = () => {
     : mode === 'drop' ? 'Drop the file on Keep for later, Ask Lotus, Turn into, or Use in.'
       : mode === 'focus-done' ? 'Focus time is up.'
         : head ? `${wordOf(head)}: ${head.label}${head.done ? ', done' : ''}` : voice !== 'idle' ? line : '';
-  const radius = compact || small ? 17 : 26;
+  // 0.25: always a pill: round ends on the slim and peek states, very round corners on the tall menu.
+  const radius = pillRadius(drawn.h);
   const motion = reduceMotion();
   const closing = phase === 'closing';
   const spring = closing ? 'cubic-bezier(.4,0,.9,.4)' : ease;
@@ -462,9 +638,9 @@ export const Island: React.FC = () => {
     ...(look.vars as React.CSSProperties),
     left: padX + (dims.w - drawn.w) / 2, top: padTop, width: drawn.w, height: drawn.h,
     background: 'var(--is-bg)', color: 'var(--is-text)', boxShadow: 'var(--is-shadow)',
-    borderRadius: look.floating ? radius : `0 0 ${radius}px ${radius}px`,
+    borderRadius: radius,
     opacity: small ? 0 : 1,
-    transform: small && !motion ? (look.floating ? 'translateY(-6px) scale(.96)' : 'scaleY(.9)') : 'none',
+    transform: small && !motion ? 'translateY(-6px) scale(.96)' : 'none',
     transformOrigin: 'top center',
     transition: ['width', 'height', 'border-radius', 'left', 'transform'].map((k) => `${k} ${dur} ${spring}`).concat(`opacity ${motion ? '.12s' : closing ? '.2s' : '.18s'} ease`).join(', '),
   };
@@ -475,18 +651,11 @@ export const Island: React.FC = () => {
     <div className="w-screen h-screen flex justify-center items-start select-none overflow-hidden" style={look.vars as React.CSSProperties}>
       {phase !== 'closed' && (
         <div className="relative" style={{ width: winW, height: winH }}>
-          {/* The flared top corners notch apps use: the black curves outwards into the screen's top edge. */}
-          {/* 0.23.1: a 1 px soft edge (0.23.0 had a hard half-pixel one that looked jagged), tucked 2 px under */}
-          {/* the island so no hairline gap shows at 125 % or 150 % screen scaling; they move with the island. */}
-          {!look.floating && <>
-            <span aria-hidden className="absolute top-0" style={{ left: padX + (dims.w - drawn.w) / 2 - EAR, width: EAR + 2, height: EAR, opacity: small ? 0 : 1, background: `radial-gradient(circle at 0 100%, transparent ${EAR - 1}px, var(--is-bg) ${EAR}px)`, transition: surfaceStyle.transition }} />
-            <span aria-hidden className="absolute top-0" style={{ left: padX + (dims.w + drawn.w) / 2 - 2, width: EAR + 2, height: EAR, opacity: small ? 0 : 1, background: `radial-gradient(circle at ${EAR + 2}px 100%, transparent ${EAR - 1}px, var(--is-bg) ${EAR}px)`, transition: surfaceStyle.transition }} />
-          </>}
-          <div role="region" aria-label="Lotus island" onPointerEnter={enter} onPointerLeave={leave}
+          <div ref={surface} role="region" aria-label="Lotus island" onPointerEnter={enter} onPointerLeave={leave}
             className="absolute overflow-hidden" style={surfaceStyle}>
             {/* What a screen reader hears: changes of state only, never the ticking timer. */}
             <p className="sr-only" aria-live="polite">{announce}</p>
-            <div className="absolute inset-x-0 bottom-0" style={{ top: MAC && !compact ? NOTCH_H : 0, ...contentStyle }}>
+            <div className="absolute inset-x-0 bottom-0" style={{ top: 0, ...contentStyle }}>
               <div ref={content}>
                 {mode === 'pill' && (compact ? (
                   <div className="h-[34px] flex items-center justify-between pl-2 pr-2.5" title={line}>
@@ -513,13 +682,14 @@ export const Island: React.FC = () => {
                 ))}
 
                 {mode === 'home' && workView && head && (
-                  <WorkView head={head} others={items.filter((a) => a.id !== head.id && !a.done)} mood={mood} hue={hue}
+                  <WorkView pinned={pinned} onPin={togglePin} head={head} others={items.filter((a) => a.id !== head.id && !a.done)} mood={mood} hue={hue}
                     since={firstSeen.current.get(head.id) ?? now} now={now} voice={voice} voiceLine={line}
                     onMenu={() => setView('menu')} onOpen={(page) => void invokeNative('open_main', { view: page })} onHide={close}
                     onStop={head.id.startsWith('run-') ? () => void rpc('agent_stop', { runId: head.id.slice(4) }).catch(() => undefined) : undefined} />
                 )}
                 {mode === 'home' && !workView && view !== 'shelf' && (
-                  <Home onShowWork={busy ? () => setView('auto') : undefined} mood={mood} hue={hue} kicker={kicker} title={title} head={head} running={running}
+                  <Home pinned={pinned} onPin={togglePin} onLyrics={settings.lyrics !== 'off' && media ? () => startLyrics() : undefined} lyricsOn={caption?.kind === 'lyrics'}
+                    onShowWork={busy || prompting ? () => { setView('auto'); setPromptHidden(false); } : undefined} mood={mood} hue={hue} kicker={kicker} title={title} head={head} running={running}
                     media={settings.media ? media : null} onMedia={mediaControl}
                     focus={focus} now={now} onFocus={focusAct}
                     next={next} onJoin={(u) => void openExternal(u)} onFocusTask={(id, t) => setFocus(focusStart(settings.focusMinutes, Date.now(), { id, title: t }))}
@@ -533,6 +703,13 @@ export const Island: React.FC = () => {
                   <ShelfView items={shelfItems} selected={shelfSel} onSelect={setShelfSel} onBack={() => { setView('auto'); setShelfSel(null); }} act={shelfActs} status={shelfStatus} busy={shelfBusy} />
                 )}
                 {mode === 'drop' && <DropZones onDropZone={dropOnZone} />}
+                {mode === 'prompter' && (
+                  <Prompter kind={caption ? caption.kind : 'say'} title={caption ? caption.title : 'Lotus is speaking'} lines={caption ? capLines : said} now={pnow}
+                    mood={mood} hue={hue} pinned={pinned} onPin={togglePin} note={caption ? capNote : null}
+                    onMenu={() => { setView('menu'); setWoken(true); }} onHide={close} onStop={caption ? stopCaption : undefined} />
+                )}
+                {mode === 'call-offer' && callNow && <CallOffer app={callNow.app} hue={hue} note={callNote} onYes={() => startCall(callNow.app, callNow.since)} onNo={() => setCallAsked(callNow.since)} />}
+                {mode === 'call-done' && callDone && <CallDone app={callDone.app} lines={callDone.lines.length} hue={hue} onKeep={() => void keepTranscript()} onDelete={() => setCallDone(null)} />}
                 {mode === 'clip' && clip && <ClipPeek text={clip} onAction={clipAction} onClose={() => setClip(null)} />}
                 {mode === 'focus-done' && <FocusDone task={focus?.task} onMore={() => finishFocus(true)} onDone={() => finishFocus(false)} onClose={() => { setFocusDone(false); setFocus(null); }} />}
               </div>

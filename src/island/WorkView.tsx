@@ -9,6 +9,7 @@ import { AgentFace } from '../components/common/AgentFace';
 import { LotusMark } from '../components/common/LotusMark';
 import { IconBtn, Pill, Ring } from './parts';
 import type { Activity, Mood } from './state';
+import { PinBtn } from './Prompter';
 
 export const KIND_WORD: Record<Activity['kind'], string> = { image: 'Images', voice: 'Voice', chat: 'Chat', download: 'Download', research: 'Research', build: 'Work' };
 /** The page an activity belongs to, for "Open in Lotus". */
@@ -42,6 +43,9 @@ export interface WorkViewProps {
   /** Only for Lotus's own agent runs: stop it. */
   onStop?: () => void;
   onHide: () => void;
+  /** 0.25: the pin keeps the island open. */
+  pinned: boolean;
+  onPin: () => void;
 }
 
 export const WorkView: React.FC<WorkViewProps> = (p) => {
@@ -54,6 +58,7 @@ export const WorkView: React.FC<WorkViewProps> = (p) => {
         <p className="flex-1 min-w-0 truncate text-[11px] font-semibold text-[var(--is-muted)]">
           {talking ? 'Voice' : wordOf(p.head)}{!p.head.done && !talking ? ` · ${elapsed(p.now - p.since)}` : ''}
         </p>
+        <PinBtn pinned={p.pinned} onPin={p.onPin} />
         <IconBtn label="Hide until something new happens" onClick={p.onHide}><X className="w-4 h-4" /></IconBtn>
       </div>
 

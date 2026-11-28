@@ -155,15 +155,15 @@ describe('next up', () => {
 });
 
 describe('the look', () => {
-  test('one accent; light and dark surfaces readable; Mac stays black', () => {
+  test('one accent; light and dark surfaces readable (0.25: always floating, Mac follows the colour too)', () => {
     const dark = islandLook(true, 'auto', false);
     const light = islandLook(false, 'auto', false);
     expect(dark.vars['--is-bg']).toBe('#000');
     expect(light.vars['--is-bg']).not.toBe('#000');
-    expect(islandLook(false, 'auto', true).vars['--is-bg']).toBe('#000');
+    expect(islandLook(false, 'auto', true).vars['--is-bg']).not.toBe('#000');
     expect(islandLook(false, 'black', false).dark).toBe(true);
     expect(light.floating).toBe(true);
-    expect(dark.floating).toBe(false);
+    expect(dark.floating).toBe(true);
   });
   test('the island uses the app accent, not Petal\'s pink, for progress and actions', () => {
     const island = read('island/Island.tsx') + read('island/parts.tsx');

@@ -41,7 +41,7 @@ export function useSttJob(): SttJob | null {
 }
 
 /** 16-bit PCM WAV from mono samples. */
-function wavOf(samples: Float32Array, rate = RATE): Blob {
+export function wavOf(samples: Float32Array, rate = RATE): Blob {
   const data = new ArrayBuffer(44 + samples.length * 2);
   const v = new DataView(data);
   const str = (o: number, s: string) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));

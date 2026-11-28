@@ -8,10 +8,10 @@ import { coreFetch, onCoreEvent, rpc } from '../lib/core';
 import { isTauri } from '../lib/http';
 import type { NextEvent, NextRoutine, NextTask } from './nextUp';
 
-export interface NowPlaying { title: string; artist: string; app: string; playing: boolean; canNext?: boolean; canPrev?: boolean }
+export interface NowPlaying { title: string; artist: string; app: string; playing: boolean; canNext?: boolean; canPrev?: boolean; /** 0.25: where the song is (ms) and how long it is, when the player says. */ positionMs?: number | null; lengthMs?: number | null }
 export interface ShelfItem { name: string; bytes: number; added: number; mime: string; /** Demo/browser only: the dropped file itself. */ file?: File }
 
-interface Demo { media?: NowPlaying | null; tasks?: NextTask[]; routines?: NextRoutine[]; meeting?: { title: string; start: number; join?: string }; shelf?: ShelfItem[] }
+interface Demo { call?: { app: string; since: number } | null; media?: NowPlaying | null; tasks?: NextTask[]; routines?: NextRoutine[]; meeting?: { title: string; start: number; join?: string }; shelf?: ShelfItem[] }
 const demo = (): Demo | undefined => (typeof window !== 'undefined' ? (window as unknown as { __islandDemo?: Demo }).__islandDemo : undefined);
 
 // ── Now playing (idea 5) ────────────────────────────────────────────────────

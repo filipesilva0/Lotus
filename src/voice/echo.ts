@@ -64,7 +64,7 @@ export function stopPlayback() { stopCurrent?.(); stopCurrent = null; playLevel 
  * Plays a WAV/MP3 blob; resolves when it ends or is stopped. `direct`: skip the WebRTC loop (nothing is
  * listening for you to interrupt, so echo cancellation isn't needed and the plain path is the cleanest).
  */
-export async function playThroughLoop(blob: Blob, o: { direct?: boolean } = {}): Promise<void> {
+export async function playThroughLoop(blob: Blob, o: { direct?: boolean; /** 0.25: told the length (s) as it starts. */ onStart?: (seconds: number) => void } = {}): Promise<void> {
   const c = audioCtx();
   const audio = await c.decodeAudioData(await blob.arrayBuffer());
   if (!o.direct && loopOk !== false && !loop) {
@@ -115,6 +115,7 @@ export async function playThroughLoop(blob: Blob, o: { direct?: boolean } = {}):
     // Animation frames stop in a hidden window; the timer keeps the level (and the check) going.
     const timer = setInterval(() => { if (!ended) { cancelAnimationFrame(raf); tick(); } }, 60);
     src.start();
+    o.onStart?.(audio.duration);
     tick();
   });
 }
