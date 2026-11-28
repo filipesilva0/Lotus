@@ -54,6 +54,8 @@ interface TitleBarProps {
   os?: ChromeOs;
   /** Only the window controls and a drag area (the first-run guide). */
   bare?: boolean;
+  /** 0.27: shown at the right end, before the window controls (the privacy mode badge). */
+  badge?: React.ReactNode;
 }
 
 type Win = { minimize(): Promise<void>; toggleMaximize(): Promise<void>; close(): Promise<void>; isMaximized(): Promise<boolean>; onResized(cb: () => void): Promise<() => void> };
@@ -76,7 +78,7 @@ const navBtn =
   'hover:bg-[var(--hover)] hover:text-[var(--color-text-main)] active:bg-[var(--pressed)] ' +
   'disabled:opacity-35 disabled:pointer-events-none focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]';
 
-export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, canGoForward, onBack, onForward, leftPanel, rightPanel, onToggleLeft, onToggleRight, menus, os: osProp, bare }) => {
+export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, canGoForward, onBack, onForward, leftPanel, rightPanel, onToggleLeft, onToggleRight, menus, os: osProp, bare, badge }) => {
   const os = osProp ?? chromeOs();
   const mac = os === 'macos';
   const tipKeys = (pc: string, macKeys: string) => (mac ? macKeys : pc);
@@ -153,6 +155,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, canGoForward, onB
 
       {/* Flexible empty space: this is what you grab to move the window. */}
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+      {badge && <div className={`flex items-center ${mac || !win ? 'mr-3' : 'mr-2'}`}>{badge}</div>}
 
       {win && os === 'windows' && (
         <div className="flex self-stretch" role="group" aria-label="Window controls">

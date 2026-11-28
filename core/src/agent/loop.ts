@@ -35,6 +35,10 @@ export interface AgentRequest {
   think?: boolean | ThinkLevel;
   /** 0.21: false when the model can't see pictures (a built-in model without a vision projector). */
   vision?: boolean;
+  /** 0.27: show the plan first (plan.set) and wait for the user's OK before changing anything. */
+  planFirst?: boolean;
+  /** 0.27: the user approved the plan with "Go ahead without asking": later steps don't ask (destructive ones still do). */
+  trusted?: () => boolean;
 }
 
 export interface AgentDeps {
@@ -45,9 +49,22 @@ export interface AgentDeps {
   emit: (e: AgentEvent) => void;
   /** Saves the step (called on every change). */
   record: (s: Step, seq: number) => void;
-  /** Waits for the user's Allow (true) or Deny (false); 'timeout' when an unattended run got no answer in time. */
-  approve: (s: Step) => Promise<boolean | 'timeout'>;
+  /** Waits for the user's Allow (true) or Deny (false); 'timeout' when an unattended run got no answer in time;
+   *  { change } when they asked for changes to a plan (0.27). */
+  approve: (s: Step) => Promise<Approval>;
+  /** 0.27: keep a copy of these files before a step changes them (file checkpoints). */
+  checkpoint?: (paths: string[], step: Step) => void;
 }
+
+export type Approval = boolean | 'timeout' | { change: string };
+
+/** 0.27: what the model reads when it tries to change something before the user said yes to a plan. */
+export const PLAN_FIRST_NOTE = "(Lotus) The user wants to see your plan before you change anything. Call plan.set now with the steps you will take (3 to 8 short steps) and wait for their answer. You may look at things (read files, search) first.";
+/** 0.27: added to the system prompt when the plan comes first. */
+export const PLAN_RULE = "\n\nBefore you change anything (save or edit files, add or move tasks, make images, start helper agents), show your plan with plan.set: 3 to 8 short steps. Lotus shows it to the user and waits for their OK. Looking at things (reading files, searching) is fine before the plan. A question you can answer in words needs no plan.";
+const PLAN_FREE = new Set(['plan.set', 'plan.check', 'ask.user']);
+/** Calls that need the plan first: anything that changes something, and helpers (they act on their own). */
+export const needsPlan = (tool: Pick<Tool, 'name' | 'risk'> | undefined) => !!tool && !PLAN_FREE.has(tool.name) && (tool.risk !== 'read' || tool.name === 'agent.delegate' || tool.name === 'agents.deploy');
 
 export interface AgentOutcome {
   content: string; steps: Step[]; unverified: string[]; mode: 'native' | 'tags';
@@ -131,7 +148,8 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
     }
   }
   const withInstructions = (m: 'native' | 'tags') => {
-    const extra = req.tools.length ? (m === 'tags' ? tagInstructions(req.tools) : '') + RULES : '';
+    const plan = req.planFirst && req.tools.some((t) => t.name === 'plan.set') ? PLAN_RULE : '';
+    const extra = req.tools.length ? (m === 'tags' ? tagInstructions(req.tools) : '') + RULES + plan : '';
     if (messages[0]?.role === 'system') messages[0] = { ...messages[0], content: `${messages[0].content}${extra}` };
     else messages.unshift({ role: 'system', content: extra.trim() });
   };
@@ -155,6 +173,8 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   /** Documents already sent back once for made-up links; the second try is saved cleaned. */
   const refused = new Set<string>();
   const maxTurns = req.maxTurns ?? 8;
+  /** 0.27: plan before acting. planOk once the user said yes to a plan. */
+  const gate = { planFirst: !!req.planFirst && req.tools.some((t) => t.name === 'plan.set'), planOk: false };
 
   for (let turn = 0; turn < maxTurns; turn++) {
     if (d.signal.aborted) break;
@@ -295,6 +315,7 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
       const tool = fromWire(call.name);
       let text: string;
       if (repeats >= 2) text = 'You already made this exact call twice. Stop calling it and answer with what you have.';
+      else if (gate.planFirst && !gate.planOk && needsPlan(d.registry.get(call.name))) text = PLAN_FIRST_NOTE;
       else if (tool === 'web.search' && searchDown) {
         text = `Web search is not working right now (${searchDown}). Don't search again in this reply: answer with what you already know or found, and say plainly that you couldn't search the web.`;
       } else if (tool === 'web.search' && ++searches > MAX_SEARCHES) {
@@ -314,7 +335,7 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
         if (refusal) text = refusal;
         else {
           const before = steps.length;
-          text = await runStep(call.name, args, req, d, steps, images);
+          text = await runStep(call.name, args, req, d, steps, images, gate);
           const step = steps.length > before ? steps[steps.length - 1] : null;
           if (step?.status === 'done') seen.add(sourcesOf(step, text));
           if (tool === 'web.search' && step) {
@@ -404,7 +425,7 @@ export function sourcesOf(step: Step, text: string): string[] {
 /** A picture a tool returned for the model to look at (screenshots, video frames). */
 interface Shot { b64: string; note?: string }
 
-async function runStep(name: string, rawArgs: Record<string, unknown>, req: AgentRequest, d: AgentDeps, steps: Step[], images: Shot[] = []): Promise<string> {
+async function runStep(name: string, rawArgs: Record<string, unknown>, req: AgentRequest, d: AgentDeps, steps: Step[], images: Shot[] = [], gate: { planFirst: boolean; planOk: boolean } = { planFirst: false, planOk: true }): Promise<string> {
   const tool = d.registry.get(name);
   const offered = tool && req.tools.some((t) => t.name === tool.name);
   if (!tool || !offered) {
@@ -419,28 +440,43 @@ async function runStep(name: string, rawArgs: Record<string, unknown>, req: Agen
   step.args = Object.keys(args).length ? args : rawArgs;
   if (error) { update({ status: 'error', detail: error, finished: Date.now() }); return `Error: ${error} Fix the arguments and try again.`; }
 
-  const verdict = decide(tool, args, req.approval, req.rules, req.allow?.() ?? []);
+  const verdict = decide(tool, args, req.trusted?.() ? 'auto' : req.approval, req.rules, req.allow?.() ?? []);
   if (verdict.decision === 'deny') {
     update({ status: 'denied', detail: `Blocked by your rule “${verdict.rule}”`, finished: Date.now() });
     return `The user's settings block this (${verdict.rule}). Don't try it again; tell the user it is blocked.`;
   }
   let harm: string | null = null;
   try { harm = tool.destructive ? tool.destructive(args, d.ctx) : null; } catch { harm = null; }
-  if (verdict.decision === 'ask' || harm) {
-    const what = tool.describe ? tool.describe(args) : `${tool.label}`;
+  // 0.27: with the plan first, a plan waits for the user's OK (or their changes) before anything happens.
+  const planAsk = tool.name === 'plan.set' && gate.planFirst;
+  const plan = planAsk ? (Array.isArray(args.steps) ? args.steps.map((x) => String(x).trim()).filter(Boolean).slice(0, 12) : []) : [];
+  if (verdict.decision === 'ask' || harm || (planAsk && plan.length)) {
+    const what = planAsk ? `Here is my plan (${plan.length} step${plan.length === 1 ? '' : 's'}). Shall I go ahead?` : tool.describe ? tool.describe(args) : `${tool.label}`;
     // A destructive call (emptying a file…) asks every time, so it offers no "Always allow".
-    update({ status: 'waiting', ask: harm ? `${harm}. ${what}` : what, always: harm ? undefined : alwaysRuleFor(tool.name, args) ?? undefined });
+    update({ status: 'waiting', ask: harm ? `${harm}. ${what}` : what, always: harm || planAsk ? undefined : alwaysRuleFor(tool.name, args) ?? undefined, ...(planAsk ? { data: { plan, planAsk: true } } : {}) });
     const allowed = await d.approve({ ...step });
+    if (typeof allowed === 'object' && allowed) {
+      const change = allowed.change.trim().slice(0, 1000);
+      update({ status: 'denied', ask: undefined, always: undefined, detail: `You asked for changes: ${change.slice(0, 120)}`, finished: Date.now() });
+      return `The user wants changes to the plan before you start: "${change}". Call plan.set again with a new plan that does what they said, and wait for their OK.`;
+    }
     if (allowed === 'timeout') {
       update({ status: 'denied', ask: undefined, always: undefined, detail: `No answer within ${Math.round(APPROVAL_WAIT_MS.value / 60_000)} minutes, so Lotus didn't do it`, finished: Date.now() });
       return 'Nobody answered the permission request in time (the user may be away), so it was not done. Do not do it another way; say in your answer that it is waiting for their permission next time.';
     }
     if (!allowed) {
-      update({ status: 'denied', ask: undefined, always: undefined, detail: d.signal.aborted ? 'Stopped' : 'You said no', finished: Date.now() });
+      update({ status: 'denied', ask: undefined, always: undefined, detail: d.signal.aborted ? 'Stopped' : planAsk ? 'You said no to this plan' : 'You said no', finished: Date.now() });
+      if (planAsk) return "The user said no to this plan. Don't do any of it. Ask them what they would like instead (ask.user if you have it), or answer in words.";
       return 'The user denied this action. Do not do it another way; tell them it was not done.';
     }
+    if (planAsk) gate.planOk = true;
     update({ status: 'running', ask: undefined, always: undefined });
   } else update({});
+
+  // 0.27: a copy of every file this step is about to change, before it changes it.
+  if (tool.touches && d.checkpoint) {
+    try { const paths = tool.touches(args, d.ctx); if (paths.length) d.checkpoint(paths, { ...step }); } catch { /* a copy that can't be made never stops the step */ }
+  }
 
   let r: ToolResult;
   try {

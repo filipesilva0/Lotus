@@ -17,7 +17,9 @@ import { resolve } from 'node:path';
 import type { Db } from '../db';
 import { kvApply, kvGet } from '../kv';
 import { engineChoice } from '../../../src/lib/engineDefaults';
-import { APPROVAL_WAIT_MS, runAgent, type AgentOutcome } from './loop';
+import { APPROVAL_WAIT_MS, runAgent, type AgentOutcome, type Approval } from './loop';
+import type { Checkpoints } from '../checkpoints';
+import { ONLINE_TOOL } from '../privacy';
 import { allowedBy, DEFAULT_DENY, isApprovalMode, parseRules } from './policy';
 import { Registry } from './registry';
 import { closeStaleRuns, finishRun, getRun, listRuns, pruneRuns, RUN_SOURCES, saveStep, startRun, type RunSource } from './runs';
@@ -98,7 +100,23 @@ export function readAllowRules(db: Db): string[] {
 
 export interface AgentSettings { approval: ApprovalMode; deny: string[]; folders: string[]; backend: 'ollama' | 'llamacpp' | 'builtin'; llamacppUrl: string; contextWindow: number; autoScale: boolean; enabled: boolean; computerUse: boolean; browserUse: boolean;
   /** Settings → Engines "Most background agents at once" (0.20.0: Work's agents follow it too). */
-  maxSubagents: number }
+  maxSubagents: number;
+  /** 0.27 Settings → Tools "Show the plan first": never, in Work (the default), or in Chat and Work too. */
+  planFirst: PlanFirst;
+  /** 0.27 Settings → Privacy: no internet at all. */
+  privacy: boolean }
+
+export type PlanFirst = 'off' | 'work' | 'always';
+const isPlanFirst = (v: unknown): v is PlanFirst => v === 'off' || v === 'work' || v === 'always';
+
+/** 0.27: does this run show its plan first? Never for tasks and routines nobody may be watching. */
+export function planFirstFor(mode: PlanFirst, o: { work: boolean; unattended?: boolean }): boolean {
+  if (o.unattended) return false;
+  return mode === 'always' || (mode === 'work' && o.work);
+}
+
+/** 0.27: told to the model when privacy mode is on. */
+export const PRIVACY_NOTE = "\n\nPrivacy mode is on: Lotus is cut off from the internet, so you can't search the web, read web pages or use online services. If the user asks for something that needs the internet, say that privacy mode is on and that they can turn it off in Settings → Privacy.";
 
 /**
  * How many of Work's agents run at once. Lotus's own engine serves one request at a time, so there they
@@ -123,6 +141,8 @@ export function readAgentSettings(db: Db): AgentSettings {
     computerUse: s.computerUse === true,
     browserUse: s.browserUse === true,
     maxSubagents: typeof s.maxSubagents === 'number' && s.maxSubagents >= 1 ? Math.floor(s.maxSubagents) : 4,
+    planFirst: isPlanFirst(s.agentPlanFirst) ? s.agentPlanFirst : 'work',
+    privacy: s.privacyMode === true,
   };
 }
 
@@ -163,7 +183,9 @@ const ASK_TIMEOUT = 30 * 60_000;
 
 export class AgentService {
   private runs = new Map<string, AbortController>();
-  private waits = new Map<string, { finish: (allow: boolean) => void; step: Step }>();
+  private waits = new Map<string, { finish: (allow: Approval) => void; step: Step }>();
+  /** 0.27: runs whose plan the user approved with "Go ahead without asking". */
+  private trusted = new Set<string>();
   private asks = new Map<string, (answer: string) => void>();
   readonly registry = new Registry(ALL_TOOLS);
   /** MCP tool servers (Advanced mode, 0.18.0), set by the server. Their tools join every run's. */
@@ -171,7 +193,7 @@ export class AgentService {
   /** The task board (phase 2), set by the server once the board service exists. */
   board?: import('./types').BoardAccess;
 
-  constructor(private o: { db: Db; studio: string; broadcast: (e: Record<string, unknown>) => void; fetch?: typeof fetch; log?: (m: string) => void; builtins?: import('../engines/manager').Builtins; proUnlocked?: () => boolean }) {
+  constructor(private o: { db: Db; studio: string; broadcast: (e: Record<string, unknown>) => void; fetch?: typeof fetch; log?: (m: string) => void; builtins?: import('../engines/manager').Builtins; proUnlocked?: () => boolean; checkpoints?: Checkpoints }) {
     closeStaleRuns(o.db);
     pruneRuns(o.db);
   }
@@ -190,10 +212,14 @@ export class AgentService {
 
   toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId'> & { prompt?: string }): Tool[] {
     const s = readAgentSettings(this.o.db);
-    const mcp = this.mcp?.tools() ?? [];
+    // 0.27: privacy mode leaves out tool servers you added (they may go online on their own).
+    const mcp = s.privacy ? [] : this.mcp?.tools() ?? [];
     for (const t of mcp) this.registry.add(t);
+    const planInChat = s.planFirst === 'always';
     return [...ALL_TOOLS, ...mcp].filter((t) => {
       if (a.only && !a.only.includes(t.name)) return false;
+      if (s.privacy && ONLINE_TOOL(t.name)) return false;
+      if (planInChat && (t.name === 'plan.set' || t.name === 'plan.check') && !a.workId) return true;
       if (t.name.startsWith('memory.') && !a.memoryOn) return false;
       // Incognito and memory-off chats leave nothing lasting behind, the soul included (0.10.5).
       if (t.name === 'soul.update' && !a.memoryOn) return false;
@@ -275,6 +301,16 @@ export class AgentService {
     if (tools.some((t) => t.name.startsWith('computer.')) && messages[0]?.role === 'system') {
       messages[0] = { ...messages[0], content: `${messages[0].content}\n\nYou can see and use the user's computer (computer.*). Always take a screenshot before clicking and after each action to check it worked. Prefer browser.* tools for websites.` };
     }
+    if (s.privacy && messages[0]?.role === 'system') messages[0] = { ...messages[0], content: `${messages[0].content}${PRIVACY_NOTE}` };
+    // 0.27: a copy of each file before this run (or one of its helpers) changes it; the windows hear how many.
+    const checkpoint = (paths: string[]) => {
+      const cps = this.o.checkpoints;
+      if (!cps) return;
+      try {
+        if (cps.save(runId, paths, { title: a.prompt ?? '', source, ref: a.ref ?? a.workId })) emit({ kind: 'checkpoint', id: runId, files: cps.get(runId)?.files.length ?? 0 });
+      } catch (e) { this.o.log?.(`agent ${runId}: couldn't keep a copy before a change: ${(e as Error).message}`); }
+    };
+    const trusted = () => this.trusted.has(runId);
     // ask.user: the question goes to every window (chat, Work, the island), spoken aloud there if the
     // user turned voice on, and the first answer wins.
     let askSeq = 0;
@@ -304,7 +340,7 @@ export class AgentService {
       url: s.backend === 'ollama' ? ollama : s.llamacppUrl.replace(/\/+$/, ''), auth: s.backend === 'ollama' ? auth : s.backend === 'llamacpp' ? serverAuth : null, fetch: fetchFn, ...a.options,
     };
     let helperSeq = 0, batchSeq = 0;
-    const helperBase = { model: a.model, tools: tools.filter((t) => t.name !== 'agent.delegate' && t.name !== 'agents.deploy' && t.name !== 'ask.user'), llm, s, workDir: workDir ?? '', folders, memoryOn: !!a.memoryOn, fetchFn, signal: ctrl.signal, emit, approve: (st: Step) => this.waitFor(runId, st, ctrl.signal, !!a.unattended) };
+    const helperBase = { model: a.model, tools: tools.filter((t) => t.name !== 'agent.delegate' && t.name !== 'agents.deploy' && t.name !== 'ask.user'), llm, s, workDir: workDir ?? '', folders, memoryOn: !!a.memoryOn, fetchFn, signal: ctrl.signal, emit, approve: (st: Step) => this.waitFor(runId, st, ctrl.signal, !!a.unattended), checkpoint, trusted };
     void (async () => {
       try {
         if (s.backend === 'builtin') {
@@ -317,6 +353,7 @@ export class AgentService {
         }
         const out = await runAgent({
           runId, model: a.model, messages, tools, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: workDir ? 24 : undefined, think: a.think ?? false,
+          planFirst: planFirstFor(s.planFirst, { work: !!workDir, unattended: a.unattended }), trusted,
           // 0.21: whether the built-in model can see pictures (it has a vision projector).
           vision: s.backend === 'builtin' ? !!this.o.builtins?.installed().find((m) => m.id === a.model)?.mmproj : undefined,
         }, {
@@ -339,6 +376,7 @@ export class AgentService {
             if (st.tool === 'memory.save' && st.status === 'done') this.o.broadcast({ type: 'memory' });
           },
           approve: (st) => this.waitFor(runId, st, ctrl.signal, !!a.unattended),
+          checkpoint,
         });
         // 0.21: in Work, long code in the answer is saved as files (cards under the answer), not shown inline.
         if (workDir && out.content && !ctrl.signal.aborted) {
@@ -368,6 +406,7 @@ export class AgentService {
         else { this.o.log?.(`agent ${runId}: ${message}`); emit({ kind: 'error', message }); }
       } finally {
         this.runs.delete(runId);
+        this.trusted.delete(runId);
       }
     })();
     return { runId };
@@ -380,7 +419,8 @@ export class AgentService {
    */
   private async helper(runId: string, n: number, h: {
     goal: string; context: string; name?: string; batch?: string; model: string; tools: Tool[]; llm: Parameters<typeof runAgent>[1]['llm']; s: AgentSettings; workDir: string; folders: string[];
-    memoryOn: boolean; fetchFn: typeof fetch; signal: AbortSignal; emit: (e: AgentEvent) => void; approve: (st: Step) => Promise<boolean | 'timeout'>;
+    memoryOn: boolean; fetchFn: typeof fetch; signal: AbortSignal; emit: (e: AgentEvent) => void; approve: (st: Step) => Promise<Approval>;
+    checkpoint?: (paths: string[]) => void; trusted?: () => boolean;
   }): Promise<{ name: string; content: string; steps: number; ok: boolean; sources: { title: string; url: string }[] }> {
     const name = (h.name ?? '').trim().slice(0, 40) || `Helper ${n}`;
     const subId = `${runId}-h${n}`;
@@ -391,7 +431,7 @@ export class AgentService {
     let done = 0;
     try {
       const out = await runAgent({
-        runId: subId, model: h.model, tools: h.tools, approval: h.s.approval, rules: parseRules(h.s.deny), allow: this.allowRules, maxTurns: 10,
+        runId: subId, model: h.model, tools: h.tools, approval: h.s.approval, rules: parseRules(h.s.deny), allow: this.allowRules, maxTurns: 10, trusted: h.trusted,
         vision: h.s.backend === 'builtin' ? !!this.o.builtins?.installed().find((m) => m.id === h.model)?.mmproj : undefined,
         messages: [
           { role: 'system', content: `You are ${name}. You are a helper agent working for Lotus on one part of a bigger job. Do exactly the goal below with your tools, then reply with the result itself (facts, text, file names you saved), not a description of your process. Be concise.` },
@@ -411,6 +451,7 @@ export class AgentService {
         },
         record: (st, seq) => saveStep(this.o.db, { ...st, runId }, 1000 * n + seq),
         approve: h.approve,
+        checkpoint: h.checkpoint,
       });
       const ok = helperSucceeded(out);
       tell({ status: h.signal.aborted ? 'stopped' : ok ? 'done' : 'error', steps: out.steps.length, current: undefined, result: out.content.slice(0, 400), finished: Date.now() });
@@ -425,10 +466,10 @@ export class AgentService {
     }
   }
 
-  private waitFor(runId: string, st: Step, signal: AbortSignal, unattended = false): Promise<boolean | 'timeout'> {
+  private waitFor(runId: string, st: Step, signal: AbortSignal, unattended = false): Promise<Approval> {
     const key = `${runId}/${st.id}`;
-    return new Promise<boolean | 'timeout'>((done) => {
-      const finish = (v: boolean | 'timeout') => { if (!this.waits.has(key)) return; this.waits.delete(key); if (t) clearTimeout(t); signal.removeEventListener('abort', onAbort); done(v); };
+    return new Promise<Approval>((done) => {
+      const finish = (v: Approval) => { if (!this.waits.has(key)) return; this.waits.delete(key); if (t) clearTimeout(t); signal.removeEventListener('abort', onAbort); done(v); };
       const onAbort = () => finish(false);
       // STATE #12: a chat or Work run waits until you answer or press Stop; a task/routine gives up and says so.
       const t = unattended ? setTimeout(() => finish('timeout'), APPROVAL_WAIT_MS.value) : null;
@@ -443,9 +484,17 @@ export class AgentService {
    * Allow / Deny for a waiting step. `always` also saves the step's "Always allow" rule and lets every
    * other waiting step that rule covers go ahead (two helpers asking for the same folder, say).
    */
-  decide(runId: string, stepId: string, allow: boolean, always = false): boolean {
+  decide(runId: string, stepId: string, allow: boolean, always = false, change = ''): boolean {
     const w = this.waits.get(`${runId}/${stepId}`);
     if (!w) return false;
+    // 0.27: a plan. Changes go back to the model; "Go ahead without asking" lets the rest of this job run
+    // without permission requests (deny rules still apply, and emptying a file still asks).
+    if (w.step.tool === 'plan.set' && w.step.data?.planAsk) {
+      if (!allow && change.trim()) { w.finish({ change: change.trim() }); return true; }
+      if (allow && always) this.trusted.add(runId.replace(/-h\d+$/, ''));
+      w.finish(!!allow);
+      return true;
+    }
     if (allow && always && w.step.always) {
       this.addAllowRule(w.step.always);
       const rules = parseRules([w.step.always]);

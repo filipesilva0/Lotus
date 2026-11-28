@@ -134,7 +134,7 @@ describe('agents.deploy', () => {
     try {
       const dir = mkdtempSync(join(tmpdir(), 's23-'));
       const db = openDb(join(dir, 'lotus.db'));
-      kvApply(db, { set: { 'lotus.engineUrls.v1': JSON.stringify({ ollama: ol.url }), 'lotus.settings.v1': JSON.stringify({ agentApproval: 'risky' }) }, remove: [] });
+      kvApply(db, { set: { 'lotus.engineUrls.v1': JSON.stringify({ ollama: ol.url }), 'lotus.settings.v1': JSON.stringify({ agentApproval: 'risky', agentPlanFirst: 'off' }) }, remove: [] });
       const events: Record<string, any>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
       const svc = new AgentService({ db, studio: join(dir, 'studio'), broadcast: (e) => events.push(e) });
       expect(svc.toolsFor({ workId: 'w' }).map((t) => t.name)).toContain('agents.deploy');

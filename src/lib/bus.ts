@@ -2,6 +2,7 @@
 // main window and the island can talk; in a browser it falls back to BroadcastChannel.
 
 import { isTauri } from './http';
+import { checkCommand } from './privacy';
 
 type Handler<T> = (payload: T) => void;
 
@@ -29,6 +30,7 @@ export async function onEvent<T = unknown>(name: string, handler: Handler<T>): P
 /** Invoke a Rust command; resolves undefined in a browser so UI code stays unconditional. */
 export async function invokeNative<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T | undefined> {
   if (!isTauri) return undefined;
+  checkCommand(cmd); // 0.27: downloads and the updater stay off while privacy mode is on
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<T>(cmd, args);
 }

@@ -39,5 +39,6 @@ void initStore().finally(async () => {
   clearTimeout(slow);
   const { default: App } = await import('./App.tsx');
   void import('./lib/diagnostics').then((d) => d.installCrashCatcher()).catch(() => undefined);
+  void import('./lib/safety').then((s) => s.reloadAfterRestore()).catch(() => undefined); // 0.27
   root.render(<CrashScreen><App /></CrashScreen>);
 });

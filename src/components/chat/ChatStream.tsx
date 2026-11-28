@@ -15,7 +15,7 @@ import { parseInstall, type InstallTarget } from '../../chat/install';
 import { parseImageProposal, type ImageProposal } from '../../chat/imageProposal';
 import { ImageProposalCard } from './ImageProposalCard';
 import { InstallCard } from './InstallCard';
-import { AgentSteps, UnverifiedNote } from './AgentSteps';
+import { AgentSteps, CheckpointBar, UnverifiedNote } from './AgentSteps';
 import { draftLabel } from '../../chat/rethink';
 import type { ChatToolCall } from '../../types/lotus';
 import type { ChatSession as Session } from '../../types/lotus';
@@ -33,7 +33,7 @@ interface Props {
   /** Yes / No on an image the reply proposed (0.10.1). */
   onImage?: (msgId: string, proposal: ImageProposal, yes: boolean) => void;
   /** Allow / Deny on an agent step that needs permission. */
-  onStep?: (msgId: string, step: ChatToolCall, allow: boolean, always?: boolean) => void;
+  onStep?: (msgId: string, step: ChatToolCall, allow: boolean, always?: boolean, change?: string) => void;
   /** 0.25: "Go back to here", leave that view, and "Branch into a new chat". */
   onRewind?: (msgId: string) => void; onCancelRewind?: () => void; onBranch?: (msgId: string) => void;
   /** 0.25: every chat (for the branch map) and opening another one. */
@@ -124,7 +124,8 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
               <div className={cx('min-w-0', user ? 'max-w-[85%] flex flex-col items-end' : 'max-w-full')}>
                 {!user && <ReplyHeader live={!!m.isStreaming} />}
                 {!user && <ThinkingDrawer m={m} mode={reasoningMode} />}
-                {!user && <AgentSteps steps={(m.tools ?? []).filter((t) => t.tool)} onDecide={m.isStreaming && onStep ? (t, allow, always) => onStep(m.id, t, allow, always) : undefined} />}
+                {!user && <AgentSteps steps={(m.tools ?? []).filter((t) => t.tool)} onDecide={m.isStreaming && onStep ? (t, allow, always, change) => onStep(m.id, t, allow, always, change) : undefined} />}
+                {!user && !m.isStreaming && <CheckpointBar steps={(m.tools ?? []).filter((t) => t.tool)} />}
                 {editing === m.id ? (
                   <div className="w-[min(560px,80vw)] space-y-2">
                     <TextArea autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} aria-label="Edit message" />

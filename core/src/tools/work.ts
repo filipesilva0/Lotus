@@ -126,6 +126,11 @@ export const artifactWrite: Tool = {
     content: { type: 'string', description: 'The full file content (Markdown for .docx and .pptx, CSV for .xlsx).' },
   }, required: ['title', 'filename', 'content'] },
   describe: (a) => `Save “${String(a.title ?? a.filename).slice(0, 80)}” as ${String(a.filename)}`,
+  touches(a, ctx) {
+    const file = ctx.workDir ? safeName(String(a.filename ?? ''), String(a.title ?? '')) : null;
+    if (!ctx.workDir || !file) return [];
+    return isOfficeKind(artifactKind(file)) ? [join(ctx.workDir, file), sourcePath(ctx.workDir, file)] : [join(ctx.workDir, file)];
+  },
   async run(a, ctx) {
     if (!ctx.workDir) return { ok: false, text: 'Artifacts can only be saved in Work mode.', summary: 'Not in Work mode' };
     const file = safeName(String(a.filename ?? ''), String(a.title ?? ''));

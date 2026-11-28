@@ -1,3 +1,4 @@
+import { privacyOn } from '../lib/privacy';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { documentText, READABLE } from '../lib/docText';
 import { ChatFolder, ChatMessage, ChatSession, ChatSource, ChatToolCall, ContextItem, LotusSettings, MemoryItem } from '../types/lotus';
@@ -294,7 +295,7 @@ export function useChat(settings: LotusSettings) {
       // shows each step with its real result. Thinking mode runs there too (analysis → tools → review,
       // core/src/agent/think.ts); the multi-pass pipeline below is only for the browser preview or tools off.
       if (s.agentTools !== false && agentAvailable()) {
-        const toCall = (st: AgentStep): ChatToolCall => ({ id: st.id, label: st.label, status: st.status, detail: st.status === 'waiting' ? undefined : st.detail, tool: st.tool, runId: st.runId, ask: st.status === 'waiting' ? st.ask : undefined, always: st.status === 'waiting' ? st.always : undefined, media: st.media, ...(st.data?.empty === true ? { empty: true } : {}) });
+        const toCall = (st: AgentStep): ChatToolCall => ({ id: st.id, label: st.label, status: st.status, detail: st.status === 'waiting' ? undefined : st.detail, tool: st.tool, runId: st.runId, ask: st.status === 'waiting' ? st.ask : undefined, always: st.status === 'waiting' ? st.always : undefined, media: st.media, ...(st.data?.empty === true ? { empty: true } : {}), ...(Array.isArray(st.data?.plan) ? { plan: (st.data!.plan as unknown[]).map(String) } : {}), ...(st.status === 'waiting' && st.data?.planAsk ? { planAsk: true } : {}) });
         setRaw({ request: { agent: true, model: o.model, messages: turns.length, web: !!o.web, memory: memOn }, response: null, at: Date.now() });
         const done = await runAgent({
           model: o.model, prompt: o.query ?? '', chatId: sid,
@@ -392,7 +393,8 @@ export function useChat(settings: LotusSettings) {
   const stop = useCallback(() => abort.current?.abort(), []);
 
   const genOpts = (s: ChatSession, model: string, text: string, force?: string[]): GenOpts =>
-    ({ model, search: s.searchSources, web: s.webSearch, think: thinkLevelOf(s), force, query: text.replace(/\s+/g, ' ').slice(0, 400) });
+    // 0.27: privacy mode: no web search, whatever the chat's Web button says.
+    ({ model, search: s.searchSources, web: s.webSearch && !privacyOn(), think: thinkLevelOf(s), force, query: text.replace(/\s+/g, ' ').slice(0, 400) });
 
   /** Reads attachments: images → vision payload; text/code → mounted context files. */
   const readFiles = async (files: File[]) => {
@@ -503,11 +505,11 @@ export function useChat(settings: LotusSettings) {
   }, [activeId, patchMsg]);
 
   /** Allow or Deny on an agent step that asked for permission. */
-  const decideAgentStep = useCallback((msgId: string, step: ChatToolCall, allow: boolean, always = false) => {
+  const decideAgentStep = useCallback((msgId: string, step: ChatToolCall, allow: boolean, always = false, change = '') => {
     if (!step.runId) return;
     const sid = ref.current.find((x) => x.messages.some((m) => m.id === msgId))?.id ?? activeId;
-    patchMsg(sid, msgId, (m) => ({ tools: m.tools?.map((t) => (t.id === step.id ? { ...t, status: allow ? 'running' : 'denied', ask: undefined, always: undefined, detail: allow ? undefined : 'You said no' } : t)) }));
-    void decideStep(step.runId, step.id, allow, always).catch(() => undefined);
+    patchMsg(sid, msgId, (m) => ({ tools: m.tools?.map((t) => (t.id === step.id ? { ...t, status: allow ? 'running' : 'denied', ask: undefined, always: undefined, planAsk: undefined, detail: allow ? undefined : change ? `You asked for changes: ${change}` : 'You said no' } : t)) }));
+    void decideStep(step.runId, step.id, allow, always, change).catch(() => undefined);
   }, [activeId, patchMsg]);
 
   const switchTo = useCallback((msgId: string, dir: -1 | 1) => {

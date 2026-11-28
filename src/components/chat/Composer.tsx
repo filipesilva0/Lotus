@@ -8,6 +8,7 @@ import { AttachmentChips, DictateButton, callTalk, ModelMenu, ThinkMenu, useAtta
 import type { ThinkLevel } from '../../chat/thinkLevel';
 import { useAssistantName } from '../../lib/identity';
 import { isTauri } from '../../lib/http';
+import { usePrivacy } from '../../lib/privacy';
 import { folderName } from '../../chat/folder';
 import { useFileIntake } from '../../lib/fileDrop';
 import { attachWithDialog } from '../../lib/pickFiles';
@@ -74,6 +75,7 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
   const [visionAsk, setVisionAsk] = useState<number | null>(null);
   const [text, setText] = useState('');
   const name = useAssistantName();
+  const privacy = usePrivacy();
   const [researchMode, setResearchMode] = useState(false);
   const [folderBusy, setFolderBusy] = useState(false);
   const dirInput = useRef<HTMLInputElement>(null);
@@ -225,7 +227,9 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
               </>}
               chips={<>
               <ThinkMenu value={thinkLevel} onChange={(l) => { onThinkLevel(l); ta.current?.focus(); }} />
-              {modeBtn(webOn, onToggleWeb, <Globe className="w-4 h-4" />, 'Web',
+              {privacy
+                ? <ModeButton on={false} onClick={() => undefined} disabled icon={<Globe className="w-4 h-4" />} label="Web" title="Web search is off while privacy mode keeps Lotus off the internet (Settings → Privacy)" />
+                : modeBtn(webOn, onToggleWeb, <Globe className="w-4 h-4" />, 'Web',
                 webOn ? 'Web search on: when a message needs current facts, Lotus searches the web (using the whole conversation) and reads the top pages' : 'Web search: search the current web and read the top pages before answering')}
               {modeBtn(researchMode, () => setResearchMode((v) => !v), <FlaskConical className="w-4 h-4" />, 'Research',
                 researchMode ? 'Research on: sending starts a deep research task. Lotus asks a few questions, drafts a plan for you to approve, then searches scholarly sources and writes a cited report.' : 'Deep research: plan, search scholarly sources with parallel agents, and write a cited report')}

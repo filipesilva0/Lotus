@@ -87,7 +87,8 @@ export async function runAgent(a: AgentStart, on: (e: AgentEvent) => void, signa
 export const stopRun = (runId: string) => rpc<boolean>('agent_stop', { runId });
 
 /** Allow / Deny a waiting step; `always` also saves the step's Always-allow rule (Settings → Tools lists them). */
-export const decideStep = (runId: string, stepId: string, allow: boolean, always = false) => rpc<boolean>('agent_decide', { runId, stepId, allow, always });
+/** Allow / Deny a waiting step. 0.27: for a plan, `always` = "Go ahead without asking" and `change` = what to change. */
+export const decideStep = (runId: string, stepId: string, allow: boolean, always = false, change = '') => rpc<boolean>('agent_decide', { runId, stepId, allow, always, ...(change ? { change } : {}) });
 
 export const listTools = (folders: string[] = []) => rpc<{ tools: ToolInfo[]; folders: string[]; studio: string }>('agent_tools', { folders });
 

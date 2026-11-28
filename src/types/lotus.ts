@@ -12,6 +12,8 @@ export interface ChatToolCall {
   always?: string;
   /** 0.20.0: the step worked but found nothing (a search with 0 results): shown grey, not green. */
   empty?: boolean;
+  /** 0.27: a plan (plan.set): its steps; `planAsk` while it waits for Go Ahead. */
+  plan?: string[]; planAsk?: boolean;
 }
 export interface ChatMemoryEvent { kind: 'memory' | 'instruction'; text: string; itemId: string; status: 'saved' | 'confirmed' | 'forgotten' }
 export interface ChatFileRef { name: string; kind: 'image' | 'text'; url?: string }
@@ -217,6 +219,10 @@ export interface LotusSettings {
   agentTools: boolean;
   /** ask = every tool call waits for Allow; risky = only changes to your files (default); auto = never asks. */
   agentApproval: 'ask' | 'risky' | 'auto';
+  /** 0.27: show the plan first and wait for your OK before changing anything: never, in Work (default), or in Chat too. */
+  agentPlanFirst?: 'off' | 'work' | 'always';
+  /** 0.27 privacy mode: no internet at all (web search, cloud models, downloads, updates, crash reports). */
+  privacyMode?: boolean;
   /** Folders the file tools may use, besides the Lotus Studio folder and a chat's own folder. */
   agentFolders: string[];
   /** Tool calls that are always refused, one rule per line (tool, tool.*, or tool:pattern). */
