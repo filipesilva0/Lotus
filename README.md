@@ -85,6 +85,7 @@ Text to image and image to image on your own GPU.
 - **Edit on Lotus's own engine** (0.30): paint over and replace part of a picture, extend the canvas by any amount, remix from a picture with a strength slider, and refine in rounds.
 - **AI upscaler** (Real-ESRGAN, ×2 or ×4, photos or drawings) and **one-click background removal** (BiRefNet), both downloaded once the first time.
 - **Hires fix** for sharper big images, **seamless patterns** with a tiled preview, **settings grids** with labels, seeds you can copy or reuse in one click, and a **gallery** with search, a model filter and favourites.
+- **Guided images** (0.31): steer a picture with a **pose** (copied from a photo or posed by dragging a stick figure), a **depth map**, a **sketch** or the **outlines** of a photo; paint a **colour sketch**; give **areas** of the picture their own prompt; and **fix faces and hands** in one click (or after every picture). Guides work with SD 1.5, SDXL and Z-Image models; the finders run inside the app on any PC.
 - Sized for every PC: Lotus checks the graphics card and offers what fits, and warns before slow work on a computer without one. ComfyUI users keep inpaint and outpaint there too.
 
 ### <img src="docs/assets/petal-voice.svg" width="16" height="16"> Voice

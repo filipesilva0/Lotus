@@ -35,10 +35,11 @@ export interface HfHit { repo: string; downloads: number; likes: number; vision:
 import { sdcppHasVideo, sdcppVideoArgs, videoStepTotals, type VideoAttempt, type VideoFamily, type VideoFiles, type VideoRun } from '../../../src/models/videoModels';
 import { freemem } from 'node:os';
 import { IMAGE_TOOL_IDS, IMAGE_TOOLS, imageToolPath, type ImageToolId } from '../../../src/images/tools';
+import { guideOnCpu, sdcppGuideCpu, sdcppHasGuides } from '../../../src/images/guides';
 import { missingFor, sdcppArgs, sdcppHasMask, sdcppHasUpscale, sdcppProgress, sdcppSeamless, sdcppStepReader, sizeFor, type ImageFolder, type Slot, type ImageProfile, type LoraUse, type SdRun } from '../../../src/models/imageProfiles';
 
 export const ENGINE_DIR: Record<BuiltinId, string> = { llama: 'llama.cpp', sd: 'stable-diffusion.cpp', sherpa: 'sherpa-onnx', ffmpeg: 'ffmpeg' };
-export const IMAGE_FOLDERS: ImageFolder[] = ['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'loras'];
+export const IMAGE_FOLDERS: ImageFolder[] = ['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'loras', 'controlnet'];
 export const PROFILES_KEY = 'lotus.imageProfiles.v1';
 
 /**
@@ -909,7 +910,7 @@ export class Builtins {
     return hit;
   }
 
-  async generateImage(p: ImageProfile, run: Omit<SdRun, 'output' | 'lowVram' | 'autoFit' | 'seamless'>, o: { signal?: AbortSignal; onProgress?: (step: number, total: number) => void; loras?: LoraUse[]; seamless?: boolean } = {}): Promise<string[]> {
+  async generateImage(p: ImageProfile, run: Omit<SdRun, 'output' | 'lowVram' | 'autoFit' | 'seamless' | 'controlCpu'>, o: { signal?: AbortSignal; onProgress?: (step: number, total: number) => void; loras?: LoraUse[]; seamless?: boolean } = {}): Promise<string[]> {
     const exe = this.exe('sd', 'sd-cli');
     const missing = this.missingFiles(p);
     if (missing.length) throw new Error(`${p.name} is missing ${missing.join(', ')}. Open Settings → Models → Image Setups to fix it.`);
@@ -930,6 +931,9 @@ export class Builtins {
     const seamless = o.seamless ? sdcppSeamless(help) : [];
     if (o.seamless && !seamless.length) { this.imageBusy = false; throw new Error('This version of the image engine can\'t make seamless patterns. Update stable-diffusion.cpp in Settings → Engines.'); }
     if (run.mask && help && !sdcppHasMask(help)) { this.imageBusy = false; throw new Error('This version of the image engine can\'t paint over part of a picture. Update stable-diffusion.cpp in Settings → Engines.'); }
+    // 0.31: guides (ControlNet). On smaller cards without auto-fit the guide model waits in normal memory.
+    if (run.control && help && !sdcppHasGuides(help)) { this.imageBusy = false; throw new Error('This version of the image engine can\'t use guides. Update stable-diffusion.cpp in Settings → Engines.'); }
+    const guideCpu = run.control ? sdcppGuideCpu(help) : [];
     // Out of memory with the low-memory switches too (0.14.2): once more with 3 GiB spare and the CFG
     // branches run one after the other (when this sd-cli has the switch).
     let tight = false;
@@ -938,7 +942,8 @@ export class Builtins {
     try {
      // Ran out of memory with the normal switches: try once more with the low-memory ones.
      for (let attempt = 0; ; attempt++) {
-      const args = sdcppArgs(p, { ...run, seamless, output: join(outDir, 'lotus.png'), lowVram, autoFit, vaeTiling: vaeTiling || attempt > 0, ...(tight ? { reserveGb: 3, ...(help.includes('--batched-cfg') ? { batchedCfg: false } : {}) } : {}) }, this.imagePath, o.loras ?? []);
+      const controlCpu = run.control && (guideOnCpu(m, autoFit) || (attempt > 0 && !autoFit && m.gpu !== 'none')) ? guideCpu : undefined;
+      const args = sdcppArgs(p, { ...run, seamless, controlCpu, output: join(outDir, 'lotus.png'), lowVram, autoFit, vaeTiling: vaeTiling || attempt > 0, ...(tight ? { reserveGb: 3, ...(help.includes('--batched-cfg') ? { batchedCfg: false } : {}) } : {}) }, this.imagePath, o.loras ?? []);
       log = '';
       const proc = Bun.spawn([exe, ...args], { cwd: dirname(exe), stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', windowsHide: true });
       const onAbort = () => { try { proc.kill(); } catch { /* gone */ } };

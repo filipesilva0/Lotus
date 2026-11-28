@@ -6,6 +6,8 @@ import { loadMedia, onCoreEvent, rpc, type SavedMedia } from '../lib/core';
 import { fileToBase64 } from './ollamaService';
 import type { ImageProfile, LoraUse } from '../models/imageProfiles';
 import type { ComfyBatch } from './comfyService';
+import type { GuideKind } from '../images/guides';
+import { IMAGE_TOOLS, isImageTool } from '../images/tools';
 
 export interface BuiltinImageInput {
   prompt: string; negative?: string; width: number; height: number; seed?: number; count?: number;
@@ -20,15 +22,24 @@ export interface BuiltinImageInput {
   start?: Blob | string; mask?: Blob;
   /** 0.30: a pattern that repeats with no seams. */
   seamless?: boolean;
+  /** 0.31: a guide (ControlNet) fitted to width×height, how closely to follow it, and an optional own guide file. */
+  guide?: { kind: GuideKind; image: Blob; strength: number; file?: string };
 }
 
 const asRef = async (r: Blob | string) => (typeof r === 'string' ? r : { data: await fileToBase64(r), mime: r.type || 'image/png' });
 
 export type BuiltinBatch = ComfyBatch & { items: { blob: Blob; url: string; file: string }[]; dir?: string };
 
-export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInput, o: { signal: AbortSignal; onStep?: (step: number, total: number) => void }): Promise<BuiltinBatch> {
+export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInput, o: { signal: AbortSignal; onStep?: (step: number, total: number) => void; onNote?: (text: string) => void }): Promise<BuiltinBatch> {
   const genId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const off = onCoreEvent((e) => { if (e.type === 'builtin-image' && e.genId === genId) o.onStep?.(e.step, e.total); });
+  const off = onCoreEvent((e) => {
+    if (e.type === 'builtin-image' && e.genId === genId) o.onStep?.(e.step, e.total);
+    // 0.31: a guide model is downloaded the first time it is used.
+    if (e.type === 'image-tool' && e.genId === genId && e.total) {
+      const what = isImageTool(String(e.id)) ? IMAGE_TOOLS[e.id as keyof typeof IMAGE_TOOLS].purpose : 'a helper model';
+      o.onNote?.(`Downloading ${what} (once): ${Math.round((e.done / e.total) * 100)}%`);
+    }
+  });
   const onAbort = () => void rpc('image_cancel', { genId }).catch(() => undefined);
   o.signal.addEventListener('abort', onAbort, { once: true });
   try {
@@ -40,6 +51,7 @@ export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInpu
       genId, profile, prompt: i.prompt, negative: i.negative, width: i.width, height: i.height, seed: i.seed ?? null, count: i.count ?? 1,
       steps: i.steps, cfg: i.cfg, sampler: i.sampler, scheduler: i.scheduler, loras: i.loras ?? [], refs, strength: i.strength, dir: i.dir,
       start: i.start ? await asRef(i.start) : undefined, mask: i.mask ? await asRef(i.mask) : undefined, seamless: i.seamless === true,
+      guide: i.guide ? { kind: i.guide.kind, image: await asRef(i.guide.image), strength: i.guide.strength, file: i.guide.file } : undefined,
     });
     const items = await Promise.all(r.images.map(async (m) => { const blob = await loadMedia(m.path); return { blob, url: URL.createObjectURL(blob), file: m.path }; }));
     return { items, seed: r.seed, promptId: genId, generationTimeSec: r.sec, dir: r.dir };

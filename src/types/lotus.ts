@@ -281,7 +281,9 @@ export interface GeneratedImage {
   /** LoRAs used for this image. */
   loras?: { name: string; strength: number }[];
   denoise?: number;
-  kind?: 'txt2img' | 'img2img' | 'upscale' | 'inpaint' | 'outpaint' | 'variation' | 'hires' | 'loopback' | 'grid' | 'nobg';
+  kind?: 'txt2img' | 'img2img' | 'upscale' | 'inpaint' | 'outpaint' | 'variation' | 'hires' | 'loopback' | 'grid' | 'nobg' | 'guided' | 'fix' | 'areas' | 'sketch';
+  /** 0.31: the guide that steered it ("Pose", "Depth"…), when one did. */
+  guide?: string;
   /** 0.30: starred in the gallery. */
   favourite?: boolean;
   /** 0.30: made as a pattern that repeats with no seams. */

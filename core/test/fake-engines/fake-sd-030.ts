@@ -1,10 +1,10 @@
 // A stand-in for sd-cli in the 0.30 image tests: its --help lists the switches given in FAKE_HELP
-// (painting over, seamless, upscale mode), it logs every call, and it writes a tiny PNG to -o,
+// (painting over, seamless, upscale mode; 0.31 guides), FAKE_NO_AUTOFIT leaves out --auto-fit, it logs every call, and it writes a tiny PNG to -o,
 // both for pictures and for `-M upscale`.
 import { appendFileSync, writeFileSync } from 'node:fs';
 const a = process.argv.slice(2);
 if (a.includes('--help')) {
-  process.stdout.write(`usage: sd-cli [options]\n  -M, --mode [img_gen, vid_gen, upscale, convert]\n  --max-vram <string>\n  --auto-fit on|off\n${process.env.FAKE_HELP ?? '  --mask <path>\n  --circular\n  --upscale-model <path>\n'}`);
+  process.stdout.write(`usage: sd-cli [options]\n  -M, --mode [img_gen, vid_gen, upscale, convert]\n  --max-vram <string>\n${process.env.FAKE_NO_AUTOFIT ? '' : '  --auto-fit on|off\n'}${process.env.FAKE_HELP ?? '  --mask <path>\n  --circular\n  --upscale-model <path>\n'}`);
   process.exit(0);
 }
 const val = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };

@@ -23,7 +23,7 @@
 //   image_tools                                 → { [id]: { have, bytes } }   (0.30: AI upscaler, background remover)
 //   image_tool_ensure { id, genId? }            downloads a helper model once; events { type: 'image-tool', id, genId, done, total }
 //   image_upscale { path | data, model: 'photo' | 'drawing', dir?, name?, genId } → { image: MediaRow, dir, sec }   (×4, Real-ESRGAN)
-//   image_builtin also takes start, mask (painting over / extending) and seamless (0.30)
+//   image_builtin also takes start, mask (painting over / extending) and seamless (0.30), and guide { kind, image, strength, file? } (0.31)
 //   tts_builtin { voice, text, speaker?, speed?, reference?, referenceText?, steps? } → MediaRow (audio)   (reference: a media path, for cloning voices)
 //   stt_builtin { model, path, language?, warm? } → { text }    (path: a media file, e.g. Audio/2026-11/x.wav; warm: keep Whisper loaded)
 //   stt_warm    { model, language? }             → boolean     (loads Whisper ahead of a call)
@@ -48,13 +48,14 @@ import { GptSovits } from './gptsovits';
 import { gsvOffer } from './gsvInstall';
 import { join } from 'node:path';
 import { isImageTool, type ImageToolId } from '../../../src/images/tools';
+import { GUIDE_KINDS, GUIDE_STRENGTH, guideSupport, guideToolFor, isUnionFile, NO_GUIDES, UNION_TYPE, type GuideKind } from '../../../src/images/guides';
 
 type Json = Record<string, unknown>;
 const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const ENGINES: BuiltinId[] = ['llama', 'sd', 'sherpa', 'ffmpeg'];
 const KINDS: ModelKind[] = ['chat', 'image', 'voice', 'dictation'];
-const FOLDERS: ImageFolder[] = ['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'loras'];
+const FOLDERS: ImageFolder[] = ['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'loras', 'controlnet'];
 
 const imageRuns = new Map<string, AbortController>();
 
@@ -72,6 +73,11 @@ export interface ImageArgs {
   mask?: string | { data: string; mime?: string };
   /** 0.30: a pattern that repeats with no seams. */
   seamless?: boolean;
+  /**
+   * 0.31: a guide (ControlNet): what kind, its picture, how closely to follow it, and optionally a
+   * guide model file the user added (Models/image/controlnet) instead of the one Lotus downloads.
+   */
+  guide?: { kind: GuideKind; image: string | { data: string; mime?: string }; strength?: number; file?: string };
 }
 
 /** Reference images as bytes, from saved files or uploads. */
@@ -90,7 +96,7 @@ function refBytes(studio: string, refs: ImageArgs['refs']): { body: Uint8Array; 
 }
 
 /** Runs one built-in image job and saves the images as media files. Shared with image.generate. */
-export async function builtinImage(b: Builtins, db: Db, studio: string, a: ImageArgs, o: { signal?: AbortSignal; onProgress?: (step: number, total: number) => void } = {}) {
+export async function builtinImage(b: Builtins, db: Db, studio: string, a: ImageArgs, o: { signal?: AbortSignal; onProgress?: (step: number, total: number) => void; onTool?: (id: string, done: number, total: number) => void } = {}) {
   const p = a.profile;
   if (!p || !p.family || !p.files) throw new Error('Pick an image model first.');
   const s = settingsFor(p);
@@ -126,11 +132,34 @@ export async function builtinImage(b: Builtins, db: Db, studio: string, a: Image
       cleanup.push(mask);
     }
   }
+  // 0.31: a guide. Its model is downloaded the first time (SD 1.5: one per kind; SDXL: one for all).
+  let control: { net: string; image: string; strength: number; type?: string } | undefined;
+  if (a.guide) {
+    const kind = a.guide.kind;
+    if (!GUIDE_KINDS.some((k) => k.id === kind)) throw new Error('Unknown kind of guide.');
+    let net: string;
+    const own = str(a.guide.file);
+    if (own) {
+      if (own.includes('..')) throw new Error('That guide file is outside the Models folder.');
+      net = b.imagePath('controlnet', own);
+      if (!existsSync(net)) throw new Error(`The guide file ${own} is no longer in Models/image/controlnet.`);
+    } else {
+      const tool = guideToolFor(p.family, kind);
+      if (!tool) throw new Error(guideSupport(p.family) === 'own-file' ? 'Z-Image needs a Z-Image guide file: add it in Settings → Models as a Guide (ControlNet), then pick it in the guide window.' : NO_GUIDES);
+      net = await b.ensureImageTool(tool, { signal: o.signal, onProgress: (done, total) => o.onTool?.(tool, done, total) });
+    }
+    const [g] = refBytes(studio, [a.guide.image]);
+    if (!g?.body.length) throw new Error('The guide picture is missing.');
+    // Kept next to the pictures it made, so the generation's folder shows what steered it.
+    const saved = await saveMedia(db, studio, g.body, g.mime, 'Guide', new Date(), { dir, numbered: true, reuse: true });
+    const type = p.family === 'sdxl' && (!own || isUnionFile(own)) ? UNION_TYPE[kind] : undefined;
+    control = { net, image: resolveMedia(studio, saved.path)!, strength: Math.max(0, Math.min(2, typeof a.guide.strength === 'number' ? a.guide.strength : GUIDE_STRENGTH[kind])), type };
+  }
   const t0 = Date.now();
   const files = await b.generateImage(p, {
     prompt: a.prompt, negative: a.negative, width: size.width, height: size.height, seed, count: Math.max(1, Math.min(4, a.count ?? 1)),
     steps: s.locked ? s.steps : (a.steps ?? s.steps), cfg: s.locked ? s.cfg : (a.cfg ?? s.cfg), sampler: s.locked ? s.sampler : (a.sampler ?? s.sampler), scheduler: s.locked ? s.scheduler : (a.scheduler ?? s.scheduler),
-    init, strength: init ? a.strength : undefined, refs: multi ? refFiles : undefined, mask,
+    init, strength: init ? a.strength : undefined, refs: multi ? refFiles : undefined, mask, control,
   }, { signal: o.signal, onProgress: o.onProgress, loras: a.loras, seamless: a.seamless === true }).finally(() => { for (const f of cleanup) { try { rmSync(f, { force: true }); } catch { /* temp */ } } });
   const images = [];
   for (const f of files) images.push(await saveMedia(db, studio, readFileSync(f), 'image/png', 'Output', new Date(), { dir, numbered: true }));
@@ -179,7 +208,7 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
       const ctrl = new AbortController();
       imageRuns.set(genId, ctrl);
       try {
-        const r = await builtinImage(b, db, studio, a as unknown as ImageArgs, { signal: ctrl.signal, onProgress: (step, total) => broadcast({ type: 'builtin-image', genId, step, total }) });
+        const r = await builtinImage(b, db, studio, a as unknown as ImageArgs, { signal: ctrl.signal, onProgress: (step, total) => broadcast({ type: 'builtin-image', genId, step, total }), onTool: (id, done, total) => broadcast({ type: 'image-tool', id, genId, done, total }) });
         return { found: true, value: r };
       } finally { imageRuns.delete(genId); }
     }

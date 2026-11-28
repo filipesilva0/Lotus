@@ -5,15 +5,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { offerUndo, flushUndo } from '../common/Alerts';
 import { useCommand } from '../../lib/commands';
 import { BuiltinNotice, EngineNotice } from '../common/EngineNotice';
-import { SlidersHorizontal, Palette, Boxes, Plus, ArrowUp, Check, ChevronDown, Sparkles, ChevronLeft, ChevronRight, Copy, Download, Dices, ImageIcon, Layers, Paintbrush, Shuffle, Square, Trash2, X, ZoomIn, MoveDiagonal, Maximize2, Star, Scissors, Repeat, LayoutGrid, Images, Expand, Grid2x2, Wand2 } from 'lucide-react';
+import { SlidersHorizontal, Palette, Boxes, Plus, ArrowUp, Check, ChevronDown, Sparkles, ChevronLeft, ChevronRight, Copy, Download, Dices, ImageIcon, Layers, Paintbrush, Shuffle, Square, Trash2, X, ZoomIn, MoveDiagonal, Maximize2, Star, Scissors, Repeat, LayoutGrid, Images, Expand, Grid2x2, Wand2, PersonStanding, Brush, SquareDashed, Smile, Hand, Spline } from 'lucide-react';
 import { ExtendDialog, GridDialog, RemixDialog, RoundsDialog, TilePreview } from '../images/ImageTools';
 import { GalleryView } from '../images/GalleryView';
+import { AreasDialog, GuideDialog, SketchDialog } from '../images/GuideTools';
+import { guideLabel, type GuideKind } from '../../images/guides';
 import { CHECKER } from '../../images/canvas';
 import { gridLimit, hiresPlan, maxMegapixels, slowNote } from '../../images/edit';
 import { useBuiltins } from '../../lib/builtins';
 import { GeneratedImage } from '../../types/lotus';
 import { ChatFolder } from '../../types/lotus';
-import { DEFAULT_PARAMS, Gallery, ImageParams } from '../../hooks/useGallery';
+import { DEFAULT_PARAMS, Gallery, ImageParams, type ActiveGuide } from '../../hooks/useGallery';
 import { comfy, ComfyStats, dimensionsFor } from '../../services/comfyService';
 import { engineUrl } from '../../services/engineConfig';
 import { usePanels } from '../../lib/panels';
@@ -29,7 +31,7 @@ import { MaskEditor } from '../images/MaskEditor';
 import { LoraPicker } from '../images/LoraPicker';
 import { ImageViewer } from '../images/ImageViewer';
 import { recipeFor } from '../../setup/catalog';
-import { FAMILIES, RESOLUTIONS, imageStage, resolutionFit, sizeFor, type ImageProfile } from '../../models/imageProfiles';
+import { FAMILIES, RESOLUTIONS, guessFamily, imageStage, resolutionFit, sizeFor, type ImageProfile } from '../../models/imageProfiles';
 import { putBack, takeOut } from '../../lib/undoList';
 import { copyText } from '../../lib/copyText';
 
@@ -67,10 +69,16 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
   const [copied, setCopied] = useState(false);
   const [maskOpen, setMaskOpen] = useState(false);
   // 0.30 tools.
-  const [tool, setTool] = useState<null | 'extend' | 'remix' | 'rounds' | 'grid' | 'tile'>(null);
+  const [tool, setTool] = useState<null | 'extend' | 'remix' | 'rounds' | 'grid' | 'tile' | 'guide' | 'sketch' | 'areas'>(null);
+  // 0.31: the guide in the prompt box (used by Generate until it is removed), and the kind the window opens on.
+  const [guide, setGuide] = useState<ActiveGuide | null>(null);
+  const [guideKind, setGuideKind] = useState<GuideKind>('pose');
+  const openGuide = (k: GuideKind) => { setGuideKind(k); setTool('guide'); };
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [seedCopied, setSeedCopied] = useState(false);
-  const machine = useBuiltins().machine;
+  const bs = useBuiltins();
+  const machine = bs.machine;
+  const guideFiles = (bs.imageFiles.controlnet ?? []).map((f) => f.file);
   const [viewing, setViewing] = useState(false);
   const [sel, setSel] = useState(0);
   const [styleName, setStyleName] = useState('');
@@ -149,7 +157,9 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
     if (!t || g.busy || (builtin ? !profile : !params.checkpoint)) return;
     setNotice(null);
     const { p, neg } = expand(t);
-    void g.generate(p, { ...params, negative: neg, profile: profile?.id ?? params.profile }, refs.map((r) => r.blob));
+    const q = { ...params, negative: neg, profile: profile?.id ?? params.profile };
+    if (guide) { void g.guided(p, q, guide, refs.map((r) => r.blob)); return; }
+    void g.generate(p, q, refs.map((r) => r.blob));
   };
 
   const pick = (i: number) => {
@@ -293,6 +303,11 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
                       <MenuItem onClick={() => { close(); setTool('rounds'); }}><Repeat className="w-3.5 h-3.5" />Refine in Rounds…</MenuItem>
                       <div className="my-1 border-t border-[var(--sep)]" />
                       <MenuItem onClick={() => { close(); void g.removeBg(cur); }}><Scissors className="w-3.5 h-3.5" />Remove Background</MenuItem>
+                      <MenuItem onClick={() => { close(); void g.fixParts(cur, 'face', params); }}><Smile className="w-3.5 h-3.5" />Fix Faces</MenuItem>
+                      <MenuItem onClick={() => { close(); void g.fixParts(cur, 'hand', params); }}><Hand className="w-3.5 h-3.5" />Fix Hands</MenuItem>
+                      <MenuItem onClick={() => { close(); setTool('areas'); }}><SquareDashed className="w-3.5 h-3.5" />Redraw Areas…</MenuItem>
+                      <MenuItem onClick={() => { close(); openGuide('pose'); }}><PersonStanding className="w-3.5 h-3.5" />Copy Its Pose…</MenuItem>
+                      <MenuItem onClick={() => { close(); openGuide('edges'); }}><Spline className="w-3.5 h-3.5" />Keep Its Outlines…</MenuItem>
                       {cur.seamless && <MenuItem onClick={() => { close(); setTool('tile'); }}><Grid2x2 className="w-3.5 h-3.5" />Tiled Preview</MenuItem>}
                     </>)}
                   </Popover>
@@ -343,12 +358,25 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
               tray={<TrayRow actions={<>
                 <TrayButton onClick={() => { setTab('params'); setShowInspector(true); }} icon={<SlidersHorizontal className="w-4 h-4" />} label="Parameters" title="Canvas, images per run, negative prompt, sampling" />
                 <TrayButton onClick={() => { setTab('styles'); setShowInspector(true); }} icon={<Palette className="w-4 h-4" />} label="Styles" title="Saved styles you can call with @ in the prompt" />
+                <TrayButton onClick={() => openGuide(guide?.kind ?? 'pose')} icon={<PersonStanding className="w-4 h-4" />} label="Guide" title="Steer the picture with a pose, a depth map, a sketch or outlines" />
+                <TrayButton onClick={() => setTool('sketch')} icon={<Brush className="w-4 h-4" />} label="Sketch" title="Paint rough colours where they should go" />
+                <TrayButton onClick={() => setTool('areas')} icon={<SquareDashed className="w-4 h-4" />} label="Areas" title="Draw boxes and give each its own prompt" />
                 <TrayButton onClick={() => setTool('grid')} icon={<LayoutGrid className="w-4 h-4" />} label="Grid" title="Compare two settings in a labelled grid" />
                 <TrayButton onClick={() => setGalleryOpen(true)} icon={<Images className="w-4 h-4" />} label="Gallery" title="Every picture you made: search, filter by model, favourites" />
                 <TrayButton onClick={onOpenModels} icon={<Boxes className="w-4 h-4" />} label="Models" title="Get checkpoints and LoRAs" />
-                </>} status={<TrayNote>{dims.width}×{dims.height}{params.hires && !refs.length ? ` → ${hires.width}×${hires.height}` : ''} · {params.count} image{params.count > 1 ? 's' : ''}{params.seed !== null ? ` · seed ${params.seed}` : ''}{params.seamless ? ' · seamless' : ''}</TrayNote>} />}>
+                </>} status={<TrayNote>{dims.width}×{dims.height}{params.hires && !refs.length ? ` → ${hires.width}×${hires.height}` : ''} · {params.count} image{params.count > 1 ? 's' : ''}{params.seed !== null ? ` · seed ${params.seed}` : ''}{params.seamless ? ' · seamless' : ''}{guide ? ` · ${guideLabel(guide.kind).toLowerCase()} guide` : ''}{params.fixFaces ? ' · fix faces' : ''}</TrayNote>} />}>
               {/* Video memory in use, as a thin bar along the top edge (numbers in the tip). */}
               <VramMeter fallback={stats && stats.vramTotalGb ? { device: stats.device ?? undefined, totalGb: stats.vramTotalGb, freeGb: stats.vramFreeGb } : null} />
+              {guide && (
+                <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3" aria-label="Guide">
+                  <span className="inline-flex items-center gap-2 h-10 pl-1 pr-1 rounded-[8px] bg-[var(--hover)] text-[12px]">
+                    <img src={guide.url} alt="" className="w-8 h-8 rounded-[5px] object-cover bg-black" />
+                    <button type="button" className="max-w-[160px] truncate hover:underline" onClick={() => openGuide(guide.kind)} title="Change the guide">{guideLabel(guide.kind)} guide · {Math.round(guide.strength * 100)}%</button>
+                    <IconBtn label="Remove the guide" className="!w-5 !h-5" onClick={() => setGuide(null)}><X className="w-3 h-3" /></IconBtn>
+                  </span>
+                  <span className="text-[12px] text-[var(--color-text-muted)]">Generate follows it until you remove it.</span>
+                </div>
+              )}
               {(refs.length > 0 || drag) && (
                 <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3" aria-label="Reference images">
                   {refs.map((r, i) => {
@@ -484,6 +512,10 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
                   {slowNote(machine, 'Hires fix') && <p className="text-[12px] text-[var(--color-text-muted)]">{slowNote(machine, 'Hires fix')}</p>}
                 </>)}
               </Section>
+              <Section title="Faces" hint="Finds the faces in each new picture and redraws them in more detail. Faces that are small in the picture gain the most.">
+                <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={!!params.fixFaces} onChange={(e) => set({ fixFaces: e.target.checked })} />Fix faces after every picture</label>
+                {params.fixFaces && slowNote(machine, 'each face') && <p className="mt-1 text-[12px] text-[var(--color-text-muted)]">{slowNote(machine, 'each face')}</p>}
+              </Section>
               <Section title="Seamless pattern" hint="Patterns and textures that repeat with no seams, for wallpapers, game textures and fabric.">
                 <label className={cx('flex items-center gap-2 text-[13px]', !builtin && 'opacity-50')}><input type="checkbox" disabled={!builtin} checked={!!params.seamless && builtin} onChange={(e) => set({ seamless: e.target.checked })} />Make it tile seamlessly</label>
                 {!builtin && <p className="mt-1 text-[12px] text-[var(--color-text-muted)]">Needs Lotus's own image engine (Settings → Engines).</p>}
@@ -539,6 +571,12 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
       {cur && tool === 'remix' && <RemixDialog open src={cur.url} prompt={prompt.trim()} onClose={() => setTool(null)} onRemix={(strength) => { setTool(null); void g.remix(cur, expand(prompt.trim()).p || cur.prompt, { ...params, negative: expand(prompt.trim()).neg }, strength); }} />}
       {cur && tool === 'rounds' && <RoundsDialog open machine={machine} onClose={() => setTool(null)} onRun={(n, a, b) => { setTool(null); void g.loopback(cur, expand(prompt.trim()).p || cur.prompt, params, n, a, b); }} />}
       {cur && tool === 'tile' && <TilePreview open src={cur.url} onClose={() => setTool(null)} />}
+      {tool === 'guide' && <GuideDialog open initialKind={guideKind} cur={cur?.blob} family={builtin ? (profile?.family ?? null) : (params.checkpoint ? guessFamily(params.checkpoint) : null)} machine={machine} guideFiles={guideFiles}
+        onClose={() => setTool(null)} onUse={(gd) => { setGuide(gd); setTool(null); setNotice(`${guideLabel(gd.kind)} guide added. Describe the picture and press Generate.`); }} />}
+      {tool === 'sketch' && <SketchDialog open cur={cur?.blob} prompt={prompt} onClose={() => setTool(null)}
+        onPaint={(b, w, h, strength) => { setTool(null); const { p, neg } = expand(prompt.trim()); void g.fromSketch(p, { ...params, negative: neg, profile: profile?.id ?? params.profile }, b, w, h, strength); }} />}
+      {tool === 'areas' && <AreasDialog open cur={cur ? { url: cur.url, w: Number(cur.dimensions.split('×')[0]) || dims.width, h: Number(cur.dimensions.split('×')[1]) || dims.height } : undefined} aspect={{ w: dims.width, h: dims.height }} prompt={prompt}
+        onClose={() => setTool(null)} onRun={(boxes, onCurrent, strength) => { setTool(null); const { p, neg } = expand(prompt.trim()); void g.areas(p || cur?.prompt || '', { ...params, negative: neg, profile: profile?.id ?? params.profile }, boxes, onCurrent ? cur : undefined, strength); }} />}
       {tool === 'grid' && <GridDialog open limit={gridLimit(machine)} machine={machine} samplers={lists.samplers} prompt={prompt} onClose={() => setTool(null)}
         onRun={(x, xs, y, ys) => { setTool(null); const { p, neg } = expand(prompt.trim()); void g.grid(p, { ...params, negative: neg, profile: profile?.id ?? params.profile }, x, xs, y, ys, refs[0]?.blob); }} />}
       {viewing && cur && (

@@ -94,6 +94,17 @@ Saved in `Lotus Studio/Models/image/upscale_models` and `Lotus Studio/Models/ima
 - **BiRefNet** (background remover, ONNX export): MIT, Copyright Peng Zheng et al. https://github.com/ZhengPeng7/BiRefNet. Downloaded from the onnx-community conversions on Hugging Face (`onnx-community/BiRefNet_lite-ONNX`, falling back to `onnx-community/BiRefNet-ONNX`).
 - BRIA's RMBG background remover is deliberately not used: its licence doesn't allow commercial use.
 
+## MediaPipe Tasks Vision (@mediapipe/tasks-vision, bundled in the app since 0.31.0)
+- **What:** finds faces, hands and body poses in a picture, inside the app, for Fix Faces, Fix Hands and copying a pose; loaded only when one of those is used. **Licence:** Apache-2.0, Copyright Google LLC. https://github.com/google-ai-edge/mediapipe
+
+## Guide and finder models (0.31.0; downloaded the first time a guide or fix needs them, not bundled)
+Saved in `Lotus Studio/Models/image/tools` and `Lotus Studio/Models/image/controlnet`.
+- **MediaPipe models** (face finder `blaze_face_short_range.tflite`, hand finder `hand_landmarker.task`, body finder `pose_landmarker_full.task`): Apache-2.0, Copyright Google LLC. Downloaded from `storage.googleapis.com/mediapipe-models`.
+- **Depth Anything V2 Small** (depth reader, ONNX export): Apache-2.0, Copyright Lihe Yang et al. https://github.com/DepthAnything/Depth-Anything-V2. Downloaded from the ONNX export at https://github.com/fabio-sim/Depth-Anything-ONNX (Apache-2.0), falling back to `onnx-community/depth-anything-v2-small` on Hugging Face. Only Small is used: Base and Large are non-commercial.
+- **ControlNet 1.1 for SD 1.5** (pose, depth, scribble and canny guides, fp16 copies from `comfyanonymous/ControlNet-v1-1_fp16_safetensors`, falling back to `lllyasviel/ControlNet-v1-1`): CreativeML OpenRAIL-M, Lvmin Zhang. Commercial use is allowed; the licence's use restrictions pass on to users, like SD 1.5 itself.
+- **ControlNet Union for SDXL** (`xinsir/controlnet-union-sdxl-1.0`, the ProMax file): Apache-2.0, Copyright xinsir.
+- Deliberately not used: the original OpenPose finder and CodeFormer and InsightFace (non-commercial), YOLO face and hand finders (AGPL), Depth Anything V2 Base and Large (non-commercial).
+
 ## Lotus's own engines (session 17; downloaded on request, not bundled)
 Downloaded from each project's GitHub releases into `Lotus Studio/Engines` when the user installs them (Models page or the first-run guide). Lotus finds the release through `api.github.com` and downloads from `github.com`.
 - **llama.cpp** (llama-server, chat): MIT. https://github.com/ggml-org/llama.cpp (NVIDIA builds come with NVIDIA's CUDA runtime libraries, under NVIDIA's own licence terms, as published by the project).

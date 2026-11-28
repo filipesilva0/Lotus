@@ -20,6 +20,7 @@ export function lotusSection(imageDir: string): string {
     '    clip: text_encoders',
     '    vae: vae',
     '    loras: loras',
+    '    controlnet: controlnet',
     '',
   ].join('\n');
 }
