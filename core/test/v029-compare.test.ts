@@ -182,7 +182,7 @@ describe.skipIf(process.platform === 'win32')('two built-in models at once', () 
     const rec = (id: string) => ({ id, kind: 'chat', title: id.toUpperCase(), files: [`chat/${id}.gguf`], gguf: `chat/${id}.gguf`, bytes: 1, at: 1 });
     writeFileSync(join(studio, 'Models', 'models.json'), JSON.stringify({ version: 1, installed: { a: rec('a'), b: rec('b') } }));
     const kv: Record<string, string> = { 'lotus.settings.v1': JSON.stringify({ vramReserveMb: 1024 }) };
-    const b = new Builtins({ studio, broadcast: () => undefined, kvGet: (k) => kv[k] ?? null, kvSet: (k, v) => { kv[k] = v; }, gpuMemory: async () => (gpu ? { ...gpu } : null), machine: async () => ({ unified: false, ramGb: 16, vramGb: 0 }) } as never);
+    const b = new Builtins({ studio, broadcast: () => undefined, kvGet: (k: string) => kv[k] ?? null, kvSet: (k: string, v: string) => { kv[k] = v; }, gpuMemory: async () => (gpu ? { ...gpu } : null), machine: async () => ({ unified: false, ramGb: 16, vramGb: 0 }) } as never);
     const launches = () => { try { return readFileSync(argsLog, 'utf8').split('\n').filter((l) => l.includes('--port')).map((l) => ({ model: /chat\/(\w)\.gguf/.exec(l)?.[1], ctx: Number(/-c (\d+)/.exec(l)?.[1]) })); } catch { return []; } };
     return { b, launches };
   }
