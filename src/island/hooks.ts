@@ -52,11 +52,16 @@ export function useActivity() {
   return { items, put };
 }
 
+/** 0.26: "claude" (Claude Code) or "codex", from the hook server. */
+export const agentSource = (v: unknown): 'claude' | 'codex' => (v === 'codex' ? 'codex' : 'claude');
+export const agentName = (s?: 'claude' | 'codex') => (s === 'codex' ? 'Codex' : 'Claude Code');
+
 const asObj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 
 function summarize(tool: string, input: Record<string, unknown>): { summary: string; detail: string } {
   const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
-  if (tool === 'Bash') return { summary: str('command').split('\n')[0].slice(0, 120), detail: str('command') };
+  // Codex: Bash and apply_patch both send tool_input.command.
+  if (tool === 'Bash' || tool === 'apply_patch' || (str('command') && Object.keys(input).length <= 3)) return { summary: str('command').split('\n')[0].slice(0, 120), detail: str('command') };
   if (str('file_path')) return { summary: str('file_path'), detail: str('file_path') };
   if (str('url')) return { summary: str('url'), detail: str('url') };
   const j = JSON.stringify(input, null, 2);
@@ -82,11 +87,13 @@ export function useAgents(enabled: boolean) {
       const o = asObj(p);
       const id = String(o.session_id ?? 'unknown');
       const project = baseName(o.cwd as string);
+      // 0.26: Codex sends the same events as Claude Code.
+      const source = agentSource(o.source);
       switch (o.hook_event_name) {
-        case 'SessionStart': return touch(id, project, { state: 'idle', note: undefined });
-        case 'UserPromptSubmit': return touch(id, project, { state: 'working', note: undefined });
-        case 'Stop': return touch(id, project, { state: 'done' });
-        case 'Notification': return touch(id, project, { state: 'waiting', note: String(o.message ?? '') });
+        case 'SessionStart': return touch(id, project, { state: 'idle', note: undefined, source });
+        case 'UserPromptSubmit': return touch(id, project, { state: 'working', note: undefined, source });
+        case 'Stop': return touch(id, project, { state: 'done', source });
+        case 'Notification': return touch(id, project, { state: 'waiting', note: String(o.message ?? ''), source });
         case 'SessionEnd': return setSessions((cur) => cur.filter((s) => s.id !== id));
       }
     }).then((u) => offs.push(u));
@@ -96,10 +103,11 @@ export function useAgents(enabled: boolean) {
       const tool = String(o.tool_name ?? 'a tool');
       const { summary, detail } = summarize(tool, asObj(o.tool_input));
       const req: PermissionRequest = {
+        source: agentSource(o.source),
         requestId: Number(o.request_id), sessionId: String(o.session_id ?? ''), project: baseName(o.cwd as string), tool, summary, detail,
       };
       setQueue((q) => [...q, req]);
-      touch(req.sessionId, req.project, { state: 'waiting' });
+      touch(req.sessionId, req.project, { state: 'waiting', source: req.source });
     }).then((u) => offs.push(u));
 
     void onEvent<{ request_id: number }>('agent:permission-done', (p) =>

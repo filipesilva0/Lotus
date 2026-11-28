@@ -10,7 +10,12 @@ import React, { useState } from 'react';
 import {
   ArrowUp, Brain, MicVocal, CalendarClock, CircleCheck, Clapperboard, Image as ImageIcon, ListPlus, MessageSquare, Mic, Music2,
   Pause, Phone, Play, Repeat, ScrollText, SkipBack, SkipForward, Sparkles, SquareKanban, Timer, Briefcase, Volume2, X, Inbox,
+  ScanSearch, Languages, ClipboardList, NotebookPen, Plus, Link2, Bookmark,
 } from 'lucide-react';
+import type { Snippet } from './snippets';
+import { isLink } from './snippets';
+import { thoughtLabel, thoughtTarget, type ThoughtTo } from './thoughts';
+import { songProgress } from './nowPlaying';
 import { Mascot } from './Mascot';
 import { LotusMark } from '../components/common/LotusMark';
 import { AgentFace } from '../components/common/AgentFace';
@@ -24,7 +29,7 @@ import { PinBtn } from './Prompter';
 
 export const ACTION_ICON: Record<string, React.FC<{ className?: string }>> = {
   ask: MessageSquare, dictate: Mic, call: Phone, image: ImageIcon, 'clip-summary': ScrollText, 'read-clip': Volume2, focus: Timer,
-  work: Briefcase, video: Clapperboard, tasks: SquareKanban,
+  work: Briefcase, video: Clapperboard, tasks: SquareKanban, screen: ScanSearch, translate: Languages, clips: ClipboardList,
 };
 
 export interface PinOption { id: string; label: string; hint: string }
@@ -67,6 +72,17 @@ export interface HomeProps {
   /** 0.25: show the lyrics of what's playing (when Lyrics isn't off in Settings). */
   onLyrics?: () => void;
   lyricsOn?: boolean;
+  /** 0.26: saved snippets and links: a click copies (or opens) one; + keeps what's on the clipboard. */
+  snippets: Snippet[];
+  onSnippet: (s: Snippet) => void;
+  onAddSnippet: () => void;
+  onRemoveSnippet: (id: string) => void;
+  /** 0.26: where a thought goes by default (Ctrl+Enter), and the notes file. */
+  thoughtTo: ThoughtTo;
+  onKeepNote: (text: string) => Promise<string>;
+  /** 0.26: the clipboard history (when it's on). */
+  clipCount: number | null;
+  onOpenClips: () => void;
 }
 
 const pinIcon = (id: string) => ACTION_ICON[id] ?? (id.startsWith('routine:') ? Repeat : Sparkles);
@@ -77,7 +93,11 @@ export const Home: React.FC<HomeProps> = (p) => {
   const [editing, setEditing] = useState(false);
   const left = p.focus ? focusLeft(p.focus, p.now) : 0;
   const say = (m: string) => { setSaved(m); setTimeout(() => setSaved(null), 2600); };
-  const keep = async (fn: (t: string) => Promise<string>) => { const t = text.trim(); if (!t) return; say(await fn(t)); setText(''); p.onTyping(false); };
+  const keep = async (fn: (t: string) => Promise<string>, t = text.trim()) => { if (!t) return; say(await fn(t)); setText(''); p.onTyping(false); };
+  const keepers: Record<ThoughtTo, (t: string) => Promise<string>> = { memory: p.onRemember, task: p.onAddTask, notes: p.onKeepNote };
+  /** 0.26: Ctrl+Enter keeps the thought where Settings says ("task:" or "note:" in front sends it there instead). */
+  const keepDefault = () => { const d = thoughtTarget(text, p.thoughtTo); if (d.text) void keep(keepers[d.to], d.text); };
+  const [editSnips, setEditSnips] = useState(false);
 
   if (editing) return <PinEditor all={p.allPins} chosen={p.pins.map((x) => x.id)} onDone={(ids) => { p.onPins(ids); setEditing(false); }} />;
 
@@ -129,6 +149,19 @@ export const Home: React.FC<HomeProps> = (p) => {
             <IconBtn label={p.media.playing ? 'Pause' : 'Play'} tone="raised" big onClick={() => p.onMedia('toggle')}>{p.media.playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}</IconBtn>
             <IconBtn label="Next" onClick={() => p.onMedia('next')}><SkipForward className="w-4 h-4" /></IconBtn>
           </div>
+          {(() => {
+            // 0.26: where the song is, when the player says (Spotify and most browsers do).
+            const sp = songProgress(p.media.positionMs, p.media.lengthMs);
+            return sp ? (
+              <div className="mt-2 flex items-center gap-2 text-[10px] tabular-nums text-[var(--is-muted)]">
+                <span>{sp.at}</span>
+                <div className="flex-1 h-1 rounded-full bg-[var(--is-track)] overflow-hidden" role="progressbar" aria-label="Song position" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(sp.part * 100)}>
+                  <div className="h-full rounded-full bg-[var(--is-muted)]" style={{ width: `${sp.part * 100}%` }} />
+                </div>
+                <span>{sp.length}</span>
+              </div>
+            ) : null;
+          })()}
         </Card>
       )}
 
@@ -177,9 +210,34 @@ export const Home: React.FC<HomeProps> = (p) => {
         </button>
       )}
 
+      {p.clipCount !== null && (
+        <button type="button" onClick={p.onOpenClips} className={`rounded-[20px] bg-[var(--is-card)] hover:bg-[var(--is-raised)] px-3 py-2 flex items-center gap-2 text-left ${focusRing}`}>
+          <ClipboardList className="w-4 h-4 shrink-0 text-[var(--is-muted)]" />
+          <span className="text-[12px] font-semibold text-[var(--is-text)]">Clipboard</span>
+          <span className="flex-1 min-w-0 truncate text-[12px] text-[var(--is-muted)]">{p.clipCount ? 'What you copied lately' : 'Nothing copied yet'}</span>
+          <span className="shrink-0 min-w-5 h-5 px-1.5 rounded-full bg-[var(--is-raised)] text-[11px] font-semibold tabular-nums inline-flex items-center justify-center text-[var(--is-text)]">{p.clipCount}</span>
+        </button>
+      )}
+
+      {/* 0.26: saved snippets and links */}
+      {(p.snippets.length > 0 || editSnips) && (
+        <div>
+          <Label action={<Link onClick={() => setEditSnips((v) => !v)} title="Add or remove snippets">{editSnips ? 'Done' : 'Edit'}</Link>}>Snippets</Label>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {p.snippets.map((s) => {
+              const link = isLink(s.text);
+              return editSnips
+                ? <span key={s.id} className="h-8 pl-3 pr-1 rounded-full bg-[var(--is-raised)] inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--is-text)]">{s.label}<IconBtn label={`Remove ${s.label}`} onClick={() => p.onRemoveSnippet(s.id)}><X className="w-3.5 h-3.5" /></IconBtn></span>
+                : <Pill key={s.id} title={link ? `Open ${s.text}` : `Copy: ${s.text.slice(0, 120)}`} onClick={() => p.onSnippet(s)}>{link ? <Link2 className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}{s.label}</Pill>;
+            })}
+            {editSnips && <Pill onClick={p.onAddSnippet} title="Keep what's on the clipboard as a snippet (text or a link)"><Plus className="w-3.5 h-3.5" />From clipboard</Pill>}
+          </div>
+        </div>
+      )}
+
       {/* Quick buttons */}
       <div>
-        <Label action={<Link onClick={() => setEditing(true)} title="Choose the buttons">Edit</Link>}>Quick buttons</Label>
+        <Label action={<span className="flex items-center gap-3">{!p.snippets.length && !editSnips && <Link onClick={() => setEditSnips(true)} title="Save text and links you paste often">Snippets</Link>}<Link onClick={() => setEditing(true)} title="Choose the buttons">Edit</Link></span>}>Quick buttons</Label>
         <div className="mt-1 flex gap-1">
           {p.pins.map((x) => { const I = pinIcon(x.id); return <Tile key={x.id} label={x.label} hint={x.hint} active={x.id === 'focus' && !!p.focus} onClick={() => p.onAction(x.id)}><I className="w-[18px] h-[18px]" /></Tile>; })}
         </div>
@@ -190,15 +248,20 @@ export const Home: React.FC<HomeProps> = (p) => {
         className="flex items-center gap-1 rounded-full bg-[var(--is-raised)] pl-3.5 pr-1 h-10 ring-1 ring-transparent focus-within:ring-[var(--is-hair)]">
         <input value={text} aria-label="Ask Lotus, or write a note" placeholder="Ask Lotus, or write a note…"
           onChange={(e) => { setText(e.target.value); p.onTyping(!!e.target.value); }}
-          onKeyDown={(e) => { if (e.key === 'Escape') { setText(''); p.onTyping(false); } }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { setText(''); p.onTyping(false); }
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); keepDefault(); }
+          }}
           className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-[var(--is-text)] placeholder:text-[var(--is-muted)]" />
         {text.trim() ? <>
-          <IconBtn label="Keep in memory" onClick={() => void keep(p.onRemember)}><Brain className="w-4 h-4" /></IconBtn>
-          <IconBtn label="Add to my tasks" onClick={() => void keep(p.onAddTask)}><ListPlus className="w-4 h-4" /></IconBtn>
+          <IconBtn label="Keep in memory" pressed={p.thoughtTo === 'memory'} onClick={() => void keep(p.onRemember)}><Brain className="w-4 h-4" /></IconBtn>
+          <IconBtn label="Add to my tasks" pressed={p.thoughtTo === 'task'} onClick={() => void keep(p.onAddTask)}><ListPlus className="w-4 h-4" /></IconBtn>
+          <IconBtn label="Add to my notes file" pressed={p.thoughtTo === 'notes'} onClick={() => void keep(p.onKeepNote)}><NotebookPen className="w-4 h-4" /></IconBtn>
           <button type="submit" aria-label="Ask Lotus" title="Ask Lotus (Enter)" className={`w-8 h-8 shrink-0 rounded-full bg-[var(--color-accent-fill)] hover:bg-[var(--color-accent-fill-hover)] text-white inline-flex items-center justify-center ${focusRing}`}><ArrowUp className="w-4 h-4" /></button>
         </> : <IconBtn label="Dictate" onClick={p.onDictate}><Mic className="w-4 h-4" /></IconBtn>}
       </form>
-      {(saved ?? p.notice) && <p role="status" className="-mt-1 px-3 text-[11px] text-[var(--is-muted)]">{saved ?? p.notice}</p>}
+      {(saved ?? p.notice) ? <p role="status" className="-mt-1 px-3 text-[11px] text-[var(--is-muted)]">{saved ?? p.notice}</p>
+        : text.trim() && <p className="-mt-1 px-3 text-[11px] text-[var(--is-muted)]">Enter asks Lotus · Ctrl+Enter keeps it in {thoughtLabel(thoughtTarget(text, p.thoughtTo).to)}</p>}
     </div>
   );
 };

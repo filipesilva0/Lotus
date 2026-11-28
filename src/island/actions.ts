@@ -1,7 +1,7 @@
 // Quick buttons on the island (idea 3). The catalogue is pure data so it can be tested; Home.tsx maps
 // each to an icon and runs it. Skills and routines are pinned by id: "skill:<id>", "routine:<id>".
 
-export type ActionId = 'ask' | 'dictate' | 'call' | 'image' | 'clip-summary' | 'read-clip' | 'focus' | 'work' | 'video' | 'tasks' | 'note';
+export type ActionId = 'ask' | 'dictate' | 'call' | 'image' | 'clip-summary' | 'read-clip' | 'focus' | 'work' | 'video' | 'tasks' | 'note' | 'screen' | 'translate' | 'clips';
 
 export interface IslandAction { id: ActionId; label: string; hint: string }
 
@@ -16,6 +16,10 @@ export const ACTIONS: IslandAction[] = [
   { id: 'work', label: 'Work', hint: 'Open Work' },
   { id: 'video', label: 'Video', hint: 'Open Video' },
   { id: 'tasks', label: 'Tasks', hint: 'Open the task board' },
+  // 0.26
+  { id: 'screen', label: 'Screen', hint: 'Ask Lotus about what is on your screen (turn it on in Settings first)' },
+  { id: 'translate', label: 'Translate', hint: 'Translate what you copied (or press Ctrl+Alt+L on selected text)' },
+  { id: 'clips', label: 'Clipboard', hint: 'What you copied lately, with Summarise, Translate and Fix' },
 ];
 
 export const MAX_PINS = 6;

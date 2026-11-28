@@ -1,6 +1,7 @@
 // What the island can do with a file on the shelf (0.23, idea 2). Shared by the island and the core.
 
-export type ShelfTarget = 'mp4' | 'gif' | 'mp3' | 'wav';
+/** 0.26: also WebM, M4A, a smaller MP4 ('small'), and pictures to PNG, JPG and WebP. */
+export type ShelfTarget = 'mp4' | 'gif' | 'mp3' | 'wav' | 'webm' | 'm4a' | 'small' | 'png' | 'jpg' | 'webp';
 export type UsePage = 'work' | 'images' | 'video' | 'voice';
 
 const ext = (name: string) => (/\.[a-z0-9]{1,5}$/i.exec(name)?.[0] ?? '').toLowerCase();
@@ -17,10 +18,19 @@ export const isDoc = (n: string) => DOC.has(ext(n));
 /** Which conversions make sense for a file, by its extension. */
 export function shelfTargets(name: string): ShelfTarget[] {
   const e = ext(name);
-  if (VIDEO.has(e)) return e === '.gif' ? ['mp4'] : [...(e === '.mp4' ? [] : ['mp4' as const]), 'gif', 'mp3'];
-  if (AUDIO.has(e)) return [...(e === '.mp3' ? [] : ['mp3' as const]), ...(e === '.wav' ? [] : ['wav' as const])];
+  const not = (...xs: ShelfTarget[]) => xs.filter((x) => `.${x}` !== e && !(x === 'jpg' && e === '.jpeg'));
+  if (e === '.gif') return ['mp4', 'webm', 'png'];
+  if (VIDEO.has(e)) return [...not('mp4', 'webm'), 'small', 'gif', 'mp3'];
+  if (AUDIO.has(e)) return not('mp3', 'm4a', 'wav');
+  if (PICTURE.has(e)) return not('png', 'jpg', 'webp');
   return [];
 }
+
+/** What a conversion button says. */
+export const targetLabel = (t: ShelfTarget): string => (t === 'small' ? 'Smaller' : t.toUpperCase());
+
+/** Conversions that take a while (video and sound): these show progress and can be stopped. */
+export const isLongTarget = (name: string, t: ShelfTarget) => !isPicture(name) && t !== 'png';
 
 /** Speech in it can be written down (Whisper). */
 export const canTranscribe = (name: string) => (isAudio(name) || (isVideo(name) && ext(name) !== '.gif'));

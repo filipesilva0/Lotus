@@ -26,13 +26,23 @@ import { ClipPeek, FocusDone } from './ClipPeek';
 import { clipPrompt, clipWorthShowing, type ClipActionId } from './clip';
 import { FOCUS_KEY, Focus, focusLabel, focusLeft, focusMore, focusPause, focusResume, focusStart } from './focus';
 import { nextUp } from './nextUp';
-import { askPrompt, isAudio, type UsePage } from './shelfRules';
+import { askPrompt, isAudio, isLongTarget, type ShelfTarget, type UsePage } from './shelfRules';
 import { shelf, useAutoPause, useBoard, useCalendar, useNowPlaying, type ShelfItem } from './sources';
 import { CallDone, CallOffer, PinBtn, Prompter } from './Prompter';
 import { keepRecent, timedLines, transcriptText, type PromptLine, type Who } from './teleprompter';
 import { startLive } from './live';
 import { fetchLyrics, lyricLines, type LrcLine } from './lyrics';
 import { useCallNow } from './calls';
+// 0.26
+import { ClipsView, TranslateCard, type ClipAct, type TranslateState } from './ClipsView';
+import { CLIP_HISTORY_KEY, addClip, clearClips, parseClips, removeClip, toggleClipPin, type ClipEntry } from './clipHistory';
+import { addSnippet, isLink, removeSnippet, type Snippet } from './snippets';
+import { doneNotice, justFinished, shouldNotify } from './longJobs';
+import { keptMessage } from './thoughts';
+import { islandChatModel } from './IslandChat';
+import { llm } from '../services/llm';
+import { cleanModelText, translatePrompt } from '../voice/studio';
+import { agentName } from './hooks';
 
 /**
  * The island. 0.25: always a floating pill just below the top centre of the screen (never joined to the
@@ -99,7 +109,13 @@ export const Island: React.FC = () => {
   const [hue, setHue] = useState(() => Number(kv.getItem('lotus.petal.hue')) || 330);
   const [dark, setDark] = useState(appDark);
   // 'auto': what Lotus is doing when it is busy, else the menu. 'menu': the menu (home). 'shelf'.
-  const [view, setView] = useState<'auto' | 'menu' | 'shelf'>('auto');
+  const [view, setView] = useState<'auto' | 'menu' | 'shelf' | 'clips'>('auto');
+  // 0.26: clipboard history, Quick translate, a conversion's progress.
+  const [clips, setClipsState] = useState<ClipEntry[]>(() => parseClips(kv.getItem(CLIP_HISTORY_KEY)));
+  const [clipStatus, setClipStatus] = useState<string | null>(null);
+  const [tr, setTr] = useState<TranslateState | null>(null);
+  const [trCopied, setTrCopied] = useState(false);
+  const [shelfProgress, setShelfProgress] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [shelfItems, setShelfItems] = useState<ShelfItem[]>([]);
   const [shelfSel, setShelfSel] = useState<string | null>(null);
@@ -136,6 +152,9 @@ export const Island: React.FC = () => {
   const lrc = useRef<LrcLine[] | null>(null);
   const [pnow, setPnow] = useState(Date.now());
 
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const setClips = useCallback((fn: (l: ClipEntry[]) => ClipEntry[]) => setClipsState((cur) => { const next = fn(cur); try { kv.setItem(CLIP_HISTORY_KEY, JSON.stringify(next)); } catch { /* memory only */ } return next; }), []);
   const look = islandLook(dark, settings.surface, MAC, realBlur);
   const pinned = settings.pinned && settings.enabled;
   const togglePin = useCallback(() => setSettings(saveIsland({ pinned: !loadIsland().pinned })), []);
@@ -189,16 +208,24 @@ export const Island: React.FC = () => {
     // 0.23: the mouse touched the top centre of the screen (src-tauri/src/island.rs).
     void onEvent('island:wake', () => { setWoken((was) => { if (!was) { setView('auto'); entered.current = false; } return true; }); setDismissed(''); }).then((u) => offs.push(u));
     // 0.23: you copied text (only sent while "Offer actions for copied text" is on; never from password managers).
-    void onEvent<{ text: string }>('island:clip', (c) => { if (c?.text && clipWorthShowing(c.text)) { setClip(c.text); setDismissed(''); } }).then((u) => offs.push(u));
+    // 0.26: kept in the clipboard history too, when that's on (the peek only shows with "Offer actions" on).
+    void onEvent<{ text: string }>('island:clip', (c) => {
+      if (!c?.text) return;
+      const st = settingsRef.current;
+      if (st.clipHistory) setClips((l) => addClip(l, c.text, Date.now()));
+      if (st.clipboard && clipWorthShowing(c.text)) { setClip(c.text); setDismissed(''); }
+    }).then((u) => offs.push(u));
+    // 0.26: Ctrl+Alt+L: translate what's selected in the app in front (or what you copied).
+    void onEvent('island:translate', () => { if (settingsRef.current.quickTranslate && settingsRef.current.enabled) void translateNow(); }).then((u) => offs.push(u));
     // 0.23: "Focus" on a task card in the main window.
     void onEvent<{ id: string; title: string }>('island:focus', (t) => { setFocus(focusStart(loadIsland().focusMinutes, Date.now(), t)); setFocusDone(false); setView('auto'); setWoken(true); }).then((u) => offs.push(u));
     return () => offs.forEach((o) => o());
   }, [openChat, withChat, setFocus]);
 
   // Tell the app shell whether to watch the top edge (and for copied text).
-  useEffect(() => { void invokeNative('island_watch', { wake: settings.enabled && settings.wake, clipboard: settings.enabled && settings.clipboard }).catch(() => undefined); }, [settings.enabled, settings.wake, settings.clipboard]);
-
-  useAutoPause(settings.autoPause);
+  // 0.26: also for the clipboard history, and how long the mouse rests at the top first.
+  const dwell = settings.wakeDelay === 'quick' ? 2 : settings.wakeDelay === 'slow' ? 6 : 3;
+  useEffect(() => { void invokeNative('island_watch', { wake: settings.enabled && settings.wake, clipboard: settings.enabled && (settings.clipboard || settings.clipHistory), dwell }).catch(() => undefined); }, [settings.enabled, settings.wake, settings.clipboard, settings.clipHistory, dwell]);
 
   // ── What to show ─────────────────────────────────────────────────────────
   const claude = agents.queue[0];
@@ -208,7 +235,7 @@ export const Island: React.FC = () => {
   const items = useMemo<Activity[]>(() => [
     ...activity.items,
     ...runActivities(coreRuns, activity.items, Date.now()),
-    ...(settings.agents ? agents.sessions.filter((x) => x.state === 'working').map((x) => ({ id: `cc-${x.id}`, kind: 'build' as const, label: x.project ? `Working in ${x.project}` : 'Working', kicker: 'Claude Code' })) : []),
+    ...(settings.agents ? agents.sessions.filter((x) => x.state === 'working').map((x) => ({ id: `cc-${x.id}`, kind: 'build' as const, label: x.project ? `Working in ${x.project}` : 'Working', kicker: agentName(x.source) })) : []),
   ], [activity.items, coreRuns, agents.sessions, settings.agents]);
   const running = items.filter((a) => !a.done);
   const finished = items.filter((a) => a.done);
@@ -217,13 +244,30 @@ export const Island: React.FC = () => {
   // When each line was first seen, for "3 min" on the work view.
   const firstSeen = useRef(new Map<string, number>());
   for (const a of items) if (!firstSeen.current.has(a.id)) firstSeen.current.set(a.id, Date.now());
+  // 0.26: a notification when a long job ends (and you're not looking at Lotus).
+  const wasRunning = useRef(new Map<string, Activity>());
+  useEffect(() => {
+    const done = justFinished(wasRunning.current, items);
+    wasRunning.current = new Map(items.filter((a) => !a.done).map((a) => [a.id, a]));
+    if (!done.length || !settings.notifyAfter || !isTauri) return;
+    void invokeNative<boolean>('lotus_focused').catch(() => false).then((focused) => {
+      for (const a of done) {
+        const started = firstSeen.current.get(a.id);
+        if (!shouldNotify(started, Date.now(), settings.notifyAfter, !!focused)) continue;
+        const n = doneNotice(a, Date.now() - (started ?? Date.now()));
+        void invokeNative('notify_done', { title: n.title, body: n.body }).catch(() => undefined);
+      }
+    });
+  }, [items, settings.notifyAfter]);
   const left = focus ? focusLeft(focus, now) : 0;
-  type Mode = 'hidden' | 'pill' | 'home' | 'ask' | 'perm' | 'claude' | 'chat' | 'clip' | 'drop' | 'focus-done' | 'prompter' | 'call-offer' | 'call-done';
+  type Mode = 'hidden' | 'pill' | 'home' | 'ask' | 'perm' | 'claude' | 'chat' | 'clip' | 'drop' | 'focus-done' | 'prompter' | 'call-offer' | 'call-done' | 'translate';
   // A key for "the thing on screen", so × hides only that and the next new thing shows again.
   const key = claude ? `c${claude.requestId}` : ask ? `a${ask.askId}` : perm ? `p${perm.stepId}` : voice !== 'idle' ? `v${voice}` : head ? `h${head.id}${head.done ? 'd' : ''}` : focus ? 'focus' : '';
   const on = settings.enabled;
   // 0.25: a call started (and this one wasn't asked about yet), the teleprompter.
-  const callNow = useCallNow(on && (settings.callOffer || caption?.kind === 'call'));
+  const callNow = useCallNow(on && (settings.callOffer || caption?.kind === 'call' || settings.autoPause));
+  // 0.26: music also pauses while another app's call is on (Zoom, Teams, Discord…).
+  useAutoPause(settings.autoPause, !!callNow);
   const offerCall = !!callNow && callNow.since !== callAsked && !caption && settings.callOffer;
   const saying = settings.prompter && said.length > 0 && (voice === 'speaking' || pnow < sayUntil);
   const prompting = !!caption || saying;
@@ -233,6 +277,7 @@ export const Island: React.FC = () => {
         : dragging ? 'drop'
           : offerCall ? 'call-offer'
             : callDone ? 'call-done'
+              : tr ? 'translate'
               : clip ? 'clip'
                 : prompting && view === 'auto' && (!promptHidden || woken || pinned) ? 'prompter'
                   : woken || pinned || (hovered && !!key) ? 'home'
@@ -310,6 +355,14 @@ export const Island: React.FC = () => {
     return () => { window.removeEventListener('dragenter', enter); window.removeEventListener('dragover', over); window.removeEventListener('dragleave', leave); window.removeEventListener('drop', drop); };
   }, [on, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 0.26: a conversion's progress, from the core.
+  useEffect(() => onCoreEvent((raw) => {
+    const e = raw as { type?: string; name?: string; progress?: number; done?: boolean };
+    if (e.type !== 'shelf' || !e.name || e.done || typeof e.progress !== 'number') return;
+    setShelfProgress((cur) => (cur === null ? cur : e.progress!));
+    activity.put({ id: `shelf-${e.name}`, kind: 'download', kicker: 'Shelf', label: `Converting ${e.name}`, progress: e.progress });
+  }), [activity.put]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const takeFiles = async (files: File[], zone: DropZone) => {
     if (!files.length) return;
     setWoken(true);
@@ -326,10 +379,21 @@ export const Island: React.FC = () => {
 
   const shelfActs = {
     ask: (it: ShelfItem) => { void shelf.file(it).then((f) => withChat((c) => void c.ask(askPrompt(it.name), [f]))).catch((e) => setShelfStatus((e as Error).message)); },
-    convert: async (it: ShelfItem, to: string) => {
-      setShelfBusy(it.name); setShelfStatus(`Turning ${it.name} into ${to.toUpperCase()}…`);
-      try { const out = await shelf.convert(it.name, to); setShelfStatus(`Saved ${out.name} on the shelf.`); setShelfSel(out.name); refreshShelf(); }
-      catch (e) { setShelfStatus((e as Error).message); } finally { setShelfBusy(null); }
+    convert: async (it: ShelfItem, to: ShelfTarget) => {
+      setShelfBusy(it.name); setShelfProgress(isLongTarget(it.name, to) ? 0 : null);
+      setShelfStatus(to === 'small' ? `Making a smaller copy of ${it.name}…` : `Turning ${it.name} into ${to.toUpperCase()}…`);
+      // 0.26: the pill shows the progress too, so you can close the island and keep working.
+      const actId = `shelf-${it.name}`;
+      activity.put({ id: actId, kind: 'download', kicker: 'Shelf', label: `Converting ${it.name}`, progress: isLongTarget(it.name, to) ? 0 : undefined });
+      try {
+        const out = await shelf.convert(it.name, to);
+        setShelfStatus(`Saved ${out.name} on the shelf.`); setShelfSel(out.name); refreshShelf();
+        activity.put({ id: actId, kind: 'download', kicker: 'Shelf', label: `Saved ${out.name}`, done: true });
+      } catch (e) {
+        const msg = (e as Error).message;
+        setShelfStatus(/stopped|abort/i.test(msg) ? 'Stopped.' : msg);
+        activity.put({ id: actId, kind: 'download', kicker: 'Shelf', label: /stopped|abort/i.test(msg) ? 'Stopped' : 'Could not convert it', done: true });
+      } finally { setShelfBusy(null); setShelfProgress(null); }
     },
     transcribe: async (it: ShelfItem) => {
       setShelfBusy(it.name); setShelfStatus(`Writing down what is said in ${it.name}…`);
@@ -348,6 +412,13 @@ export const Island: React.FC = () => {
     },
     use: (it: ShelfItem, page: UsePage) => { void emitEvent('main:files', { page, names: [it.name] }); void invokeNative('open_main', { view: page }); setShelfStatus(`Sent ${it.name} to ${page[0].toUpperCase()}${page.slice(1)}.`); },
     reveal: (it: ShelfItem) => { void shelf.path(it.name).then((p) => (p ? revealPath(p) : undefined)).catch((e) => setShelfStatus((e as Error).message)); },
+    // 0.26: stop a conversion, drag a file out, copy a file.
+    cancel: (it: ShelfItem) => { void rpc('shelf_cancel', { name: it.name }).catch(() => undefined); },
+    drag: (it: ShelfItem) => { void shelf.path(it.name).then((p) => (p ? invokeNative('shelf_drag', { paths: [p] }) : undefined)).catch((e) => setShelfStatus(String((e as Error).message ?? e))); },
+    copy: (it: ShelfItem) => {
+      void shelf.path(it.name).then((p) => { if (!p) throw new Error(`${it.name} is no longer on the shelf.`); return invokeNative('clip_set_files', { paths: [p] }); })
+        .then(() => setShelfStatus(`Copied ${it.name}. Paste it in another app with Ctrl+V.`)).catch((e) => setShelfStatus(String((e as Error)?.message ?? e)));
+    },
     remove: (it: ShelfItem) => { void shelf.remove(it.name).then(() => { setShelfSel(null); refreshShelf(); }).catch((e) => setShelfStatus((e as Error).message)); },
   };
   // Screenshots and previews in a plain browser.
@@ -367,6 +438,10 @@ export const Island: React.FC = () => {
     if (id === 'image') return page('images');
     if (id === 'work' || id === 'video' || id === 'tasks') return page(id);
     if (id === 'focus') { if (!focus) setFocus(focusStart(settings.focusMinutes, Date.now())); return; }
+    // 0.26
+    if (id === 'screen') return askAboutScreen();
+    if (id === 'translate') return void translateNow(false);
+    if (id === 'clips') { if (!settings.clipHistory) return flash('Turn on the clipboard history in Settings → Island first.'); setClipStatus(null); setView('clips'); return; }
     if (id === 'clip-summary' || id === 'read-clip') {
       const t = (await clipboardText()).trim();
       if (!t) return flash('Copy some text first.');
@@ -391,6 +466,70 @@ export const Island: React.FC = () => {
     try { await rpc('task_add', { id: `task-${Date.now().toString(36)}`, title, assignee: 'me', status: 'todo' }); return 'Added to your tasks (To do).'; }
     catch (e) { return `Couldn't add it: ${(e as Error).message}`; }
   };
+  // 0.26: a thought into the notes file (Lotus Studio/Notes).
+  const keepNote = async (text: string): Promise<string> => {
+    try { await rpc('notes_append', { text, file: settings.notesFile }); return keptMessage('notes', settings.notesFile); }
+    catch (e) { return `Couldn't save: ${(e as Error).message}`; }
+  };
+  /** Text onto the clipboard: through the app shell first (the island may not have focus). */
+  const copyText = async (t: string): Promise<boolean> => {
+    try { await invokeNative('clip_set_text', { text: t }); return true; } catch { /* not Windows */ }
+    try { await navigator.clipboard.writeText(t); return true; } catch { return false; }
+  };
+  const copySnippet = async (sn: Snippet) => {
+    if (isLink(sn.text)) { void openExternal(sn.text.trim()); return flash(`Opened ${sn.label}.`); }
+    flash((await copyText(sn.text)) ? `Copied “${sn.label}”. Paste it with Ctrl+V.` : 'Couldn\'t copy it.');
+  };
+  const saveSnippets = (list: Snippet[]) => setSettings(saveIsland({ snippets: list }));
+  const addSnippetFromClipboard = async () => {
+    const t = (await clipboardText()).trim();
+    if (!t) return flash('Copy some text or a link first.');
+    const next = addSnippet(loadIsland().snippets, t);
+    if (next === loadIsland().snippets) return flash('That one is saved already, or you have 12 snippets.');
+    saveSnippets(next); flash('Saved as a snippet.');
+  };
+  // 0.26: Quick translate. `selection`: copy what's selected in the app in front first (Ctrl+Alt+L).
+  const trRun = useRef(0);
+  const translateInto = async (text: string, to: string) => {
+    const run = ++trRun.current;
+    setTr({ text, to, result: null, busy: true, error: null }); setTrCopied(false); setDismissed('');
+    try {
+      const model = await islandChatModel();
+      if (!model) throw new Error('Translating needs a chat model. Get one in Chat first.');
+      const r = await llm.chatOnce([{ role: 'user', content: translatePrompt(to, text.slice(0, 6000)) }], { model, temperature: 0.2 });
+      const out = cleanModelText(r.content);
+      if (run === trRun.current) setTr({ text, to, result: out || null, busy: false, error: out ? null : 'The model gave an empty answer. Try again, or pick another model for the island.' });
+    } catch (e) { if (run === trRun.current) setTr({ text, to, result: null, busy: false, error: (e as Error).message }); }
+  };
+  async function translateNow(selection = true) {
+    const sel = selection ? await invokeNative<string | null>('copy_selection').catch(() => null) : null;
+    const t = (sel ?? await clipboardText()).trim();
+    if (!t) { setWoken(true); return flash('Select or copy some text first, then press Ctrl+Alt+L.'); }
+    void translateInto(t, settingsRef.current.translateTo || 'English');
+  }
+  // 0.26: Ask about my screen. The island folds away first so it isn't in the picture.
+  async function askAboutScreen() {
+    if (!settings.screenAsk) return flash('Turn on “Ask about my screen” in Settings → Island first.');
+    setWoken(false); setView('auto'); setDismissed(key);
+    await invokeNative('island_hide').catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 380));
+    try {
+      const shot = await rpc<{ png: string }>('screen_capture');
+      const bytes = Uint8Array.from(atob(shot.png), (c) => c.charCodeAt(0));
+      const file = new File([bytes], `My screen ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')}.png`, { type: 'image/png' });
+      withChat((c) => void c.attach([file], 'What do you see on my screen? '));
+    } catch (e) { setWoken(true); flash(`Couldn't see the screen: ${(e as Error).message}`); }
+  }
+  const clipAct = async (a: ClipAct, c: ClipEntry) => {
+    if (a === 'copy') { setClipStatus((await copyText(c.text)) ? 'Copied. Paste it with Ctrl+V.' : 'Couldn\'t copy it.'); return; }
+    if (a === 'pin') return setClips((l) => toggleClipPin(l, c.id));
+    if (a === 'remove') return setClips((l) => removeClip(l, c.id));
+    if (a === 'snippet') { const next = addSnippet(loadIsland().snippets, c.text); saveSnippets(next); setClipStatus(next.length > loadIsland().snippets.length || next !== loadIsland().snippets ? 'Saved as a snippet. It is on the island’s home.' : 'That one is a snippet already.'); return; }
+    if (a === 'translate') { setView('auto'); return void translateInto(c.text, settings.translateTo || 'English'); }
+    setView('auto');
+    withChat((ch) => void ch.ask(clipPrompt(a === 'summarise' ? 'summarise' : 'fix', c.text, settings.translateTo)));
+  };
+
   const clipAction = (id: ClipActionId) => {
     const t = clip ?? '';
     setClip(null);
@@ -499,6 +638,10 @@ export const Island: React.FC = () => {
       setCaption({ kind, title, started: at, app: 'Zoom', song: kind === 'lyrics' ? 'Marconi Union — Weightless' : undefined }); setView('auto'); setPromptHidden(false);
       setCapLines(lines.map((l, i) => ({ key: `d${i}`, text: l.text, who: l.who, at: at + i * 2000 })));
     };
+    // 0.26
+    w.__islandTranslateDemo = (text: string, to: string, result: string) => { setTr({ text, to, result, busy: false, error: null }); setDismissed(''); };
+    w.__islandShelfBusyDemo = (name: string, p: number) => { setWoken(true); setView('shelf'); setShelfSel(name); setShelfBusy(name); setShelfProgress(p); setShelfStatus(`Making a smaller copy of ${name}…`); };
+    w.__islandClipsDemo = () => { setWoken(true); setClipStatus(null); setView('clips'); };
     w.__islandCallDoneDemo = (app: string, n: number) => setCallDone({ app, lines: Array.from({ length: n }, (_, i) => ({ key: `x${i}`, text: 'Hello', who: 'you' as const, at: i })), started: Date.now() });
   });
 
@@ -508,7 +651,7 @@ export const Island: React.FC = () => {
   const content = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState(0);
-  const measuredMode = mode === 'home' || mode === 'clip' || mode === 'drop' || mode === 'focus-done' || mode === 'prompter' || mode === 'call-offer' || mode === 'call-done' || (mode === 'pill' && peek);
+  const measuredMode = mode === 'home' || mode === 'clip' || mode === 'translate' || mode === 'drop' || mode === 'focus-done' || mode === 'prompter' || mode === 'call-offer' || mode === 'call-done' || (mode === 'pill' && peek);
   useLayoutEffect(() => {
     const el = content.current;
     if (!el || !measuredMode) return;
@@ -529,6 +672,7 @@ export const Island: React.FC = () => {
     if (mode === 'perm') return { w: 420, h: top + 124 };
     if (mode === 'home' || mode === 'drop') return { w: 440, h: top + Math.max(measured, 120) };
     if (mode === 'clip' || mode === 'focus-done') return { w: 420, h: top + Math.max(measured, 60) };
+    if (mode === 'translate') return { w: 440, h: top + Math.max(measured, 120) };
     if (mode === 'pill' && peek) return { w: 380, h: top + Math.max(measured, 56) };
     // Compact: a leading glyph and a short trailing value, Dynamic Island style.
     return COMPACT;
@@ -610,13 +754,13 @@ export const Island: React.FC = () => {
   }, [wantGlass, phase, drawn.w, drawn.h, winW, winH, look.dark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = useCallback(() => {
-    setChatOpen(false); setWoken(false); setView('auto'); setClip(null); setDismissed(key);
+    setChatOpen(false); setWoken(false); setView('auto'); setClip(null); setTr(null); setDismissed(key);
     if (prompting) setPromptHidden(true);
     // 0.25: × on a pinned island unpins it too (otherwise it couldn't close).
     if (loadIsland().pinned) setSettings(saveIsland({ pinned: false }));
   }, [key, prompting]);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && (mode === 'chat' || mode === 'pill' || mode === 'home' || mode === 'clip' || mode === 'prompter')) close(); };
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && (mode === 'chat' || mode === 'pill' || mode === 'home' || mode === 'clip' || mode === 'prompter' || mode === 'translate')) close(); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [mode, close]);
@@ -704,7 +848,7 @@ export const Island: React.FC = () => {
                     onMenu={() => setView('menu')} onOpen={(page) => void invokeNative('open_main', { view: page })} onHide={close}
                     onStop={head.id.startsWith('run-') ? () => void rpc('agent_stop', { runId: head.id.slice(4) }).catch(() => undefined) : undefined} />
                 )}
-                {mode === 'home' && !workView && view !== 'shelf' && (
+                {mode === 'home' && !workView && view !== 'shelf' && view !== 'clips' && (
                   <Home pinned={pinned} onPin={togglePin} onLyrics={settings.lyrics !== 'off' && media ? () => startLyrics() : undefined} lyricsOn={caption?.kind === 'lyrics'}
                     onShowWork={busy || prompting ? () => { setView('auto'); setPromptHidden(false); } : undefined} mood={mood} hue={hue} kicker={kicker} title={title} head={head} running={running}
                     media={settings.media ? media : null} onMedia={mediaControl}
@@ -714,10 +858,21 @@ export const Island: React.FC = () => {
                     pins={pins} allPins={allPins} onPins={(ids) => setSettings(saveIsland({ pins: ids }))} onAction={(id) => void runAction(id)}
                     onAsk={(t) => withChat((c) => void c.ask(t))} onRemember={remember} onAddTask={addTask}
                     onDictate={() => void runAction('dictate')} onOpen={() => void invokeNative('open_main', {})} onHide={close}
-                    onTyping={(b) => { setTyping(b); if (b) void invokeNative('island_focus'); }} notice={notice} />
+                    onTyping={(b) => { setTyping(b); if (b) void invokeNative('island_focus'); }} notice={notice}
+                    snippets={settings.snippets} onSnippet={(sn) => void copySnippet(sn)} onAddSnippet={() => void addSnippetFromClipboard()} onRemoveSnippet={(id) => saveSnippets(removeSnippet(loadIsland().snippets, id))}
+                    thoughtTo={settings.thoughtTo} onKeepNote={keepNote}
+                    clipCount={settings.clipHistory ? clips.length : null} onOpenClips={() => { setClipStatus(null); setView('clips'); }} />
+                )}
+                {mode === 'home' && view === 'clips' && (
+                  <ClipsView clips={clips} now={now} status={clipStatus} onAct={(a, c) => void clipAct(a, c)} onClear={() => setClips(clearClips)} onBack={() => setView('auto')}
+                    onTyping={(b) => { setTyping(b); if (b) void invokeNative('island_focus'); }} />
+                )}
+                {mode === 'translate' && tr && (
+                  <TranslateCard t={tr} copied={trCopied} onLang={(l) => void translateInto(tr.text, l)} onClose={() => { trRun.current++; setTr(null); }}
+                    onCopy={() => { if (tr.result) void copyText(tr.result).then((ok) => setTrCopied(ok)); }} />
                 )}
                 {mode === 'home' && view === 'shelf' && (
-                  <ShelfView items={shelfItems} selected={shelfSel} onSelect={setShelfSel} onBack={() => { setView('auto'); setShelfSel(null); }} act={shelfActs} status={shelfStatus} busy={shelfBusy} />
+                  <ShelfView items={shelfItems} selected={shelfSel} onSelect={setShelfSel} onBack={() => { setView('auto'); setShelfSel(null); }} act={shelfActs} status={shelfStatus} busy={shelfBusy} progress={shelfProgress} canDrag={isTauri} />
                 )}
                 {mode === 'drop' && <DropZones onDropZone={dropOnZone} />}
                 {mode === 'prompter' && (

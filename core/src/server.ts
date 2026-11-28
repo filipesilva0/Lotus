@@ -41,6 +41,8 @@ import { basename, join } from 'node:path';
 import { AUDIO_EXT, PICTURE_EXT, VIDEO_EXT } from './tools/video';
 import { VideoEditService } from './video/editService';
 import { MAX_SHELF_FILE, Shelf, fetchCalendar, type ShelfTarget } from './shelf';
+import { appendNote } from './quickNotes';
+import { captureScreen } from './tools/computer';
 
 const MAX_WORK_UPLOAD = 4 * 1024 ** 3;
 /** A safe file name for a video, picture or sound added to a Work folder; null for anything else. */
@@ -211,6 +213,7 @@ export function startServer(o: CoreOptions): CoreServer {
   const agent = new AgentService({ db: o.db, studio: o.studio, broadcast, fetch: o.fetch, log, builtins, proUnlocked: () => { const s = licence.status(); return !s.locks || s.unlocked; } });
   // 0.22: the Video editor runs its own jobs (no chat model needed), with the same tool context as Work.
   const shelf = new Shelf(o.studio);
+  const shelfJobs = new Map<string, AbortController>();
   const video = new VideoEditService({
     workDir: (id) => agent.workDir(id), broadcast,
     toolCtx: (dir, signal, progress) => ({ db: o.db, studio: o.studio, builtins, proUnlocked: () => { const s = licence.status(); return !s.locks || s.unlocked; }, folders: [], kvSet: kvSetCore, kvGet: (k) => kvGet(o.db, k), fetch: o.fetch ?? fetch, memoryOn: false, workDir: dir, signal, progress }),
@@ -365,8 +368,27 @@ export function startServer(o: CoreOptions): CoreServer {
             if (method === 'shelf_convert') {
               const ffmpeg = builtins.videoTool('ffmpeg');
               if (!ffmpeg) return fail(req, 409, 'Install FFmpeg first: Settings → Models → Lotus Engines → FFmpeg (about 165 MB).');
-              return json(req, { result: await shelf.convert({ ffmpeg, ffprobe: builtins.videoTool('ffprobe') }, String(args.name ?? ''), String(args.to ?? '') as ShelfTarget) });
+              // 0.26: progress goes out as events ({ type: 'shelf', name, to, progress }) and the job can be stopped.
+              const name = String(args.name ?? ''), to = String(args.to ?? '') as ShelfTarget;
+              const ctl = new AbortController();
+              shelfJobs.get(name)?.abort();
+              shelfJobs.set(name, ctl);
+              let sent = -1;
+              const progress = (p: number) => { const pc = Math.round(p * 100); if (pc !== sent) { sent = pc; broadcast({ type: 'shelf', name, to, progress: p }); } };
+              broadcast({ type: 'shelf', name, to, progress: 0 });
+              try {
+                const out = await shelf.convert({ ffmpeg, ffprobe: builtins.videoTool('ffprobe') }, name, to, ctl.signal, progress);
+                broadcast({ type: 'shelf', name, to, done: true, out: out.name });
+                return json(req, { result: out });
+              } catch (e) {
+                broadcast({ type: 'shelf', name, to, done: true, error: (e as Error).name === 'AbortError' ? 'stopped' : (e as Error).message });
+                throw e;
+              } finally { if (shelfJobs.get(name) === ctl) shelfJobs.delete(name); }
             }
+            if (method === 'shelf_cancel') { const j = shelfJobs.get(String(args.name ?? '')); j?.abort(); return json(req, { result: !!j }); }
+            if (method === 'notes_append') return json(req, { result: appendNote(o.studio, String(args.text ?? ''), args.file ? String(args.file) : undefined) });
+            // 0.26: "Ask about my screen" on the island (the island hides itself first).
+            if (method === 'screen_capture') { const s = await captureScreen(); return json(req, { result: { png: Buffer.from(s.png).toString('base64'), width: s.width, height: s.height } }); }
             if (method === 'calendar_fetch') return json(req, { result: { events: await fetchCalendar(String(args.url ?? ''), o.fetch ?? fetch) } });
             if (method === 'local_api_status') return json(req, { result: localApi.apply() });
             if (method === 'mcp_status') return json(req, { result: mcp.status() });

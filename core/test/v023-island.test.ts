@@ -32,11 +32,12 @@ describe('shelf names and conversions', () => {
     expect(uniqueName('new.mp4', (n) => taken.has(n))).toBe('new.mp4');
   });
   test('only sensible conversions are offered', () => {
-    expect(shelfTargets('talk.mov')).toEqual(['mp4', 'gif', 'mp3']);
-    expect(shelfTargets('talk.mp4')).toEqual(['gif', 'mp3']);
-    expect(shelfTargets('loop.gif')).toEqual(['mp4']);
+    // 0.26 added WebM, a smaller MP4, M4A and picture formats (see v026-island.test.ts).
+    expect(shelfTargets('talk.mov')).toEqual(['mp4', 'webm', 'small', 'gif', 'mp3']);
+    expect(shelfTargets('talk.mp4')).toEqual(['webm', 'small', 'gif', 'mp3']);
+    expect(shelfTargets('loop.gif')).toEqual(['mp4', 'webm', 'png']);
     expect(shelfTargets('memo.m4a')).toEqual(['mp3', 'wav']);
-    expect(shelfTargets('song.mp3')).toEqual(['wav']);
+    expect(shelfTargets('song.mp3')).toEqual(['m4a', 'wav']);
     expect(shelfTargets('report.pdf')).toEqual([]);
   });
   test('FFmpeg arguments', () => {

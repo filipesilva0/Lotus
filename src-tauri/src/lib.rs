@@ -12,6 +12,7 @@ mod media;
 mod mic;
 mod paths;
 mod pick;
+mod quick;
 mod setup;
 mod updates;
 
@@ -86,6 +87,7 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(engines::Engines::default())
         .manage(downloads::Downloads::default())
@@ -115,6 +117,15 @@ pub fn run() {
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall,
+            hooks::codex_hooks_installed,
+            hooks::codex_hooks_install,
+            hooks::codex_hooks_uninstall,
+            quick::shelf_drag,
+            quick::lotus_focused,
+            quick::notify_done,
+            quick::clip_set_text,
+            quick::clip_set_files,
+            quick::copy_selection,
             engines::engine_start,
             engines::engine_stop,
             engines::engine_supervised,
@@ -197,12 +208,15 @@ pub fn run() {
                             let _ = app.emit_to("island", "island:dictate", ());
                         } else if sc.matches(ca, Code::KeyT) {
                             let _ = app.emit_to("island", "island:toggle", ());
+                        } else if sc.matches(ca, Code::KeyL) {
+                            // 0.26: Quick translate (the selection, or what you copied).
+                            let _ = app.emit_to("island", "island:translate", ());
                         }
                     })
                     .build(),
             )?;
             let gs = app.global_shortcut();
-            for code in [Code::Space, Code::KeyD, Code::KeyT] {
+            for code in [Code::Space, Code::KeyD, Code::KeyT, Code::KeyL] {
                 let _ = gs.register(tauri_plugin_global_shortcut::Shortcut::new(Some(ca), code));
             }
 
