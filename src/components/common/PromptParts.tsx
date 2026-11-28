@@ -3,7 +3,7 @@
 // (PromptBox.tsx holds the shell and slots; this file holds the pieces with state.)
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Boxes, Brain, Check, ChevronDown, FileText, Mic, MicOff, X } from 'lucide-react';
+import { AudioLines, Boxes, Brain, Check, ChevronDown, FileText, Mic, MicOff, Square, X } from 'lucide-react';
 import { IconBtn, cx } from './ui';
 import { PickerButton } from './PromptBox';
 import { prettyModelName } from '../../models/names';
@@ -53,7 +53,17 @@ export const ModelMenu: React.FC<{ model: string; models: MenuModel[]; onModel: 
 };
 
 /** Dictation: records, transcribes with local Whisper and hands the words back. */
-export const DictateButton: React.FC<{ onText: (said: string) => void; onNotice: (n: string | null) => void; disabled?: boolean }> = ({ onText, onNotice, disabled }) => {
+/**
+ * 0.24.2: the mic is the one voice control in the box. Click it to dictate. Where the page also has
+ * hands-free talk (Work), a small arrow next to it offers "Talk hands-free"; while talking, the mic shows
+ * Listening or Speaking and a click ends the talk. (0.24.0 had a separate Talk button next to the mic,
+ * which looked like the same thing twice.)
+ */
+/** Pages without their own talk loop (Chat, Images, Voice) offer a voice call with Lotus instead. App listens. */
+export const START_CALL_EVENT = 'lotus:start-call';
+export const callTalk: TalkControl = { on: false, onToggle: () => window.dispatchEvent(new CustomEvent(START_CALL_EVENT)), tip: 'Opens a voice call with Lotus: it listens, answers out loud and listens again.' };
+export interface TalkControl { on: boolean; state?: 'listening' | 'speaking' | 'idle'; onToggle: () => void; tip?: string }
+export const DictateButton: React.FC<{ onText: (said: string) => void; onNotice: (n: string | null) => void; disabled?: boolean; talk?: TalkControl }> = ({ onText, onNotice, disabled, talk }) => {
   const [rec, setRec] = useState(false);
   const [busy, setBusy] = useState(false);
   const recorder = useRef<MicRecorder | null>(null);
@@ -72,11 +82,52 @@ export const DictateButton: React.FC<{ onText: (said: string) => void; onNotice:
       if (said) onText(said); else onNotice('Heard nothing. Try again a little closer to the mic.');
     } catch (e) { onNotice((e as Error).message); } finally { setBusy(false); }
   };
-  return (
+  const [menu, setMenu] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setMenu(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false); };
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [menu]);
+  if (talk?.on) {
+    const label = talk.state === 'listening' ? 'Listening' : talk.state === 'speaking' ? 'Speaking' : 'Talking';
+    return (
+      <button type="button" onClick={talk.onToggle} aria-pressed="true" aria-label={`${label}. End hands-free talk`} data-tip="End hands-free talk"
+        className="tip h-8 inline-flex items-center gap-1.5 px-2.5 rounded-full text-[13px] font-medium is-selected focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]">
+        <AudioLines className={cx('w-4 h-4', talk.state === 'listening' && 'animate-pulse')} />{label}<Square className="w-2.5 h-2.5 ml-0.5" fill="currentColor" aria-hidden="true" />
+      </button>
+    );
+  }
+  const mic = (
     <button type="button" onClick={() => void toggle()} disabled={disabled} aria-pressed={rec} aria-label={rec ? 'Stop dictation' : busy ? 'Transcribing…' : 'Dictate'} data-tip={rec ? 'Stop dictation' : busy ? 'Transcribing…' : 'Dictate (local Whisper)'}
       className={cx('tip w-8 h-8 inline-flex items-center justify-center rounded-full hover:bg-[var(--hover)] disabled:opacity-40 focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]', rec ? 'text-[var(--c-red)] animate-pulse' : 'text-[var(--color-text-main)]')}>
       {rec ? <MicOff className="w-[18px] h-[18px]" /> : <Mic className="w-[18px] h-[18px]" />}
     </button>
+  );
+  if (!talk) return mic;
+  return (
+    <div ref={box} className="relative inline-flex items-center">
+      {mic}
+      <button type="button" aria-haspopup="menu" aria-expanded={menu} aria-label="More voice options" data-tip={menu ? undefined : 'More voice options'} disabled={disabled || rec || busy}
+        onClick={() => setMenu((m) => !m)}
+        className="tip w-4 h-8 -ml-1 inline-flex items-center justify-center rounded-full text-[var(--color-text-muted)] hover:text-[var(--color-text-main)] disabled:opacity-40 focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]">
+        <ChevronDown className={cx('w-3 h-3 transition-transform', menu && 'rotate-180')} />
+      </button>
+      {menu && (
+        <div role="menu" aria-label="Voice" className="material-frosted absolute bottom-full right-0 mb-2 w-[260px] p-1 rounded-[10px] z-30">
+          <button type="button" role="menuitem" onClick={() => { setMenu(false); void toggle(); }}
+            className="w-full flex items-start gap-2 px-2.5 py-1.5 rounded-[6px] text-left hover:bg-[var(--hover)] focus:outline-none focus-visible:bg-[var(--hover)]">
+            <Mic className="w-4 h-4 mt-0.5 shrink-0" /><span><span className="block text-[13px] font-medium">Dictate</span><span className="block text-[12px] leading-snug text-[var(--color-text-muted)]">Say it, and the words go in the box.</span></span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => { setMenu(false); talk.onToggle(); }}
+            className="w-full flex items-start gap-2 px-2.5 py-1.5 rounded-[6px] text-left hover:bg-[var(--hover)] focus:outline-none focus-visible:bg-[var(--hover)]">
+            <AudioLines className="w-4 h-4 mt-0.5 shrink-0" /><span><span className="block text-[13px] font-medium">Talk hands-free</span><span className="block text-[12px] leading-snug text-[var(--color-text-muted)]">{talk.tip ?? 'It listens, works, answers out loud and listens again.'}</span></span>
+          </button>
+        </div>
+      )}
+    </div>
   );
 };
 
