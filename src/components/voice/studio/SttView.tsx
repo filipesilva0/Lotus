@@ -12,6 +12,7 @@ import { TRANSCRIPT_ACTIONS, TRANSLATE_LANGS, clock, toSrt, transcriptText } fro
 import { translateText } from '../../../voice/translate';
 import { SttJob, clearSttJob, stopTranscribing } from '../../../voice/stt';
 import type { Transcript } from '../../../voice/useStudio';
+import { copyText } from '../../../lib/copyText';
 
 const fileBase = (n: string) => n.replace(/\.[^.]+$/, '').replace(/[^\w\- ]+/g, '').trim() || 'transcript';
 
@@ -133,7 +134,7 @@ export const TranscriptCard: React.FC<{
         <span className="hidden sm:inline">{t.model} · {new Date(t.ts).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
         {segs.length > 0 && !shownTr && <IconBtn label={times ? 'Hide times' : 'Show times'} active={times} className="!w-6 !h-6" onClick={() => setTimes((x) => !x)}><Clock className="w-3.5 h-3.5" /></IconBtn>}
         <IconBtn label={t.fav ? 'Remove from favourites' : 'Add to favourites'} active={t.fav} className="!w-6 !h-6" onClick={onFav}><Star className="w-3.5 h-3.5" fill={t.fav ? 'currentColor' : 'none'} /></IconBtn>
-        <IconBtn label="Copy" className="!w-6 !h-6" onClick={() => void navigator.clipboard.writeText(body)}><Copy className="w-3.5 h-3.5" /></IconBtn>
+        <IconBtn label="Copy" className="!w-6 !h-6" onClick={() => void copyText(body)}><Copy className="w-3.5 h-3.5" /></IconBtn>
         <Popover align="right" trigger={(_o, tg) => <IconBtn label="Download" className="!w-6 !h-6" onClick={tg}><Download className="w-3.5 h-3.5" /></IconBtn>}>
           {(close) => (<>
             <MenuItem onClick={() => { close(); downloadBlob(new Blob([t.text], { type: 'text/plain' }), `${name}.txt`); }}>Text (.txt)</MenuItem>

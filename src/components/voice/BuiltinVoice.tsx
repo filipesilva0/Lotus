@@ -3,7 +3,7 @@ import { fmtDuration } from '../../services/voicebox';
 import { AudioLines, BookOpen, Phone, Boxes, Copy, FileAudio, FileText, Film, Mic, Mic2, Plus, Search, SlidersHorizontal, Star, Trash2, Upload, Volume2, ListPlus, ChevronDown } from 'lucide-react';
 import { Banner, Btn, Empty, IconBtn, Select, cx } from '../common/ui';
 import { InspectorPane, KV, MenuItem, Popover, Section, SidebarPane, SliderField, groupByDate } from '../common/Pane';
-import { PickerButton, PromptShell, SendButton, TrayButton, TrayNote, VramMeter } from '../common/PromptBox';
+import { PickerButton, PromptDock, PromptRow, PromptShell, PromptText, SendButton, TrayButton, TrayNote, VramMeter } from '../common/PromptBox';
 import { BuiltinNotice } from '../common/EngineNotice';
 import { offerUndo } from '../common/Alerts';
 import { ClipAudio, EffectsButton, EffectsPanel, VoicePicker } from './studio/parts';
@@ -300,8 +300,7 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
 
         {/* The shared chat bar (same shape as Chat, Work and Images); Voices and Stories have their own controls. */}
         {(mode === 'speak' || mode === 'dictate') && (
-          <div className="px-6 pb-4 pt-2 shrink-0">
-            <div className="max-w-[760px] mx-auto">
+          <PromptDock>
               {error && <Banner tone="error" className="mb-2">{error}</Banner>}
               <input ref={textFile} type="file" accept=".txt,.md,text/plain,text/markdown" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setText(await f.text()); e.target.value = ''; }} />
               <input ref={audioFile} type="file" accept="audio/*,video/*" multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => { Array.from(e.target.files ?? []).forEach((f) => transcribeFile(f)); e.target.value = ''; }} />
@@ -319,17 +318,16 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
               </>}>
                 <VramMeter />
                 {mode === 'speak' ? (<>
-                  <textarea ref={ta} value={text} onChange={(e) => setText(e.target.value)} rows={1} aria-label="Text to speak"
+                  <PromptText ref={ta} value={text} onChange={(e) => setText(e.target.value)} aria-label="Text to speak"
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void speakNow(); } }}
-                    placeholder="Type or paste what Lotus should say… (long texts are fine)"
-                    className="w-full resize-none bg-transparent px-4 pt-4 pb-1 text-[14px] leading-relaxed placeholder:text-[var(--color-text-muted)] focus:outline-none" />
-                  <div className="flex items-center gap-1 px-2.5 pb-2.5">
-                    <EffectsButton value={fx} onChange={setEffects} onMore={() => setRight(true)} />
-                    {busy && <span role="status" className="ml-1 text-[12px] text-[var(--color-text-muted)] animate-pulse">{busy}</span>}
-                    <div className="flex-1" />
-                    <VoicePicker options={studio.options} value={voice} onPick={studio.setSelected} onNewVoice={() => { go('voices'); setVoiceSel(null); }} onGetVoices={onOpenModels} />
-                    <SendButton disabled={!text.trim() || !voice || !engineOk || !!busy} onClick={() => void speakNow()} label="Speak" tip="Speak (Enter)" icon={<Volume2 className="w-4 h-4" />} />
-                  </div>
+                    placeholder="Type or paste what Lotus should say… (long texts are fine)" />
+                  <PromptRow
+                    chips={<>
+                      <EffectsButton value={fx} onChange={setEffects} onMore={() => setRight(true)} />
+                      {busy && <span role="status" className="ml-1 text-[12px] text-[var(--color-text-muted)] animate-pulse">{busy}</span>}
+                    </>}
+                    picker={<VoicePicker options={studio.options} value={voice} onPick={studio.setSelected} onNewVoice={() => { go('voices'); setVoiceSel(null); }} onGetVoices={onOpenModels} />}
+                    send={<SendButton disabled={!text.trim() || !voice || !engineOk || !!busy} onClick={() => void speakNow()} label="Speak" tip="Speak (Enter)" icon={<Volume2 className="w-4 h-4" />} />} />
                 </>) : (
                   <div className="flex items-center gap-2 px-2.5 pt-3 pb-2.5">
                     <div className="flex-1 flex items-center gap-3 min-w-0 pl-2">
@@ -344,8 +342,7 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
                   </div>
                 )}
               </PromptShell>
-            </div>
-          </div>
+          </PromptDock>
         )}
       </div>
 

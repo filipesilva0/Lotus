@@ -8,6 +8,7 @@
 // each pass. Pass outputs are shown in the reply's "Thought for…" drawer, never mixed into the answer.
 
 import type { ChatOptions, ChatStats, ChatTurn } from '../services/ollamaService';
+import { passesFor, type ThinkLevel } from './thinkLevel';
 import { llm } from '../services/llm';
 
 export interface Stage { id: 'analyse' | 'draft' | 'check' | 'final'; label: string }
@@ -55,7 +56,9 @@ ${review}
 Apply every fix from the review${/^\s*NO ISSUES\s*$/i.test(review) ? ' (there were none: keep the draft, tightening only the wording)' : ''}. Reply with the answer only: do not mention the draft, the review or this process.`;
 
 /** Name-based hint for models whose `think` takes a level instead of true/false. */
-export const thinkValue = (model: string): boolean | 'high' => (/gpt-oss/i.test(model) ? 'high' : true);
+export const thinkValue = (model: string, level: ThinkLevel = 'high'): boolean | 'low' | 'medium' | 'high' =>
+  (/gpt-oss/i.test(model) ? (level === 'low' ? 'low' : level === 'medium' ? 'medium' : 'high') : true);
+
 
 /**
  * Runs the passes and yields the final answer's tokens. `turns` is the normal request
@@ -63,12 +66,13 @@ export const thinkValue = (model: string): boolean | 'high' => (/gpt-oss/i.test(
  */
 export async function* thinkingStream(
   turns: ChatTurn[],
-  o: ChatOptions & { nativeThinking: boolean },
+  o: ChatOptions & { nativeThinking: boolean; level?: ThinkLevel },
   cb: ThinkingCallbacks,
   onStats?: (s: ChatStats) => void,
 ): AsyncGenerator<string, void, unknown> {
-  const { nativeThinking, ...base } = o;
-  const think = nativeThinking ? thinkValue(o.model) : undefined;
+  const { nativeThinking, level = 'high', ...base } = o;
+  const passes = passesFor(level);
+  const think = nativeThinking ? thinkValue(o.model, level) : undefined;
   let log = '';
   const note = (title: string, body: string) => { log += `${log ? '\n\n' : ''}### ${title}\n${body.trim()}`; cb.onThinking(log); };
   const ask = async (extra: string, maxTokens: number, temperature: number) => {
@@ -78,9 +82,21 @@ export async function* thinkingStream(
   };
 
   cb.onStage('analyse', 'running');
-  const analysis = await ask(ANALYSE_PROMPT, 1200, 0.3);
+  const analysis = await ask(ANALYSE_PROMPT, passes.analyse, 0.3);
   note('Analysis', analysis || '(empty)');
   cb.onStage('analyse', 'done');
+
+  if (!passes.check) {
+    // Low and Medium: the answer follows the analysis straight away (no draft and check).
+    cb.onStage('final', 'running');
+    let reasoning = '';
+    yield* llm.streamChat([...turns, { role: 'user', content: DRAFT_PROMPT(analysis) }], {
+      ...base, think: undefined,
+      onThinking: (t) => { reasoning += t; cb.onThinking(`${log}\n\n### Answer reasoning\n${reasoning}`); },
+    }, onStats);
+    cb.onStage('final', 'done');
+    return;
+  }
 
   cb.onStage('draft', 'running');
   const draft = await ask(DRAFT_PROMPT(analysis), base.numPredict && base.numPredict > 0 ? base.numPredict : 3000, Math.min(0.7, base.temperature ?? 0.7));
@@ -89,7 +105,7 @@ export async function* thinkingStream(
   cb.onStage('draft', 'done', `${draft.length.toLocaleString()} characters`);
 
   cb.onStage('check', 'running');
-  const review = await ask(CHECK_PROMPT(draft), 900, 0.2);
+  const review = await ask(CHECK_PROMPT(draft), passes.review, 0.2);
   const clean = /^\s*NO ISSUES\s*\.?\s*$/i.test(review);
   note('Review', clean ? 'No issues found.' : review);
   cb.onStage('check', 'done', clean ? 'No issues found' : 'Fixes needed');

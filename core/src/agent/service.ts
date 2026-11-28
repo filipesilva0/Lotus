@@ -132,8 +132,8 @@ export interface StartArgs {
   prompt: string;
   chatId?: string;
   options?: { temperature?: number; topP?: number; topK?: number; numCtx?: number; seed?: number; numPredict?: number; stop?: string[]; think?: boolean; frequencyPenalty?: number; presencePenalty?: number };
-  /** Think mode (Chat's brain button): analyse first, act with tools, then review the answer (loop.ts). */
-  think?: boolean;
+  /** Thinking level (0.24; `true` = High): think first, act with tools, then review the answer (loop.ts). */
+  think?: boolean | 'off' | 'low' | 'medium' | 'high' | 'max';
   memoryOn?: boolean;
   web?: boolean;
   /** Extra folders for this run (the chat's attached folder). */
@@ -316,7 +316,7 @@ export class AgentService {
           llm.growCtx = async (tokens) => { const url = await b.ensureChat(a.model, { ctx: tokens, grow: true }); llm.url = url; return url; };
         }
         const out = await runAgent({
-          runId, model: a.model, messages, tools, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: workDir ? 24 : undefined, think: !!a.think,
+          runId, model: a.model, messages, tools, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: workDir ? 24 : undefined, think: a.think ?? false,
           // 0.21: whether the built-in model can see pictures (it has a vision projector).
           vision: s.backend === 'builtin' ? !!this.o.builtins?.installed().find((m) => m.id === a.model)?.mmproj : undefined,
         }, {

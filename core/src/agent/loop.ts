@@ -14,7 +14,7 @@ import { claimText, unbackedClaims } from './claims';
 import { checkReferences, claimsSources, cleanReferences, refusalText, SeenSources, urlsIn } from './sources';
 import { parseTags, TagFilter, tagInstructions } from './tags';
 import { callsInText } from './textCalls';
-import { analysePrompt, isNoIssues, reviewPrompt, reviewFix, stepsDigest } from './think';
+import { analysePrompt, isNoIssues, reviewPrompt, reviewFix, stepsDigest, thinkPlan, type ThinkLevel } from './think';
 import type { AgentEvent, ApprovalMode, Step, Tool, ToolCtx, ToolResult } from './types';
 
 export interface AgentRequest {
@@ -31,8 +31,8 @@ export interface AgentRequest {
   maxTurns?: number;
   /** Ollama capabilities when the caller already knows them (tests). */
   capabilities?: string[];
-  /** Think mode (Chat's brain button): an analysis turn before acting and a review of the answer after (think.ts). */
-  think?: boolean;
+  /** Thinking level (0.24; `true` = High): a thinking turn before acting and reviews of the answer after (think.ts `thinkPlan`). */
+  think?: boolean | ThinkLevel;
   /** 0.21: false when the model can't see pictures (a built-in model without a vision projector). */
   vision?: boolean;
 }
@@ -110,18 +110,20 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
 
   const messages: WireMsg[] = req.messages.map((m) => ({ ...m }));
   // Think mode reasons in its analysis and review turns (native reasoning when the model has it); tool turns stay as above.
-  const reasoning = req.think && (caps.includes('thinking') || d.llm.backend === 'llamacpp') ? true : think;
+  const plan = thinkPlan(req.think);
+  const thinking = plan.analyse > 0 || plan.reviews > 0;
+  const reasoning = thinking && (caps.includes('thinking') || d.llm.backend === 'llamacpp') ? true : think;
   const aside = async (extra: WireMsg[], numPredict: number, temperature: number, title: string): Promise<string> => {
     d.emit({ kind: 'thinking', text: `\n\n### ${title}\n` });
-    const r = await chatTurn({ ...d.llm, think: reasoning, numPredict, temperature, model: req.model, signal: d.signal }, [...messages, ...extra], null, {
+    const r = await chatTurn({ ...d.llm, think: reasoning, effort: reasoning ? plan.effort : undefined, numPredict, temperature, model: req.model, signal: d.signal }, [...messages, ...extra], null, {
       token: (t) => d.emit({ kind: 'thinking', text: t }),
       thinking: (t) => d.emit({ kind: 'thinking', text: t }),
     });
     return parseTags(r.content).text.trim();
   };
-  if (req.think && !d.signal.aborted) {
+  if (plan.analyse > 0 && !d.signal.aborted) {
     // STATE #5: Think mode used to skip the agent (no tools, no claim check). Now it analyses first, then acts.
-    const analysis = await aside([{ role: 'user', content: analysePrompt(req.tools) }], 1200, 0.3, 'Analysis');
+    const analysis = await aside([{ role: 'user', content: analysePrompt(req.tools) }], plan.analyse, 0.3, 'Analysis');
     if (analysis) {
       const note = `\n\nYour private analysis of the user's latest message (use it; don't show it to the user):\n<analysis>\n${analysis.slice(0, 6000)}\n</analysis>`;
       if (messages[0]?.role === 'system') messages[0] = { ...messages[0], content: `${messages[0].content}${note}` };
@@ -139,7 +141,8 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   let shown = '';
   let nudged = false;
   let fixedText = false;
-  let reviewed = !req.think;
+  let reviewsLeft = plan.reviews;
+  let reviewed = reviewsLeft <= 0;
   let lastCall = '';
   let repeats = 0;
   let searches = 0;
@@ -254,8 +257,9 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
         continue;
       }
       if (!reviewed && !missing.length && turn < maxTurns - 1 && !d.signal.aborted) {
-        // Think mode: review the answer against the request and what the steps really did.
-        reviewed = true;
+        // Think mode: review the answer against the request and what the steps really did (Max: up to twice).
+        reviewsLeft--;
+        reviewed = reviewsLeft <= 0;
         const review = await aside([{ role: 'assistant', content: result.content }, { role: 'user', content: reviewPrompt(stepsDigest(steps)) }], 900, 0.2, 'Review');
         if (review && !isNoIssues(review)) {
           d.emit({ kind: 'reset', keep: keep.length });

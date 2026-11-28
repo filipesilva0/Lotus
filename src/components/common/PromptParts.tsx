@@ -3,12 +3,13 @@
 // (PromptBox.tsx holds the shell and slots; this file holds the pieces with state.)
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Boxes, Check, ChevronDown, FileText, Mic, MicOff, X } from 'lucide-react';
+import { Boxes, Brain, Check, ChevronDown, FileText, Mic, MicOff, X } from 'lucide-react';
 import { IconBtn, cx } from './ui';
 import { PickerButton } from './PromptBox';
 import { prettyModelName } from '../../models/names';
 import { MicRecorder, micErrorMessage } from '../../lib/audio';
 import { transcribe } from '../../voice/voice';
+import { THINK_LEVELS, thinkLabel, type ThinkLevel } from '../../chat/thinkLevel';
 
 export interface MenuModel { id: string; name: string; tag: string }
 
@@ -114,3 +115,66 @@ export function useAttachments() {
 export function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string) {
   useEffect(() => { const el = ref.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 200)}px`; } }, [ref, text]);
 }
+
+/**
+ * 0.24: Thinking level (Off, Low, Medium, High, Max) in place of the on/off Think button, in Chat and
+ * Work. The pill reads "Think" when off and "Think · High" when on; its menu opens upwards with a short
+ * line on what each level does. Arrow keys move through the levels, Enter or a click picks one.
+ */
+export const ThinkMenu: React.FC<{ value: ThinkLevel; onChange: (l: ThinkLevel) => void; disabled?: boolean }> = ({ value, onChange, disabled }) => {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const items = useRef<(HTMLButtonElement | null)[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
+    // Focus the chosen level so arrow keys start from it.
+    requestAnimationFrame(() => items.current[THINK_LEVELS.findIndex((l) => l.id === value)]?.focus());
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const on = value !== 'off';
+  const tip = on ? `Thinking: ${thinkLabel(value)}. ${THINK_LEVELS.find((l) => l.id === value)!.hint}` : 'Thinking is off. Choose how much the model thinks before it answers.';
+  const move = (e: React.KeyboardEvent, i: number) => {
+    const n = THINK_LEVELS.length;
+    const to = e.key === 'ArrowDown' ? (i + 1) % n : e.key === 'ArrowUp' ? (i - 1 + n) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+    if (to >= 0) { e.preventDefault(); items.current[to]?.focus(); }
+  };
+  return (
+    <div ref={box} className="relative">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} disabled={disabled}
+        data-tip={open ? undefined : tip} data-tip-wrap="" aria-label={on ? `Thinking level: ${thinkLabel(value)}` : 'Thinking level: Off'}
+        className={cx('tip h-8 inline-flex items-center gap-1.5 pl-2.5 pr-2 rounded-full text-[13px] transition-colors duration-100 disabled:opacity-40 focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]',
+          on ? 'is-selected font-medium' : open ? 'bg-[var(--pressed)] text-[var(--color-text-main)]' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]')}>
+        <Brain className="w-4 h-4" />
+        <span>Think{on && <span className="opacity-80"> · {thinkLabel(value)}</span>}</span>
+        <ChevronDown className={cx('w-3.5 h-3.5 opacity-70 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div role="menu" aria-label="Thinking level" className="material-frosted absolute bottom-full left-0 mb-2 w-[300px] p-1 rounded-[10px] z-30">
+          <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-semibold text-[var(--color-text-muted)]">Thinking level</p>
+          {THINK_LEVELS.map((l, i) => (
+            <button key={l.id} ref={(el) => { items.current[i] = el; }} type="button" role="menuitemradio" aria-checked={l.id === value}
+              onClick={() => { onChange(l.id); setOpen(false); }} onKeyDown={(e) => move(e, i)}
+              className={cx('w-full flex items-start gap-2 px-2.5 py-1.5 rounded-[6px] text-left focus:outline-none focus-visible:bg-[var(--hover)]', l.id === value ? 'bg-[var(--color-accent-pastel)]' : 'hover:bg-[var(--hover)]')}>
+              <span className="w-4 shrink-0 pt-0.5">{l.id === value && <Check className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" />}</span>
+              <span className="flex-1 min-w-0">
+                <span className="flex items-center gap-2 text-[13px] font-medium">{l.label}<LevelBars n={i} /></span>
+                <span className="block text-[12px] leading-snug text-[var(--color-text-muted)]">{l.hint}</span>
+              </span>
+            </button>
+          ))}
+          <p className="px-2.5 pt-1.5 pb-1 text-[11px] leading-snug text-[var(--color-text-muted)]">Higher levels take longer on any computer, but don’t need more memory.</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** Four small bars: how many are filled shows the level at a glance (Off = none, Max = all). */
+const LevelBars: React.FC<{ n: number }> = ({ n }) => (
+  <span className="inline-flex items-end gap-[2px] h-3" aria-hidden="true">
+    {[0, 1, 2, 3].map((k) => <span key={k} className={cx('w-[3px] rounded-full', k < n ? 'bg-[var(--color-accent-vibrant)]' : 'bg-[var(--sep)]')} style={{ height: 4 + k * 2.5 }} />)}
+  </span>
+);

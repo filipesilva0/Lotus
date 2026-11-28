@@ -9,6 +9,7 @@ import { agentAvailable } from '../../lib/agent';
 import { MarkdownLite } from '../../lib/markdownLite';
 import { InspectorPane, PaneBar, Section } from '../common/Pane';
 import { Banner, Btn, Checkbox, IconBtn, Label, Segmented, Select, TextArea, TextInput, cx } from '../common/ui';
+import { copyText } from '../../lib/copyText';
 
 const PRIORITIES: Priority[] = ['urgent', 'high', 'normal', 'low'];
 
@@ -78,7 +79,7 @@ export const TaskInspector: React.FC<{ task: Task; all: Task[]; onClose: () => v
         {t.result && (
           <Section title="Result" action={t.status === 'review' ? <Btn size="sm" variant="primary" icon={<Check className="w-3.5 h-3.5" />} onClick={() => store.move(t.id, 'done')}>Accept</Btn> : undefined}>
             <div className="text-[13px] leading-relaxed max-h-[360px] overflow-y-auto"><MarkdownLite text={t.result} onDark={false} /></div>
-            <button type="button" className="mt-1.5 text-[12px] font-medium text-[var(--color-accent-vibrant)]" onClick={() => void navigator.clipboard.writeText(t.result!)}>Copy result</button>
+            <button type="button" className="mt-1.5 text-[12px] font-medium text-[var(--color-accent-vibrant)]" onClick={() => void copyText(t.result!)}>Copy result</button>
           </Section>
         )}
 

@@ -24,6 +24,8 @@ export interface ChatOpts {
    * Ollama takes `think`; llama-server takes the chat template's `enable_thinking` switch.
    */
   think?: boolean;
+  /** 0.24: how deep to reason, for models that take a level (gpt-oss on Ollama; templates with `reasoning_effort`). */
+  effort?: 'low' | 'medium' | 'high';
   signal: AbortSignal;
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   /**
@@ -224,7 +226,7 @@ export async function chatTurn(o: ChatOpts, messages: WireMsg[], tools: WireTool
     if (native) body.tools = tools;
     // Without this, llama-server renders the template with thinking on, so Think off did nothing and a
     // reasoning model (Gemma 4 12B on an 8 GB card) reasoned for minutes before a one-line answer.
-    if (o.think !== undefined) body.chat_template_kwargs = { enable_thinking: o.think };
+    if (o.think !== undefined) body.chat_template_kwargs = { enable_thinking: o.think, ...(o.think && o.effort ? { reasoning_effort: o.effort } : {}) };
     let res: Response;
     try { res = await firstByte(o, `${o.url}/v1/chat/completions`, { method: 'POST', headers: headers(o), body: JSON.stringify(body) }); }
     catch (e) { throw reachError(o, e); }
@@ -279,7 +281,8 @@ export async function chatTurn(o: ChatOpts, messages: WireMsg[], tools: WireTool
     options: { temperature: o.temperature, top_p: o.topP, top_k: o.topK, num_ctx: o.numCtx, seed: o.seed, num_predict: o.numPredict, stop: o.stop?.length ? o.stop : undefined, frequency_penalty: o.frequencyPenalty, presence_penalty: o.presencePenalty },
   };
   if (tools?.length) body.tools = tools;
-  if (o.think !== undefined) body.think = o.think;
+  // Ollama takes a level only for gpt-oss; other models refuse a string.
+  if (o.think !== undefined) body.think = o.think && o.effort && /gpt-oss/i.test(o.model) ? o.effort : o.think;
   let res: Response;
   try { res = await firstByte(o, `${o.url}/api/chat`, { method: 'POST', headers: headers(o), body: JSON.stringify(body) }); }
   catch (e) { throw reachError(o, e); }

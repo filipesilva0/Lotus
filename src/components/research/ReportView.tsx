@@ -5,6 +5,7 @@ import { Project } from '../../research/types';
 import { downloadBlob } from '../../lib/audio';
 import { openExternal } from '../../lib/open';
 import { Btn, Banner, Empty, Skeleton, useFlash } from '../common/ui';
+import { copyText } from '../../lib/copyText';
 
 function inline(text: string, onCite: (n: number) => void, key: string): React.ReactNode[] {
   const out: React.ReactNode[] = [];
@@ -73,7 +74,7 @@ export const ReportView: React.FC<{ r: ResearchApi; p: Project }> = ({ r, p }) =
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Btn size="sm" variant="secondary" icon={copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />} disabled={writing} onClick={() => { void navigator.clipboard.writeText(p.report); flash(); }}>{copied ? 'Copied' : 'Copy Markdown'}</Btn>
+        <Btn size="sm" variant="secondary" icon={copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />} disabled={writing} onClick={() => { void copyText(p.report).then((ok) => { if (ok) flash(); }); }}>{copied ? 'Copied' : 'Copy Markdown'}</Btn>
         <Btn size="sm" variant="secondary" icon={<Download className="w-3 h-3" />} disabled={writing || !p.report} onClick={() => downloadBlob(new Blob([p.report], { type: 'text/markdown' }), `${p.title.replace(/[^\w-]+/g, '-').slice(0, 60) || 'report'}.md`)}>Save .md</Btn>
         {p.phase === 'done' && rejected > 0 && <Btn size="sm" variant="ghost" icon={<RefreshCw className="w-3 h-3" />} onClick={() => r.writeReportFromPartial(p.id)}>Rewrite without {rejected} rejected source{rejected > 1 ? 's' : ''}</Btn>}
       </div>

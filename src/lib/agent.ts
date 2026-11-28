@@ -3,6 +3,7 @@
 
 import { coreFetch, coreState, onCoreEvent, rpc } from './core';
 import { storeMode } from './store';
+import type { ThinkLevel } from '../chat/thinkLevel';
 
 export type StepStatus = 'waiting' | 'running' | 'done' | 'error' | 'denied';
 export interface AgentStep {
@@ -35,8 +36,8 @@ export interface AgentStart {
   prompt: string;
   chatId?: string;
   options?: { temperature?: number; topP?: number; topK?: number; numCtx?: number; seed?: number; numPredict?: number; stop?: string[]; think?: boolean; frequencyPenalty?: number; presencePenalty?: number };
-  /** Think mode: analyse, act with tools, review (core/src/agent/loop.ts). */
-  think?: boolean;
+  /** Thinking level (0.24; `true` = High): think, act with tools, review (core/src/agent/loop.ts). */
+  think?: boolean | ThinkLevel;
   memoryOn?: boolean;
   web?: boolean;
   folders?: string[];

@@ -7,4 +7,5 @@ export interface PanelState { left: boolean; right: boolean }
 export const DEFAULT_PANELS: PanelState = { left: true, right: false };
 
 /** 0.21: Work's right panel holds the files a job makes, so it starts open there (it can be hidden now). */
-export const defaultPanelsFor = (view: string): PanelState => (view === 'work' ? { left: true, right: true } : DEFAULT_PANELS);
+/** 0.24: Video's right panel holds the editor's tools, so it starts open there too. */
+export const defaultPanelsFor = (view: string): PanelState => (view === 'work' || view === 'video' ? { left: true, right: true } : DEFAULT_PANELS);

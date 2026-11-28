@@ -9,7 +9,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AudioLines, Captions, Clapperboard, Download, Film, Image as ImageIcon, Loader2, Mic, Plus, Scissors, Sparkles, Square, Upload, Wand2, X,
+  AudioLines, Captions, Clapperboard, Download, Film, Image as ImageIcon, Loader2, Mic, Plus, Scissors, Search, Sparkles, Square, Upload, Wand2, X,
 } from 'lucide-react';
 import type { Work } from '../../work/store';
 import type { LotusSettings } from '../../types/lotus';
@@ -24,7 +24,9 @@ import {
   PROJECTS_KEY, addClip, addExports, clock, fromEdit, loadProject, newProject, removeClip, splitAt, totalSeconds, upsertRef, type Cue, type Media, type Project, type ProjectRef,
 } from '../../video/project';
 import { applyLook, type Preset } from '../../video/presets';
-import { Banner, Btn, Empty, IconBtn, Select, cx } from '../common/ui';
+import { Banner, Btn, Empty, IconBtn, cx } from '../common/ui';
+import { InspectorPane, PaneBar, SidebarPane, groupByDate } from '../common/Pane';
+import { usePanels } from '../../lib/panels';
 import { Preview } from './Preview';
 import { Timeline } from './Timeline';
 import { AiMaker } from './AiMaker';
@@ -64,6 +66,8 @@ export const VideoEditor: React.FC<{ work: Work; settings: LotusSettings; onOpen
   const [ai, setAi] = useState<Preset | null>(null);
   const [busy, setBusy] = useState<Busy | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const { right, setRight } = usePanels();
   const input = useRef<HTMLInputElement>(null);
   const live = agentAvailable();
   const projectId = project?.id ?? null;
@@ -233,24 +237,75 @@ export const VideoEditor: React.FC<{ work: Work; settings: LotusSettings; onOpen
   };
   const made = (files: string[]) => { setProject((p) => addExports(p, files)); setTab('export'); };
 
+  // 0.24: laid out like the other pages: the list on the left (New Video, search, your videos, then this
+  // video's footage), the work in the middle, and the tools in the right panel (hidden with the title bar's
+  // right-panel button, like every page's inspector).
+  const needle = q.trim().toLowerCase();
+  const shown = refs.filter((r) => !needle || r.title.toLowerCase().includes(needle));
+  const groups = groupByDate(shown.map((r) => ({ ...r, ts: r.updated })));
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[var(--color-bg-panel)]">
-      <header className="flex items-center gap-2 px-4 h-12 border-b border-[var(--sep)] shrink-0">
-        <Clapperboard className="w-4.5 h-4.5 text-[var(--color-accent-vibrant)]" aria-hidden="true" />
-        <h1 className="text-[15px] font-semibold">Video</h1>
-        <span className="text-[var(--color-text-muted)]">/</span>
-        <input value={project.title} onChange={(e) => setProject((p) => ({ ...p, title: e.target.value.slice(0, 80) }))} aria-label="Project name"
-          className="text-[13px] font-medium bg-transparent rounded-[6px] px-1.5 h-7 min-w-0 w-[220px] hover:bg-[var(--hover)] focus:bg-[var(--color-bg-card)] outline-none focus-visible:outline-[2px] focus-visible:outline-[var(--ring)]" />
-        {refs.length > 1 && (
-          <span className="w-[170px] shrink-0">
-            <Select value="" onChange={(e) => { if (e.target.value) void open(e.target.value); }} aria-label="Open another project">
-              <option value="">Other projects…</option>
-              {refs.filter((r) => r.id !== project.id).map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
-            </Select>
-          </span>
-        )}
-        <Btn size="sm" icon={<Plus className="w-3 h-3" />} onClick={() => void create()}>New project</Btn>
-        <span className="flex-1" />
+    <div className="flex-1 min-h-0 flex bg-[var(--color-bg-panel)] overflow-hidden">
+      <SidebarPane label="Videos" className={cx(dragging && 'bg-[var(--color-accent-pastel)]')}>
+        <div className="p-3 space-y-2">
+          <Btn variant="primary" className="w-full" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => void create()}>New Video</Btn>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
+            <input type="search" data-page-search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search videos"
+              className="w-full h-7 pl-8 pr-2 rounded-[6px] bg-[var(--hover)] text-[13px] placeholder:text-[var(--color-text-muted)] focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]" />
+          </div>
+        </div>
+        <div className="max-h-[38%] shrink-0 overflow-y-auto px-2 pb-2 space-y-3" aria-label="Your videos">
+          {groups.map((g) => (
+            <div key={g.label}>
+              <h3 className="px-1.5 mb-1 text-[12px] font-semibold text-[var(--color-text-muted)]">{g.label}</h3>
+              <div className="space-y-0.5">
+                {g.items.map((r) => (
+                  <button key={r.id} type="button" aria-current={r.id === project.id ? 'true' : undefined} onClick={() => { if (r.id !== project.id) void open(r.id); }}
+                    className={cx('w-full flex items-center gap-2 px-2.5 h-8 rounded-[8px] text-left text-[13px] focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]',
+                      r.id === project.id ? 'bg-[var(--pressed)] font-medium' : 'hover:bg-[var(--hover)]')}>
+                    <Clapperboard className="w-3.5 h-3.5 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+                    <span className="flex-1 truncate">{r.id === project.id ? project.title : r.title}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          {!shown.length && <p className="px-2.5 py-2 text-[13px] text-[var(--color-text-muted)]">{needle ? `No video matches “${q.trim()}”.` : 'No videos yet.'}</p>}
+        </div>
+        <div className="flex items-center gap-1 px-3 h-10 shrink-0 border-t border-[var(--sep)]">
+          <h2 className="text-[12px] font-semibold text-[var(--color-text-muted)] flex-1">Footage</h2>
+          <Btn size="sm" icon={<Upload className="w-3 h-3" />} onClick={() => input.current?.click()} disabled={!ffmpegOk}>Add</Btn>
+          <input ref={input} type="file" hidden multiple accept={ACCEPT} onChange={(e) => { void addFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2 space-y-1" aria-label="Footage">
+          {!media.length && !adding.length && (
+            <button type="button" onClick={() => input.current?.click()} className="w-full rounded-[10px] border border-dashed border-[var(--sep)] p-4 text-center text-[12px] text-[var(--color-text-muted)] hover:bg-[var(--hover)]">
+              <Upload className="w-4 h-4 mx-auto mb-1.5" />Drop videos, pictures and music here, or click to choose. Any size.
+            </button>
+          )}
+          {adding.map((n) => <div key={n} className="flex items-center gap-2 p-1.5 text-[12px] text-[var(--color-text-muted)]"><Loader2 className="w-3.5 h-3.5 animate-spin" /><span className="truncate">Adding {n}…</span></div>)}
+          {media.filter((m) => !project.exports.includes(m.file)).map((m) => (
+            <div key={m.file} draggable={m.kind !== 'audio'} onDragStart={(e) => { e.dataTransfer.setData('application/x-lotus-media', m.file); e.dataTransfer.effectAllowed = 'copy'; }}
+              className="group flex items-center gap-2 p-1 rounded-[8px] hover:bg-[var(--hover)]" title={m.kind === 'audio' ? 'Use it as music in Voice' : 'Drag onto the timeline, or press +'}>
+              <span className="w-14 h-9 rounded-[5px] overflow-hidden bg-[var(--hover)] shrink-0 inline-flex items-center justify-center text-[var(--color-text-muted)]">
+                {m.thumb ? <img src={m.thumb} alt="" className="w-full h-full object-cover" /> : m.kind === 'audio' ? <AudioLines className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
+              </span>
+              <span className="flex-1 min-w-0"><span className="block text-[12px] truncate">{m.file}</span>
+                <span className="block text-[11px] text-[var(--color-text-muted)]">{m.kind === 'picture' ? 'Picture' : `${m.kind === 'audio' ? 'Sound · ' : ''}${clock(m.duration)}`}{m.kind === 'video' && !m.hasAudio ? ' · no sound' : ''}</span></span>
+              {m.kind === 'audio'
+                ? <IconBtn label={`Use ${m.file} as music`} onClick={() => setProject((p) => ({ ...p, music: m.file }), 'Music added')} active={project.music === m.file}><AudioLines className="w-3.5 h-3.5" /></IconBtn>
+                : <IconBtn label={`Add ${m.file} to the timeline`} onClick={() => setProject((p) => addClip(p, m))}><Plus className="w-3.5 h-3.5" /></IconBtn>}
+            </div>
+          ))}
+          <FromWork work={work} onBring={bringIn} onOpenWork={onOpenWork} />
+        </div>
+      </SidebarPane>
+
+      <div className="flex-1 min-w-0 flex flex-col min-h-0">
+        <PaneBar>
+          <input value={project.title} onChange={(e) => setProject((p) => ({ ...p, title: e.target.value.slice(0, 80) }))} aria-label="Project name"
+            className="text-[14px] font-semibold bg-transparent rounded-[6px] px-1.5 h-7 min-w-0 w-[260px] hover:bg-[var(--hover)] focus:bg-[var(--color-bg-card)] outline-none focus-visible:outline-[2px] focus-visible:outline-[var(--ring)]" />
+          <span className="flex-1" />
         {busy ? (
           <div className="flex items-center gap-2 min-w-0 max-w-[420px]" role="status" aria-live="polite">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--color-accent-vibrant)] shrink-0" />
@@ -259,65 +314,39 @@ export const VideoEditor: React.FC<{ work: Work; settings: LotusSettings; onOpen
             <Btn size="sm" icon={<Square className="w-3 h-3" />} onClick={() => busy.ctrl.abort()}>Stop</Btn>
           </div>
         ) : preparing ? <span className="text-[12px] text-[var(--color-text-muted)] flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" />{preparing}</span> : null}
-        <Btn size="sm" variant="primary" icon={<Download className="w-3 h-3" />} disabled={!!busy} onClick={() => setTab('export')}>Export</Btn>
-      </header>
-      {!ffmpegOk && (
+          <Btn size="sm" variant="primary" icon={<Download className="w-3 h-3" />} disabled={!!busy} onClick={() => { setTab('export'); setRight(true); }}>Export</Btn>
+        </PaneBar>
+        {!ffmpegOk && (
         <Banner tone="warn" className="mx-4 mt-3" action={ffmpegJob?.state === 'running' ? <span className="text-[12px]">{ffmpegJob.step}…</span> : <Btn size="sm" variant="primary" icon={<Download className="w-3 h-3" />} onClick={() => void installEngine('ffmpeg')}>Install FFmpeg</Btn>}>
           The video editor needs FFmpeg, a free video tool (a one-time download of about 165 MB).
         </Banner>
       )}
-      {error && <Banner tone="warn" className="mx-4 mt-3" action={<IconBtn label="Dismiss" onClick={() => setError(null)}><X className="w-3.5 h-3.5" /></IconBtn>}>{error}</Banner>}
+        {error && <Banner tone="warn" className="mx-4 mt-3" action={<IconBtn label="Dismiss" onClick={() => setError(null)}><X className="w-3.5 h-3.5" /></IconBtn>}>{error}</Banner>}
 
-      <div className="flex-1 min-h-0 flex">
-        {/* Footage */}
-        <aside className={cx('w-[236px] shrink-0 border-r border-[var(--sep)] flex flex-col min-h-0', dragging && 'bg-[var(--color-accent-pastel)]')} aria-label="Footage">
-          <div className="flex items-center gap-1 px-3 h-10 shrink-0">
-            <h2 className="text-[13px] font-semibold flex-1">Footage</h2>
-            <Btn size="sm" icon={<Upload className="w-3 h-3" />} onClick={() => input.current?.click()} disabled={!ffmpegOk}>Add</Btn>
-            <input ref={input} type="file" hidden multiple accept={ACCEPT} onChange={(e) => { void addFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
-          </div>
-          <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2 space-y-1">
-            {!media.length && !adding.length && (
-              <button type="button" onClick={() => input.current?.click()} className="w-full rounded-[10px] border border-dashed border-[var(--sep)] p-4 text-center text-[12px] text-[var(--color-text-muted)] hover:bg-[var(--hover)]">
-                <Upload className="w-4 h-4 mx-auto mb-1.5" />Drop videos, pictures and music here, or click to choose. Any size.
-              </button>
-            )}
-            {adding.map((n) => <div key={n} className="flex items-center gap-2 p-1.5 text-[12px] text-[var(--color-text-muted)]"><Loader2 className="w-3.5 h-3.5 animate-spin" /><span className="truncate">Adding {n}…</span></div>)}
-            {media.filter((m) => !project.exports.includes(m.file)).map((m) => (
-              <div key={m.file} draggable={m.kind !== 'audio'} onDragStart={(e) => { e.dataTransfer.setData('application/x-lotus-media', m.file); e.dataTransfer.effectAllowed = 'copy'; }}
-                className="group flex items-center gap-2 p-1 rounded-[8px] hover:bg-[var(--hover)]" title={m.kind === 'audio' ? 'Use it as music in Voice' : 'Drag onto the timeline, or press +'}>
-                <span className="w-14 h-9 rounded-[5px] overflow-hidden bg-[var(--hover)] shrink-0 inline-flex items-center justify-center text-[var(--color-text-muted)]">
-                  {m.thumb ? <img src={m.thumb} alt="" className="w-full h-full object-cover" /> : m.kind === 'audio' ? <AudioLines className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
-                </span>
-                <span className="flex-1 min-w-0"><span className="block text-[12px] truncate">{m.file}</span>
-                  <span className="block text-[11px] text-[var(--color-text-muted)]">{m.kind === 'picture' ? 'Picture' : `${m.kind === 'audio' ? 'Sound · ' : ''}${clock(m.duration)}`}{m.kind === 'video' && !m.hasAudio ? ' · no sound' : ''}</span></span>
-                {m.kind === 'audio'
-                  ? <IconBtn label={`Use ${m.file} as music`} onClick={() => setProject((p) => ({ ...p, music: m.file }), 'Music added')} active={project.music === m.file}><AudioLines className="w-3.5 h-3.5" /></IconBtn>
-                  : <IconBtn label={`Add ${m.file} to the timeline`} onClick={() => setProject((p) => addClip(p, m))}><Plus className="w-3.5 h-3.5" /></IconBtn>}
-              </div>
-            ))}
-            <FromWork work={work} onBring={bringIn} onOpenWork={onOpenWork} />
-          </div>
-        </aside>
+
 
         {/* Preview and timeline */}
-        <main className="flex-1 min-w-0 flex flex-col">
+        <main className="flex-1 min-h-0 min-w-0 flex flex-col">
           <Preview project={project} media={media} projectId={project.id} t={t} playing={playing} proxyNonce={proxyNonce} onTime={setT} onStop={() => setPlaying(false)} />
           <Timeline project={project} media={media} t={t} playing={playing} selected={selected}
             onSeek={(x) => { setPlaying(false); setT(x); }} onPlay={togglePlay} onSelect={(id) => { setSelected(id); if (id && tab !== 'edit' && tab !== 'captions') setTab('edit'); }}
             onChange={(p) => setProject(() => p)} onSplit={split} onRemove={remove}
             onDropFile={(file, at) => { const m = media.find((x) => x.file === file); if (m) setProject((p) => addClip(p, m, at)); }} />
         </main>
+      </div>
 
-        {/* Tools */}
-        <aside className="w-[340px] shrink-0 border-l border-[var(--sep)] flex flex-col min-h-0" aria-label="Tools">
-          <div role="tablist" aria-label="Tools" className="grid grid-cols-4 gap-1 p-2 border-b border-[var(--sep)] shrink-0">
-            {TABS.map((x) => (
-              <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} onClick={() => { setTab(x.id); if (x.id !== 'presets') setAi(null); }}
-                className={cx('h-[44px] rounded-[7px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium', tab === x.id ? 'bg-[var(--color-accent-pastel)] text-[var(--color-accent-vibrant)]' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]')}>
-                {x.icon}{x.label}
-              </button>
-            ))}
+      {/* Tools: the page's right panel, with the same segmented tabs as the Images inspector. */}
+      <InspectorPane label="Tools" className="w-[340px]">
+          <div className="shrink-0 p-2 border-b border-[var(--sep)]">
+            <div role="tablist" aria-label="Tools" className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[8px] bg-[var(--hover)]">
+              {TABS.map((x) => (
+                <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} onClick={() => { setTab(x.id); if (x.id !== 'presets') setAi(null); }}
+                  className={cx('h-11 rounded-[6px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]',
+                    tab === x.id ? 'bg-[var(--color-bg-card)] text-[var(--color-text-main)] shadow-[0_0_0_0.5px_var(--sep),0_1px_2px_rgba(0,0,0,.12)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-main)]')}>
+                  {x.icon}{x.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-3">
             {tab === 'presets' && (ai
@@ -330,8 +359,7 @@ export const VideoEditor: React.FC<{ work: Work; settings: LotusSettings; onOpen
             {tab === 'voice' && <VoicePanel ed={ed} />}
             {tab === 'export' && <ExportPanel ed={ed} onMade={(f) => setProject((p) => addExports(p, f))} />}
           </div>
-        </aside>
-      </div>
+      </InspectorPane>
     </div>
   );
 };

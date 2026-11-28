@@ -160,15 +160,17 @@ describe('Work page', () => {
   });
   test('Chat and Work share the same prompt parts', () => {
     const composer = read('components/chat/Composer.tsx');
-    for (const part of ['ModelMenu', 'DictateButton', 'AttachmentChips', 'useAutoGrow']) {
-      expect(work).toContain(`<${part}`.replace('<use', 'use'));
-      expect(composer).toContain(`<${part}`.replace('<use', 'use'));
+    // 0.24: the Think level menu joined them; PromptText grows by itself (no useAutoGrow), and both sit in PromptDock.
+    for (const part of ['ModelMenu', 'DictateButton', 'AttachmentChips', 'ThinkMenu', 'PromptDock', 'PromptText']) {
+      expect(work).toContain(`<${part}`);
+      expect(composer).toContain(`<${part}`);
     }
     expect(work).not.toContain('<Popover');
-    expect(work).toContain("<PromptText ref={ta} value={text} onChange={(e) => setText(e.target.value)} rows={1}");
+    expect(work).toContain("<PromptText ref={ta} value={text} onChange={(e) => setText(e.target.value)}");
   });
   test('Think is sent like Chat sends it, and thinking in the text goes to the pill', () => {
-    expect(read('work/store.ts')).toContain('think: !!item.think,');
+    // 0.24: the thinking level (a work saved with Think on before 0.24 reads as High).
+    expect(read('work/store.ts')).toContain('think: thinkLevelOf(item),');
     expect(read('work/store.ts')).not.toContain('{ think: true }');
     expect(splitThink('<think>plan it</think>The answer.')).toEqual({ answer: 'The answer.', thought: 'plan it' });
     expect(splitThink('I should list files.</think>Done.')).toEqual({ answer: 'Done.', thought: 'I should list files.' });

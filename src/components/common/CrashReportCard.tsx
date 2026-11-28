@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Btn, TextArea } from './ui';
 import { collectDiagnostics, dismissCrash, sendReport, useCrashReports } from '../../lib/diagnostics';
 import type { LotusSettings } from '../../types/lotus';
+import { copyText } from '../../lib/copyText';
 
 export const CrashReportCard: React.FC<{ settings: LotusSettings }> = ({ settings }) => {
   const { pending } = useCrashReports();
@@ -17,7 +18,7 @@ export const CrashReportCard: React.FC<{ settings: LotusSettings }> = ({ setting
       <TextArea rows={8} value={text} onChange={(e) => setText(e.target.value)} aria-label="Crash report" className="!text-[12px] font-mono" />
       <div className="flex justify-end gap-2">
         <Btn size="sm" variant="ghost" onClick={dismissCrash}>Not Now</Btn>
-        <Btn size="sm" onClick={() => { void navigator.clipboard.writeText(text).catch(() => undefined); }}>Copy</Btn>
+        <Btn size="sm" onClick={() => { void copyText(text); }}>Copy</Btn>
         <Btn size="sm" variant="primary" disabled={!text} onClick={() => { void sendReport(text); dismissCrash(); }}>Send…</Btn>
       </div>
     </div>

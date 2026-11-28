@@ -1,3 +1,4 @@
+import type { ThinkLevel } from '../chat/thinkLevel';
 /** Pages. Five workspaces, one per petal of the logo (Research moved into Chat in session 8), plus Engines & Models. */
 export type ViewMode = 'chat' | 'work' | 'images' | 'voice' | 'video' | 'tasks' | 'assistant' | 'engines';
 
@@ -52,7 +53,7 @@ export interface ChatMessage {
   /** What long-term memory contributed to this reply (shown under it so recall is never hidden). */
   recall?: { memories: number; sessions: number; skills: string[]; skillIds?: string[]; projectFiles: number };
   /** The reply came from Thinking mode (several passes) or used web results. */
-  mode?: { thinking?: boolean; web?: boolean };
+  mode?: { thinking?: boolean; web?: boolean; /** 0.24: the thinking level used. */ think?: ThinkLevel };
   /** The answer the user picked on this reply's options card (session 7). */
   pollAnswer?: string;
   /** Thumbs up / down on a reply, and the note shown after the click (session 13). */
@@ -83,8 +84,10 @@ export interface ChatSession {
   usedTokens?: number;
   /** Memory is on unless this is true: recall (reading) and learning (writing) are both suspended. */
   memoryOff?: boolean;
-  /** Thinking mode: several passes (analyse, draft, check) before the final answer. */
+  /** Before 0.24: Thinking on/off (on = High). Read it through `thinkLevelOf`, which prefers `thinkLevel`. */
   thinking?: boolean;
+  /** 0.24: how much the model thinks before answering (src/chat/thinkLevel.ts). */
+  thinkLevel?: ThinkLevel;
   /** Search the web before answering. */
   webSearch?: boolean;
   /** Workspace folder for this chat; its context files (SOUL.md, memory.md, AGENTS.md…) are applied. */
