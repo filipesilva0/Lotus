@@ -1,7 +1,7 @@
 // Tasks → Activity helpers, free of React so the core's tests can check them.
 
-export type RunSourceId = 'chat' | 'work' | 'island' | 'task' | 'routine' | 'call';
-const SOURCE: Record<RunSourceId, string> = { chat: 'Chat', work: 'Work', task: 'Task', routine: 'Routine', island: 'Island', call: 'Call' };
+export type RunSourceId = 'chat' | 'work' | 'island' | 'task' | 'routine' | 'call' | 'automation' | 'phone';
+const SOURCE: Record<RunSourceId, string> = { chat: 'Chat', work: 'Work', task: 'Task', routine: 'Routine', island: 'Island', call: 'Call', automation: 'Automation', phone: 'Phone' };
 
 /**
  * Where a run came from, for the Type column. Runs saved before Lotus recorded it have no `source`;

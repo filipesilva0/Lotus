@@ -16,6 +16,8 @@ export interface RoutineRun { at: number; ok: boolean; output: string; ms: numbe
 export interface Routine {
   id: string; name: string; prompt: string; schedule: string; enabled: boolean;
   action: 'log' | 'card' | 'task'; web: boolean; catchUp: boolean;
+  /** 0.34: extra folders its run may use (the downloads clean-up reads Downloads). */
+  folders?: string[];
   nextRun?: number; lastRun?: number; running?: boolean; runs: RoutineRun[]; created: number;
 }
 

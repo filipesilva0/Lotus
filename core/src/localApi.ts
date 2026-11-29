@@ -17,6 +17,7 @@ import { kvGet } from './kv';
 import { engineChoice } from '../../src/lib/engineDefaults';
 import { authHeader } from './agent/llm';
 import type { Builtins } from './engines/manager';
+import type { AutomationService } from './automations';
 
 export const LOCAL_API_KEY = 'lotus.localApi.v1';
 export const DEFAULT_PORT = 11470;
@@ -69,7 +70,7 @@ export class LocalApi {
   private error: string | undefined;
   private port = DEFAULT_PORT;
 
-  constructor(private o: { db: Db; builtins?: Builtins; fetch?: typeof fetch; log?: (m: string) => void }) {}
+  constructor(private o: { db: Db; builtins?: Builtins; fetch?: typeof fetch; log?: (m: string) => void; automations?: AutomationService }) {}
 
   status(): LocalApiStatus {
     const s = readLocalApi(this.o.db);
@@ -114,6 +115,18 @@ export class LocalApi {
     if (!sameKey(given, key)) return err(401, ollamaPath ? 'Ollama-style answers are off. Turn them on in Lotus → Settings → Models → Local API.' : 'Missing or wrong API key. Copy it from Lotus → Settings → Models → Local API.', 'authentication_error');
     if (ollamaPath) return this.ollama(req, url);
 
+    // 0.34 "Trigger Lotus from any app": GET /v1/automations lists them, POST /v1/automations/run
+    // { "name": "…", "text": "…" } starts one (its result goes wherever its steps send it).
+    if (url.pathname === '/v1/automations' && req.method === 'GET' && this.o.automations) {
+      return Response.json({ automations: this.o.automations.list().map((a) => ({ id: a.id, name: a.name, enabled: a.enabled, trigger: a.trigger.kind })) });
+    }
+    if (url.pathname === '/v1/automations/run' && req.method === 'POST' && this.o.automations) {
+      let body: Record<string, unknown> = {};
+      try { body = (await req.json()) as Record<string, unknown>; } catch { return err(400, 'Send JSON: { "name": "…", "text": "…" }.'); }
+      const r = this.o.automations.fromApp(String(body.name ?? body.id ?? ''), String(body.text ?? '').slice(0, 200_000));
+      return 'error' in r ? err(404, r.error) : Response.json({ ok: true, started: r.name });
+    }
+
     const fetchFn = this.o.fetch ?? fetch;
     const up = chatUpstream(this.o.db);
     try {
@@ -127,7 +140,7 @@ export class LocalApi {
         const r = await this.upstream(url.pathname, body, req.signal);
         return new Response(r.body, { status: r.status, headers: { 'content-type': r.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' } });
       }
-      return err(404, `Lotus's local API has no ${req.method} ${url.pathname}. It answers GET /v1/models and POST /v1/chat/completions.`);
+      return err(404, `Lotus's local API has no ${req.method} ${url.pathname}. It answers GET /v1/models, POST /v1/chat/completions, GET /v1/automations and POST /v1/automations/run.`);
     } catch (e) {
       if (e instanceof ApiError) return err(e.status, e.message);
       return err(502, `Lotus couldn't reach its chat engine: ${(e as Error).message}`, 'server_error');

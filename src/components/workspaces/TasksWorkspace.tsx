@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useCommand } from '../../lib/commands';
 import { BuiltinNotice, EngineNotice } from '../common/EngineNotice';
-import { AlarmClock, Bot, Cpu, History, SquareKanban, Plus, X } from 'lucide-react';
+import { AlarmClock, Bot, Cpu, History, SquareKanban, Plus, Smartphone, Workflow, X } from 'lucide-react';
 import { LotusSettings } from '../../types/lotus';
 import { tasks as store, useTasks } from '../../tasks/store';
 import { useAgentPool, agentPool } from '../../agents/pool';
@@ -13,14 +13,16 @@ import { KanbanBoard } from '../tasks/KanbanBoard';
 import { TaskInspector } from '../tasks/TaskInspector';
 import { RoutinesView } from '../tasks/RoutinesView';
 import { ActivityView } from '../tasks/ActivityView';
+import { AutomationsView } from '../tasks/AutomationsView';
+import { PhoneView } from '../tasks/PhoneView';
 import { ScalingCard } from '../hardware/ScalingCard';
 import { PendingApprovals } from '../tasks/PendingApprovals';
 
-export type TasksTab = 'board' | 'routines' | 'activity';
+export type TasksTab = 'board' | 'routines' | 'automations' | 'phone' | 'activity';
 type Tab = TasksTab;
-const TABS: Tab[] = ['board', 'routines', 'activity'];
+const TABS: Tab[] = ['board', 'routines', 'automations', 'phone', 'activity'];
 
-const KIND: Record<string, string> = { task: 'Task', routine: 'Routine', skill: 'Skill', memory: 'Memory', other: 'Agent' };
+const KIND: Record<string, string> = { task: 'Task', routine: 'Routine', automation: 'Automation', phone: 'Phone', skill: 'Skill', memory: 'Memory', other: 'Agent' };
 
 /** Background agents: what is running and waiting, against the VRAM-safe limit. */
 const AgentsButton: React.FC = () => {
@@ -87,6 +89,9 @@ export const TasksWorkspace: React.FC<{ settings: LotusSettings; ollamaUp: boole
   const SECTIONS: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'board', label: 'Board', icon: <SquareKanban className="w-4 h-4" /> },
     { id: 'routines', label: 'Routines', icon: <AlarmClock className="w-4 h-4" /> },
+    // 0.34: when this happens, do that; and messaging Lotus from your phone.
+    { id: 'automations', label: 'Automations', icon: <Workflow className="w-4 h-4" /> },
+    { id: 'phone', label: 'Phone', icon: <Smartphone className="w-4 h-4" /> },
     { id: 'activity', label: 'Activity', icon: <History className="w-4 h-4" /> },
   ];
   const navBtn = (on: boolean) => cx('w-full h-9 px-2.5 flex items-center gap-2.5 rounded-[8px] text-[13px] text-left', on ? 'bg-[var(--pressed)] font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]');
@@ -115,6 +120,8 @@ export const TasksWorkspace: React.FC<{ settings: LotusSettings; ollamaUp: boole
         </div>
       )}
       {tab === 'routines' && <RoutinesView list={routines} onShowRuns={(r) => showRuns(r.id, `“${r.name}”`)} />}
+      {tab === 'automations' && <AutomationsView />}
+      {tab === 'phone' && <PhoneView />}
       {tab === 'activity' && <ActivityView focus={focus} onClearFocus={() => setFocus(null)} />}
       </div>
     </div>
