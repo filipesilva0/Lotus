@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Archive, ArrowUpToLine, Brain, Clock, FileText, MessageSquare, Plus, Search, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { Archive, ArrowUpToLine, Brain, Clock, FileText, List, MessageSquare, Network, Plus, Search, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { MemoryMap } from './MemoryMap';
 import { useMemoryStore, memoryStore, queryWords, matchScore } from '../../memory/store';
 import { lastSeen, SHORT_TTL_DAYS, TIER_LABEL, tierOf } from '../../memory/layers';
 import { MEMORY_CHARS } from '../../memory/recall';
@@ -9,7 +10,7 @@ import { kv } from '../../lib/store';
 import { uid } from '../../lib/persist';
 import { count } from '../../lib/plural';
 import type { MemoryItem, MemoryTier } from '../../types/lotus';
-import { Banner, Btn, IconBtn, TextInput, cx } from '../common/ui';
+import { Banner, Btn, IconBtn, Segmented, TextInput, cx } from '../common/ui';
 import { offerUndo } from '../common/Alerts';
 
 const ICON: Record<MemoryTier, React.ReactNode> = {
@@ -48,6 +49,8 @@ export const MemoryPane: React.FC<{ folder?: string }> = ({ folder }) => {
   const [tier, setTier] = useState<MemoryTier>('long');
   const [q, setQ] = useState('');
   const [draft, setDraft] = useState('');
+  // 0.33: the list, or the map of what Lotus knows and how it connects.
+  const [view, setView] = useState<'list' | 'map'>('list');
   const titles = useMemo(chatTitles, [mem.memories]);
 
   const by = useMemo(() => {
@@ -90,8 +93,10 @@ export const MemoryPane: React.FC<{ folder?: string }> = ({ folder }) => {
             {m.kind === 'instruction' && <span>Rule</span>}
             {m.source === 'auto' ? <span className="inline-flex items-center gap-0.5"><Sparkles className="w-3 h-3" />learned</span> : <span>saved by you</span>}
             {t === 'chat' && searching && <span className="truncate max-w-[260px]">in “{titles.get(m.chatId ?? '') ?? 'a deleted chat'}”</span>}
+            {t !== 'chat' && m.fromChat && <span className="truncate max-w-[260px]">from “{titles.get(m.fromChat) ?? 'a deleted chat'}”</span>}
             <span>{m.uses ? `used ${count(m.uses, 'time')}, last ${ago(lastSeen(m))}` : `added ${ago(m.ts)}`}</span>
           </p>
+          {m.why && <p className="mt-0.5 text-[12px] text-[var(--color-text-muted)] italic">Why: {m.why}</p>}
         </div>
         <div className="flex gap-1 opacity-60 group-hover:opacity-100 group-focus-within:opacity-100">
           {t !== 'long' && <IconBtn label="Keep for good (move to long-term)" className="!w-7 !h-7" onClick={() => void memoryStore.moveTo([m.id], 'long')}><ArrowUpToLine className="w-3.5 h-3.5" /></IconBtn>}
@@ -133,11 +138,12 @@ export const MemoryPane: React.FC<{ folder?: string }> = ({ folder }) => {
         </div>
 
         <div className="flex gap-2 mt-4">
+          <Segmented label="Show as" value={view} onChange={(v) => setView(v)} options={[{ id: 'list', label: 'List', icon: <List className="w-3.5 h-3.5" /> }, { id: 'map', label: 'Map', icon: <Network className="w-3.5 h-3.5" /> }]} />
           <div className="relative flex-1">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" aria-hidden="true" />
             <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all memory" aria-label="Search all memory" className="!pl-8" />
           </div>
-          {tier !== 'chat' && !searching && (
+          {tier !== 'chat' && !searching && view === 'list' && (
             <form className="flex gap-2 flex-1" onSubmit={(e) => { e.preventDefault(); add(); }}>
               <TextInput value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={tier === 'long' ? 'Add a lasting fact or rule' : 'Add something going on now'} aria-label={`Add to ${LABEL[tier].toLowerCase()} memory`} />
               <Btn size="sm" type="submit" icon={<Plus className="w-3.5 h-3.5" />} disabled={!draft.trim()}>Add</Btn>
@@ -147,7 +153,12 @@ export const MemoryPane: React.FC<{ folder?: string }> = ({ folder }) => {
 
         {mem.error && <Banner tone="error" className="mt-3">{mem.error}</Banner>}
 
-        <section className="mt-3" aria-label={searching ? 'Search results' : `${LABEL[tier]} memory`}>
+        {view === 'map' && (
+          <MemoryMap memories={searching ? shown : mem.memories} chatTitle={(id) => titles.get(id)}
+            onSave={(m, text) => void memoryStore.putMemories([{ ...m, text, updated: Date.now(), source: 'user' }])} onForget={forget} />
+        )}
+
+        {view === 'list' && <section className="mt-3" aria-label={searching ? 'Search results' : `${LABEL[tier]} memory`}>
           {searching && <p className="px-3 pb-1 text-[12px] text-[var(--color-text-muted)]">{count(shown.length, 'match', 'matches')} across all three layers</p>}
           {!searching && tier === 'chat'
             ? chatGroups.map(([id, list]) => (
@@ -165,7 +176,7 @@ export const MemoryPane: React.FC<{ folder?: string }> = ({ folder }) => {
                     : 'No chat notes yet. Lotus keeps notes for a chat while you talk in it.'}
             </p>
           )}
-        </section>
+        </section>}
 
         <div className="mt-4 pt-3 border-t border-[var(--sep)] text-[12px] text-[var(--color-text-muted)] space-y-1">
           <p>

@@ -27,6 +27,10 @@ export interface ChatMessage {
   thinkingMs?: number;
   tools?: ChatToolCall[];
   sources?: ChatSource[];
+  /** 0.33 "Save this as a skill" on this reply. */
+  skillSaved?: { status: 'saving' | 'saved' | 'error'; id?: string; name?: string; error?: string };
+  /** 0.33: the web gave few results, or from one site only (shown under the sources). */
+  sourcesThin?: boolean;
   memoryEvent?: ChatMemoryEvent;
   /** Base64 images for vision models. Held in memory only (never persisted). */
   images?: string[];
@@ -140,6 +144,9 @@ export interface MemoryItem {
   chatId?: string;
   /** When a reply last recalled it. */
   lastUsed?: number;
+  /** 0.33: why Lotus remembered it ("You said you moved to Porto"), and the chat it was learned in. */
+  why?: string;
+  fromChat?: string;
 }
 export type MemoryTier = 'long' | 'short' | 'chat';
 

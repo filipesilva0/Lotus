@@ -14,6 +14,7 @@ import { findPersonality, personalityBlock } from '../chat/personalities';
 import { replyStyleBlock, replyStyleOf } from '../chat/replyStyle';
 import { contextItemFromText, contextPayload, detectMemory, estimateTokens, newSession, TEXT_EXT } from '../chat/helpers';
 import { readPage, searchWebFull, webContextBlock, WebResult } from '../chat/webSearch';
+import { sourceQuality } from '../chat/webCore';
 import { planSearch } from '../chat/searchPlan';
 import { STAGES, thinkingStream } from '../chat/thinking';
 import { thinkLevelOf, type ThinkLevel } from '../chat/thinkLevel';
@@ -24,7 +25,7 @@ import { loadMemory, memoryStore, useMemoryStore } from '../memory/store';
 import { buildRecall } from '../memory/recall';
 import { maybeTidy } from '../memory/tidy';
 import { feedbackEffect, feedbackNote, type Feedback } from '../chat/feedback';
-import { considerSkill, correction, isComplexExchange, positiveFeedback, recordUse, recordWin, reflect, refineSkill, shouldReflect } from '../memory/learn';
+import { considerSkill, correction, isComplexExchange, positiveFeedback, recordUse, recordWin, reflect, refineSkill, saveAsSkill, shouldReflect } from '../memory/learn';
 import type { ContextFile } from '../context/discover';
 import { CHOICES_INSTRUCTIONS } from '../chat/choices';
 import { installInstructions, type InstallTarget } from '../chat/install';
@@ -174,6 +175,8 @@ export function useChat(settings: LotusSettings) {
       if (!o.model) throw new Error('No model selected. Open Models to download one.');
       const sources: ChatSource[] = [];
       let sourceText = '';
+      // 0.33: set when the web gave fewer than 3 results or one site only (or nothing): the model says so.
+      let thinNote = '';
 
       // 1a. Optional academic source search (keywords go to the repositories).
       if (o.search && o.query) {
@@ -215,7 +218,10 @@ export function useChat(settings: LotusSettings) {
           try {
             const found = await searchWebFull(plan.query, { provider: s.webSearchProvider, searxngUrl: s.searxngUrl, limit: 6, signal: ctrl.signal });
             results = found.results.slice(0, 6);
-            toolDone(sid1, 'done', results.length ? `${results.length} result${results.length === 1 ? '' : 's'} · ${found.provider}` : `No results for “${plan.query}” · ${found.provider}`, !results.length);
+            const q = sourceQuality(results);
+            if (q.thin) thinNote = q.note;
+            toolDone(sid1, 'done', results.length ? `${results.length} result${results.length === 1 ? '' : 's'}${q.thin ? ' · few sources' : ''} · ${found.provider}` : `No results for “${plan.query}” · ${found.provider}`, !results.length);
+            if (!results.length) thinNote = '(Lotus) The web search found nothing for this. Say so, and answer only from what you know, saying it may be out of date.';
           } catch (e) {
             if (ctrl.signal.aborted) throw e;
             toolDone(sid1, 'error', (e as Error).message);
@@ -234,7 +240,8 @@ export function useChat(settings: LotusSettings) {
           sourceText += webContextBlock(results, pages, Math.floor(budget * 0.4)).replace(/^\[(\d+)\]/gm, (_m, n) => `[${Number(n) + first}]`);
         }
       }
-      if (sources.length) patchMsg(sid, aiId, { sources });
+      if (sources.length) patchMsg(sid, aiId, { sources, ...(thinNote ? { sourcesThin: true } : {}) });
+      if (thinNote) sourceText += `\n${thinNote}\n`;
 
       // 2. Build the request: system prompt, today's date, memory recall, project files, mounted files, sources.
       const proj = projectRef.current.sid === sid ? projectRef.current.files : [];
@@ -255,7 +262,7 @@ export function useChat(settings: LotusSettings) {
       system += pluginSystemBlock(o.query ?? '');
       system += recall.system;
       system += contextPayload(session0.context, o.force, Math.max(2000, budget - system.length - sourceText.length));
-      if (sourceText) {
+      if (sourceText.trim()) {
         system += `\n\nSources found for this question${o.web ? ' (web results are current as of today; prefer them over your training data for recent facts)' : ''}. Cite them inline as [1], [2]… only when you use them:\n${sourceText}`;
       }
       const ri = recall.info;
@@ -300,6 +307,8 @@ export function useChat(settings: LotusSettings) {
       if (s.agentTools !== false && agentAvailable()) {
         const toCall = (st: AgentStep): ChatToolCall => ({ id: st.id, label: st.label, status: st.status, detail: st.status === 'waiting' ? undefined : st.detail, tool: st.tool, runId: st.runId, ask: st.status === 'waiting' ? st.ask : undefined, always: st.status === 'waiting' ? st.always : undefined, media: st.media, ...(st.data?.empty === true ? { empty: true } : {}), ...(Array.isArray(st.data?.plan) ? { plan: (st.data!.plan as unknown[]).map(String) } : {}), ...(st.status === 'waiting' && st.data?.planAsk ? { planAsk: true } : {}) });
         setRaw({ request: { agent: true, model: o.model, messages: turns.length, web: !!o.web, memory: memOn }, response: null, at: Date.now() });
+        const agentSources: ChatSource[] = [];
+        let agentThin = false;
         const done = await runAgent({
           model: o.model, prompt: o.query ?? '', chatId: sid,
           messages: turns.map((t) => ({ role: t.role as 'system' | 'user' | 'assistant', content: t.content, images: t.images })),
@@ -313,6 +322,13 @@ export function useChat(settings: LotusSettings) {
             if (!tStart) tStart = performance.now();
             thinking += e.text; patchMsg(sid, aiId, { thinking, thinkingMs: Math.round(performance.now() - tStart) });
           } else if (e.kind === 'step') {
+            // 0.33: pages the agent really read (then search results) become the reply's numbered sources.
+            if (e.step.status === 'done' && (e.step.tool === 'web.read' || e.step.tool === 'web.search' || e.step.tool === 'browser.open')) {
+              const add = (title: unknown, url: unknown) => { const u = String(url ?? ''); if (/^https?:\/\//.test(u) && !agentSources.some((x) => x.url === u) && agentSources.length < 8) agentSources.push({ n: agentSources.length + 1, title: String(title || u), url: u, repo: 'web' }); };
+              if (e.step.tool !== 'web.search') add(e.step.data?.title, e.step.data?.url);
+              else { for (const r of (Array.isArray(e.step.data?.results) ? e.step.data!.results : []) as { title?: string; url?: string }[]) add(r.title, r.url); if (e.step.data?.thin) agentThin = true; }
+              if (!sources.length) patchMsg(sid, aiId, { sources: [...agentSources], ...(agentThin && agentSources.length < 3 ? { sourcesThin: true } : {}) });
+            }
             const k = tools.findIndex((t) => t.id === e.step.id);
             if (k < 0) tools.push(toCall(e.step)); else tools[k] = toCall(e.step);
             patchMsg(sid, aiId, { tools: [...tools] });
@@ -445,7 +461,7 @@ export function useChat(settings: LotusSettings) {
     // Explicit memory / standing-instruction requests (only while memory is on, never in incognito).
     const hit = memoryOnFor(s) ? detectMemory(text) : null;
     if (hit) {
-      const item: MemoryItem = { id: uid('mem'), text: hit.text, kind: hit.kind, ts: stamp, updated: stamp, source: 'user', uses: 0 };
+      const item: MemoryItem = { id: uid('mem'), text: hit.text, kind: hit.kind, ts: stamp, updated: stamp, source: 'user', uses: 0, why: 'You asked Lotus to remember this', fromChat: sid };
       void memoryStore.putMemories([item]);
       ai.memoryEvent = { kind: hit.kind, text: hit.text, itemId: item.id, status: 'saved' };
     }
@@ -716,6 +732,20 @@ export function useChat(settings: LotusSettings) {
     }
   }, [patchMsg]);
 
+  /** 0.33 "Save this as a skill": a skill from the chat up to this reply and the steps the agent took. */
+  const saveSkill = useCallback(async (msgId: string) => {
+    const s = ref.current.find((x) => x.messages.some((m) => m.id === msgId));
+    const i = s ? s.messages.findIndex((m) => m.id === msgId) : -1;
+    if (!s || i < 0) return;
+    const m = s.messages[i];
+    patchMsg(s.id, msgId, { skillSaved: { status: 'saving' } });
+    const steps = (m.tools ?? []).filter((t) => t.status === 'done').map((t) => `${t.tool ?? t.label}: ${t.detail ?? t.label}`);
+    try {
+      const r = await saveAsSkill(s.messages.slice(0, i + 1).map((x) => ({ role: x.role, content: x.content })), steps);
+      patchMsg(s.id, msgId, { skillSaved: 'error' in r ? { status: 'error', error: r.error } : { status: 'saved', id: r.id, name: r.name } });
+    } catch (e) { patchMsg(s.id, msgId, { skillSaved: { status: 'error', error: (e as Error).message } }); }
+  }, [patchMsg]);
+
   const setMemory = useCallback((list: MemoryItem[] | ((p: MemoryItem[]) => MemoryItem[])) => {
     const next = typeof list === 'function' ? list(memoryStore.get().memories) : list;
     void memoryStore.setMemories(next);
@@ -770,7 +800,7 @@ export function useChat(settings: LotusSettings) {
 
   return {
     sessions, active, activeId: active?.id ?? '', setActiveId, folders, setFolders, memory, setMemory, isStreaming, raw,
-    send, sendCompare, keepCompared, newSplit, sendSplit, splitToChat, answerPoll, decideInstall, decideImage, decideAgentStep, stop, regenerate, editMessage, switchTo, rewindTo, cancelRewind, branchChat, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
+    send, sendCompare, keepCompared, newSplit, sendSplit, splitToChat, answerPoll, decideInstall, decideImage, decideAgentStep, saveSkill, stop, regenerate, editMessage, switchTo, rewindTo, cancelRewind, branchChat, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
     patchSession, addContext, patchContext, estimateTokens, toggleMemory, setProjectContext,
   };
 }

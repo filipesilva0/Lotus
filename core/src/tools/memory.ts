@@ -18,6 +18,7 @@ export const memorySave: Tool = {
     text: { type: 'string', description: 'The fact or instruction, as one short sentence.' },
     kind: { type: 'string', description: '"memory" for a fact (default), "instruction" for how the user wants you to behave.', enum: ['memory', 'instruction'] },
     layer: { type: 'string', description: 'Where it goes: "long" (default), "short" or "chat".', enum: ['long', 'short', 'chat'] },
+    why: { type: 'string', description: 'Why you are remembering it, in a few words the user will see ("You said you moved to Porto").' },
   }, required: ['text'] },
   describe: (a) => `Remember “${String(a.text).slice(0, 100)}”`,
   async run(a, ctx) {
@@ -30,7 +31,7 @@ export const memorySave: Tool = {
     if (dup) return { ok: true, text: `Already remembered: “${dup.text}”.`, summary: `Already remembered “${text.slice(0, 60)}”`, data: { memoryId: dup.id } };
     const now = Date.now();
     const id = `mem-${now.toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-    putMemories(ctx.db, [{ id, kind: a.kind === 'instruction' ? 'instruction' : 'memory', text, source: 'agent', uses: 0, ts: now, updated: now, tier, chatId: tier === 'chat' ? ctx.chatId : null }]);
+    putMemories(ctx.db, [{ id, kind: a.kind === 'instruction' ? 'instruction' : 'memory', text, source: 'agent', uses: 0, ts: now, updated: now, tier, chatId: tier === 'chat' ? ctx.chatId : null, why: String(a.why ?? '').trim().slice(0, 200) || null, fromChat: ctx.chatId ?? null }]);
     return { ok: true, text: `Saved to ${TIER_NAME[tier].toLowerCase()} memory: “${text}”.`, summary: `Remembered “${text.slice(0, 60)}”`, data: { memoryId: id } };
   },
 };

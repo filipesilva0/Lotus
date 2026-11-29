@@ -98,6 +98,8 @@ const ContextTab: React.FC<Pick<Props, 'session' | 'memory' | 'onMemory' | 'onCo
   // 0.22: other chats' notes are not this chat's business.
   const mine = memory.filter((m) => tierOf(m) !== 'chat' || m.chatId === session.id);
   const shown = filter ? mine.filter((m) => m.text.toLowerCase().includes(filter.toLowerCase())) : mine;
+  // 0.33: what this chat taught Lotus (any layer), newest first.
+  const fromHere = memory.filter((m) => m.fromChat === session.id || (tierOf(m) === 'chat' && m.chatId === session.id)).sort((a, b) => (b.updated ?? b.ts) - (a.updated ?? a.ts));
   const pickFolder = async () => {
     const { isTauri } = await import('../../lib/http');
     if (!isTauri) return;
@@ -169,6 +171,19 @@ const ContextTab: React.FC<Pick<Props, 'session' | 'memory' | 'onMemory' | 'onCo
         </div>
         {items.length > 0 && <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">About {toks.toLocaleString()} tokens of the {settings.contextWindow.toLocaleString()}-token window.</p>}
       </Section>
+      {fromHere.length > 0 && (
+        <Section title="Remembered from this chat" hint="What Lotus kept from this conversation, and why. Forget anything that is wrong.">
+          <ul className="space-y-1.5">
+            {fromHere.map((m) => (
+              <li key={m.id} className="flex items-start gap-2 text-[13px]">
+                <span className="px-1.5 rounded-[4px] bg-[var(--hover)] text-[12px] font-semibold mt-0.5 shrink-0">{m.kind === 'instruction' ? 'Rule' : TIER_LABEL[tierOf(m)]}</span>
+                <span className="flex-1">{m.text}{m.why && <span className="block text-[12px] text-[var(--color-text-muted)] italic">Why: {m.why}</span>}</span>
+                <IconBtn label="Forget" className="!w-6 !h-6" onClick={() => { const before = memory; onMemory(memory.filter((x) => x.id !== m.id)); offerUndo('Memory forgotten', () => onMemory(before), () => undefined); }}><Trash2 className="w-3.5 h-3.5" /></IconBtn>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <Section title="Memory & instructions" hint={memOn
         ? 'Lotus saves what you ask it to (“remember …”, “from now on …”) and learns as you talk: lasting facts go to long-term memory, current plans to short-term, and notes about this chat stay with this chat. Only what fits each message is sent. Learned items are marked; remove anything that is wrong.'
         : session.incognito ? 'Incognito: this chat reads no memories and creates none.' : 'Memory is off for this chat (header button): nothing is recalled or learned until you turn it back on.'}>
