@@ -63,9 +63,11 @@ export const automations = {
 };
 
 export const phone = {
-  async set(p: { telegram?: { on?: boolean; token?: string }; discord?: { on?: boolean; token?: string }; mode?: 'chat' | 'tools' }) {
+  async set(p: { telegram?: { on?: boolean; token?: string }; discord?: { on?: boolean; token?: string }; mode?: 'chat' | 'tools'; model?: string; guests?: boolean }) {
     try { set({ phone: await rpc<PhoneStatus>('phone_set', p) }); return null; } catch (e) { return (e as Error).message; }
   },
+  /** 0.35.1: the chat models the bots can use, and the Chat model. */
+  async models(): Promise<{ models: string[]; chat: string }> { try { return await rpc<{ models: string[]; chat: string }>('phone_models'); } catch { return { models: [], chat: '' }; } },
   async unpair(app: PhoneApp) { try { set({ phone: await rpc<PhoneStatus>('phone_unpair', { app }) }); } catch { /* shown on the next status */ } },
   async test(): Promise<string | null> {
     try { const r = await rpc<{ error?: string }>('phone_test'); return r?.error ?? null; } catch (e) { return (e as Error).message; }

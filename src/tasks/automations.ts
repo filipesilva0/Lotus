@@ -225,8 +225,15 @@ export function fromIdea(idea: AutomationIdea): Omit<Automation, 'id' | 'created
 // ── Phone (Telegram and Discord bots) ──────────────────────────────────────
 
 export type PhoneApp = 'telegram' | 'discord';
-export interface PhoneLink { on: boolean; hasToken: boolean; paired: boolean; who?: string; error?: string; state: 'off' | 'connecting' | 'waiting' | 'ready' | 'error' | 'paused' }
-export interface PhoneStatus { telegram: PhoneLink; discord: PhoneLink; code: string; mode: 'chat' | 'tools' }
+export interface PhoneLink {
+  on: boolean; hasToken: boolean; paired: boolean; who?: string; error?: string; state: 'off' | 'connecting' | 'waiting' | 'ready' | 'error' | 'paused';
+  /** 0.35.1: the owner's own account number (Telegram user ID, Discord user ID): the only one Lotus answers. */
+  ownerId?: string;
+  /** 0.35.1: messages from other people that Lotus ignored since it started. */
+  blocked?: number;
+}
+/** model: the chat model the bots use ('' = the same one as Chat). guests: also chat with other people (nothing private). */
+export interface PhoneStatus { telegram: PhoneLink; discord: PhoneLink; code: string; mode: 'chat' | 'tools'; model: string; guests: boolean }
 
 /** A phone message cut into pieces the app accepts (Telegram 4096 characters, Discord 2000). */
 export function splitMessage(text: string, max: number): string[] {

@@ -148,7 +148,8 @@ export class LocalApi {
   }
 
   /** The chat models other apps can name: Lotus's own downloads, or what the chosen engine lists. */
-  private async models(): Promise<{ id: string; bytes: number }[]> {
+  /** The chat models Lotus can use right now (0.35.1: public, for the phone bots' /model). */
+  async models(): Promise<{ id: string; bytes: number }[]> {
     const up = chatUpstream(this.o.db);
     if (up.builtin) return (this.o.builtins?.installed() ?? []).filter((m) => m.kind === 'chat').map((m) => ({ id: m.id, bytes: m.bytes }));
     const r = await (this.o.fetch ?? fetch)(`${up.url}/v1/models`, { headers: up.auth ? { authorization: up.auth } : {} });

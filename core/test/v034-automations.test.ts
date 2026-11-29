@@ -340,7 +340,7 @@ describe('the phone: Telegram', () => {
     stops.push(() => phone.stop());
     const note = s.auto.save({ ...fromIdea(IDEAS.find((i) => i.id === 'phone-note')!), steps: [{ id: '', kind: 'make_file', format: 'md', name: 'Phone note' }] });
     if ('error' in note) throw new Error(note.error);
-    phone.set({ telegram: { on: true, token: 'good-token' } });
+    phone.set({ guests: false, telegram: { on: true, token: 'good-token' } }); // 0.35.1: owner only, as in 0.34
     const code = phone.status().code;
     expect(code).toMatch(/^\d{6}$/);
     tg.msg('hello?');
@@ -363,7 +363,7 @@ describe('the phone: Telegram', () => {
     tg.msg('', 42, { text: undefined, voice: { file_id: 'v1' } });
     await waitFor(() => tg.texts().filter((t) => t === 'Lisbon.').length >= 2, 'voice note answered');
     expect(tg.texts().some((t) => t.includes('what is the capital of Portugal'))).toBe(true);
-    expect(tg.sent.every((x) => x.body.chat_id === 42)).toBe(true);
+    expect(tg.sent.filter((x) => x.body.chat_id !== undefined).every((x) => x.body.chat_id === 42)).toBe(true);
     // Sending from an automation step.
     expect(await phone.send('## Done\n- **one**')).toBeNull();
     expect(tg.texts().at(-1)).toBe('Done\n• one');
@@ -418,7 +418,7 @@ describe('the phone: Discord', () => {
     const s = setup({ reply: () => 'Hi from Lotus.' });
     const phone = new PhoneService({ db: s.db, studio: s.studio, board: s.board, automations: s.auto, broadcast: () => undefined, fetch, discordApi: `http://127.0.0.1:${server.port}/api` });
     stops.push(() => phone.stop());
-    phone.set({ discord: { on: true, token: 'dc-token' } });
+    phone.set({ guests: false, discord: { on: true, token: 'dc-token' } });
     await waitFor(() => phone.status().discord.state === 'waiting', 'gateway ready');
     expect(identified!.token).toBe('dc-token');
     const dm = (content: string, author = 'u1', guild?: string) => sock!.send(JSON.stringify({ op: 0, s: 2, t: 'MESSAGE_CREATE', d: { id: 'x', channel_id: 'c1', content, author: { id: author, username: 'filipe' }, ...(guild ? { guild_id: guild } : {}) } }));
