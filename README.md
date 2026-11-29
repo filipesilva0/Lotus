@@ -56,6 +56,7 @@ Chat, Work, Images, Voice, Tasks and Assistant sit down the left side of the win
 
 Streaming conversations with any local model, with images, documents and whole folders as context.
 
+- **Agents that do more** (0.33): press **Run** under code in a chat and it runs in a **locked box** that shows everything it made, changed or was refused; chat with **big PDFs and whole folders**, with answers that name the **page**; ask for something **at 6 pm** and it happens once; let Lotus **commit and open pull requests**; **save a good answer as a skill**; add **tool servers** from a catalogue in one click; read sites that block bots through Lotus's own browser, and see when the sources are thin; see **what Lotus remembered and why**, per chat or as a **map**. Nothing needs a big graphics card.
 - **Tools.** Ask in plain words and Lotus does it: read and save files in folders you allow, add tasks, routines and to-do lists, search the web, remember things. Each step shows in the reply with its real result, and a reply that claims something no step did is marked as such. Choose what needs asking in Settings → Tools.
 - **Images from a chat.** Ask for a picture and Lotus suggests a prompt and settings for one of your image models; press *Yes, Create It* and it is made on the Images page.
 - **Attachments.** Paste or drop any number of files: images, PDFs, Word, Excel, PowerPoint, OpenDocument, EPUB, RTF, HTML and text. Everything is read on your computer.
