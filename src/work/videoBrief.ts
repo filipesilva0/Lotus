@@ -1,7 +1,7 @@
 // The Video page (0.21) turns its form into a request for Work mode, which runs the video tools.
 // Pure (tested in core/test/video.test.ts): the words sent are exactly what the form says.
 
-export type VideoMode = 'narrate' | 'pictures' | 'idea';
+export type VideoMode = 'narrate' | 'pictures' | 'idea' | 'animate';
 export type VideoShape = '16:9' | '9:16' | '1:1';
 
 export interface VideoBrief {
@@ -23,6 +23,14 @@ export interface VideoBrief {
    * each picture to life (only offered on cards whose model can).
    */
   footage?: 'stills' | 'ai';
+  /** (0.35) AI footage: a picture (file name in the job) of a person or mascot to keep the same in every shot, and who it is. */
+  character?: string;
+  who?: string;
+  /** (0.35) AI footage: a quick draft first, or the full quality. */
+  quality?: 'draft' | 'final';
+  /** (0.35) Bringing a picture to life: loop smoothly, and also save a GIF. */
+  loop?: boolean;
+  gif?: boolean;
 }
 
 const voiceStep = (v: VideoBrief['voice']) => (v ? `Use the voice ${v.id} (${v.name}); I chose it.` : 'Call voice.list and pick the best voice for this (language first, then tone); tell me which one and why.');
@@ -40,10 +48,20 @@ export function videoRequest(b: VideoBrief): string {
       'Tell me the file name and what the voice says when.',
     ].join('\n');
   }
+  if (b.mode === 'animate') {
+    const opts = [`aspect "${b.shape}"`, b.loop ? 'loop true' : '', b.gif ? 'gif true' : '', b.quality === 'draft' ? 'quality "draft"' : '', b.seconds ? `seconds ${b.seconds}` : ''].filter(Boolean).join(', ');
+    return [
+      `Bring my picture ${list} to life.${about ? ` How it should move: ${about}` : ''}`,
+      `Call video.animate once with the picture, the motion${about ? '' : ' (pick a gentle motion that suits the picture: look at it with video.inspect first)'}, ${opts}.`,
+      'Tell me the file name and whether it used real AI motion or a slow zoom (and why).',
+    ].join('\n');
+  }
   const secs = b.seconds ?? 30;
   const lines = Math.max(3, Math.round(secs / 5));
   const ai = b.footage === 'ai';
-  const film = (from: string) => `For each line, call video.generate once with one shot that shows it (${from}subject, action, place, camera move, light), seconds about that line's length from the voiceover, the same style words every time, aspect "${b.shape}" and filename shot1.mp4, shot2.mp4 and so on. This is slow (minutes per clip): tell me before you start how long it will take. If video.generate says this computer can't, use pictures with slow moves instead and tell me why.`;
+  const keep = b.character ? ` Keep the same character in every shot: pass character ["${b.character}"]${b.who?.trim() ? ` and who "${b.who.trim()}"` : ''} on every call, and write each shot about them.` : '';
+  const draft = b.quality === 'draft' ? ' Make it as a quick draft first (quality "draft" on every call) and tell me the seeds, so I can ask for the final later.' : '';
+  const film = (from: string) => `For each line, call video.generate once with one shot that shows it (${from}subject, action, place, camera move, light), seconds about that line's length from the voiceover, the same style words every time, aspect "${b.shape}" and filename shot1.mp4, shot2.mp4 and so on.${keep}${draft} This is slow (minutes per clip): tell me before you start how long it will take. If video.generate says this computer can't, use pictures with slow moves instead and tell me why.`;
   const pics = b.mode === 'pictures'
     ? ai
       ? `Look at each of my pictures ${list} with video.inspect, then bring them to life in order. ${film('picture set to that picture; ')}`

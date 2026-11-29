@@ -8,7 +8,7 @@
 import type { Aspect, CaptionStyle, Fit, Project } from './project';
 
 export type RecipeStep = 'captions' | 'tighten' | 'highlights' | 'shorts';
-export type AiMode = 'narrate' | 'pictures' | 'idea' | 'film';
+export type AiMode = 'narrate' | 'pictures' | 'idea' | 'film' | 'animate';
 
 export interface Preset {
   id: string;
@@ -38,7 +38,8 @@ export const PRESETS: Preset[] = [
   { id: 'narrate', kind: 'ai', ai: 'narrate', command: '/narrate', title: 'Narrate my video', detail: 'Lotus watches your video, writes a voiceover that fits what happens, and records it.' },
   { id: 'pictures', kind: 'ai', ai: 'pictures', command: '/video', title: 'Video from my pictures', detail: 'Your pictures become moving scenes with a voiceover that tells the story.' },
   { id: 'idea', kind: 'ai', ai: 'idea', command: '/video', title: 'Video from an idea', detail: 'Lotus writes the script, makes a picture for each line, records the voice and puts it together.' },
-  { id: 'film', kind: 'ai', ai: 'film', command: '/film', title: 'Film it with AI', detail: 'New moving footage made by AI on your graphics card. Slow (minutes per second), but real motion.' },
+  { id: 'film', kind: 'ai', ai: 'film', command: '/film', title: 'Film it with AI', detail: 'New moving footage made by AI on your graphics card, with the same character in every shot if you like. Slow (minutes per second), but real motion.' },
+  { id: 'animate', kind: 'ai', ai: 'animate', command: '/animate', title: 'Bring a picture to life', detail: 'Pick a picture and say what should move. You get a short clip, or a smooth loop and a GIF.' },
 ];
 
 /** A recipe's look applied to a project (steps are run by the page). */

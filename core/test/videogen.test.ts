@@ -34,9 +34,9 @@ const NO_GPU = { gpu: 'none', vramGb: 0, unified: false, ramGb: 16 };
 // ── 1. Which size ──────────────────────────────────────────────────────────
 
 describe('picking the video model for the computer', () => {
-  test('8 GB → Wan 2.1 1.3B, 12 GB → Wan 2.2 5B, 24 GB with 64 GB RAM → A14B', () => {
-    expect(videoFamilyFor(RTX4060)).toBe('wan21-1.3b');
-    expect(videoFamilyFor({ ...RTX4060, vramGb: 6 })).toBe('wan21-1.3b');
+  test('8 GB → Wan 2.1 VACE 1.3B (0.35), 12 GB → Wan 2.2 5B, 24 GB with 64 GB RAM → A14B', () => {
+    expect(videoFamilyFor(RTX4060)).toBe('wan21-vace-1.3b');
+    expect(videoFamilyFor({ ...RTX4060, vramGb: 6 })).toBe('wan21-vace-1.3b');
     expect(videoFamilyFor(RTX3060)).toBe('wan22-5b');
     expect(videoFamilyFor({ ...RTX3060, vramGb: 16 })).toBe('wan22-5b');
     expect(videoFamilyFor(RTX4090)).toBe('wan22-a14b');
@@ -56,7 +56,7 @@ describe('picking the video model for the computer', () => {
   test('Macs count three quarters of their shared memory and need no separate RAM check', () => {
     expect(usableVram({ gpu: 'apple', vramGb: 16, unified: true, ramGb: 16 })).toBe(12);
     expect(videoFamilyFor({ gpu: 'apple', vramGb: 16, unified: true, ramGb: 16 })).toBe('wan22-5b');
-    expect(videoFamilyFor({ gpu: 'apple', vramGb: 8, unified: true, ramGb: 8 })).toBe('wan21-1.3b');
+    expect(videoFamilyFor({ gpu: 'apple', vramGb: 8, unified: true, ramGb: 8 })).toBe('wan21-vace-1.3b');
   });
 
   test('of the installed models, the biggest that fits; one too big for the card is skipped', () => {
@@ -68,7 +68,7 @@ describe('picking the video model for the computer', () => {
   });
 
   test('the catalog has one Wan per size, all Apache-2.0, sharing one text encoder, and fit badges match', () => {
-    expect(VIDEO_MODELS.map((e) => e.video!.family).sort()).toEqual(['wan21-1.3b', 'wan22-5b', 'wan22-a14b']);
+    expect(VIDEO_MODELS.map((e) => e.video!.family).sort()).toEqual(['wan21-1.3b', 'wan21-vace-1.3b', 'wan22-5b', 'wan22-a14b']);
     for (const e of VIDEO_MODELS) {
       expect(e.kind).toBe('video');
       expect(licenceUse(e.licence)).toBe('open');
@@ -307,9 +307,9 @@ describe.skipIf(process.platform === 'win32' || !FFMPEG)('video.generate', () =>
     const empty = engine();
     rmSync(join(empty.studio, 'Models', 'models.json'));
     const none2 = await videoGenerate.run({ shots: ['x'] }, ctxFor(new Builtins({ studio: empty.studio, broadcast: () => undefined, kvGet: () => null, kvSet: () => undefined, machine: async () => ({ os: 'linux', arch: 'x64', gpuName: 'RTX', ...RTX4060 }) as never, systemTool: (n) => (n === 'ffmpeg' ? FFMPEG : FFPROBE) })));
-    expect(none2.text).toMatch(/No AI video model is downloaded yet\. The one for this computer is Wan 2\.1 1\.3B \(video\) \(7\.2 GB download\)/);
+    expect(none2.text).toMatch(/No AI video model is downloaded yet\. The one for this computer is Wan 2\.1 VACE 1\.3B \(video\) \(8\.7 GB download\)/);
 
-    expect(noVideoModel([{ family: 'wan22-a14b', title: 'Wan 2.2 A14B (video)' }], RTX4060)).toMatch(/^Wan 2\.2 A14B \(video\) is too big for this computer\. The one for this computer is Wan 2\.1 1\.3B/);
+    expect(noVideoModel([{ family: 'wan22-a14b', title: 'Wan 2.2 A14B (video)' }], RTX4060)).toMatch(/^Wan 2\.2 A14B \(video\) is too big for this computer\. The one for this computer is Wan 2\.1 VACE 1\.3B/);
 
     const fail = await videoGenerate.run({ shots: ['x'] }, ctxFor(engine({ FAKE_BUDGET: '10' }).b));
     expect(fail.ok).toBe(false);

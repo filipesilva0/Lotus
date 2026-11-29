@@ -7,6 +7,7 @@ import { Film, Image as ImageIcon } from 'lucide-react';
 import { previewUrl } from '../../video/editorApi';
 import { clipAt, clipSeconds, clipStarts, cueAt, totalSeconds, type Media, type Project } from '../../video/project';
 import { cx } from '../common/ui';
+import { captionLift, platformById } from '../../video/platforms';
 
 /** A playable URL for a project file (null while it loads or when it can't). */
 export function usePreview(projectId: string, file: string | undefined, nonce = 0): string | null {
@@ -115,7 +116,8 @@ export const Preview: React.FC<{
         ) : (
           <video key={clip.file} ref={video} src={url ?? undefined} muted={false} playsInline preload="auto" className={cx('absolute inset-0 w-full h-full', fit)} aria-label={clip.file} />
         )}
-        {cue && <Caption text={cue.text} look={project.captionStyle} tall={tall} />}
+        {cue && <Caption text={cue.text} look={project.captionStyle} tall={tall} platform={project.platform} />}
+        {project.guides !== false && <SafeArea platform={project.platform} />}
         {voiceUrl && <audio ref={voice} src={voiceUrl} preload="auto" />}
         {musicUrl && <audio ref={music} src={musicUrl} preload="auto" loop />}
         {clip && !m?.proxy && m?.kind === 'video' && <span className="absolute top-2 left-2 text-[10px] px-1.5 py-0.5 rounded bg-black/60 text-white/80">Making the preview copy…</span>}
@@ -125,19 +127,43 @@ export const Preview: React.FC<{
 };
 
 /** The caption as the export draws it (a close match of the libass looks in core/src/video/edit.ts). */
-const Caption: React.FC<{ text: string; look: Project['captionStyle']; tall: boolean }> = ({ text, look, tall }) => {
+const Caption: React.FC<{ text: string; look: Project['captionStyle']; tall: boolean; platform?: string }> = ({ text, look, tall, platform }) => {
+  const lifted = !!platformById(platform).safe && look !== 'big';
   const words = text.split(/\s+/).filter(Boolean);
   const per = look === 'bold' ? 4 : look === 'big' ? 2 : 99;
   const shown = words.slice(0, per).join(' ');
   const stroke = '0 0 2px #000, 0 0 2px #000, 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000';
   return (
-    <div className={cx('absolute inset-x-0 flex justify-center px-[6%] pointer-events-none', look === 'big' ? 'top-1/2 -translate-y-1/2' : look === 'bold' ? (tall ? 'bottom-[24%]' : 'bottom-[10%]') : 'bottom-[6%]')}>
+    <div className={cx('absolute inset-x-0 flex justify-center px-[6%] pointer-events-none', lifted ? '' : look === 'big' ? 'top-1/2 -translate-y-1/2' : look === 'bold' ? (tall ? 'bottom-[24%]' : 'bottom-[10%]') : 'bottom-[6%]')}
+      style={lifted ? { bottom: `${captionLift(look, tall, platform) * 100}%` } : undefined}>
       <span className={cx('text-center leading-tight font-[Arial,sans-serif]',
         look === 'clean' && 'text-white font-medium',
         look === 'bold' && 'text-[#FFE500] font-extrabold',
         look === 'boxed' && 'text-white bg-black/55 px-2 py-0.5 rounded-[3px]',
         look === 'big' && 'text-white font-extrabold uppercase')}
         style={{ fontSize: `${look === 'big' ? 9 : look === 'bold' ? 5 : 4.3}cqh`, textShadow: look === 'boxed' ? undefined : stroke }}>{shown}</span>
+    </div>
+  );
+};
+
+/**
+ * (0.35) The platform's safe area: the parts the app covers with its buttons, names and caption are
+ * shaded, so words and faces can be kept out of them. Only shown in the preview, never exported.
+ */
+const SafeArea: React.FC<{ platform?: string }> = ({ platform }) => {
+  const pf = platformById(platform);
+  if (!pf.safe) return null;
+  const s = pf.safe;
+  const pc = (n: number) => `${n * 100}%`;
+  const shade = 'absolute bg-[repeating-linear-gradient(135deg,rgba(255,255,255,0.10)_0_6px,transparent_6px_12px)]';
+  return (
+    <div className="absolute inset-0 pointer-events-none" aria-label={`${pf.label} safe area`} role="img">
+      <div className={shade} style={{ left: 0, right: 0, top: 0, height: pc(s.top) }} />
+      <div className={shade} style={{ left: 0, right: 0, bottom: 0, height: pc(s.bottom) }} />
+      <div className={shade} style={{ right: 0, top: pc(s.top), bottom: pc(s.bottom), width: pc(s.right) }} />
+      <div className={shade} style={{ left: 0, top: pc(s.top), bottom: pc(s.bottom), width: pc(s.left) }} />
+      <div className="absolute border border-dashed border-white/60 rounded-[4px]" style={{ left: pc(s.left), right: pc(s.right), top: pc(s.top), bottom: pc(s.bottom) }} />
+      <span className="absolute left-1.5 bottom-1 text-[9px] px-1 rounded bg-black/60 text-white/85">{pf.label}: keep words inside the dashed box</span>
     </div>
   );
 };

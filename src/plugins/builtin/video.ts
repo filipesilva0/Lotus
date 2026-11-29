@@ -12,7 +12,7 @@ import type { BuiltinPluginDef } from './types';
 export const VIDEO: BuiltinPluginDef = {
   id: 'builtin-video',
   name: 'Video',
-  version: '1.2.0',
+  version: '1.3.0',
   description: 'Make and edit videos: narrated videos, captions, Shorts from a long video, an automatic first cut, voiceovers with your voices. Its makers are also presets on the Video page.',
   author: 'Lotus',
   defaultOn: true,
@@ -21,6 +21,7 @@ export const VIDEO: BuiltinPluginDef = {
   commands: [
     { name: 'video', description: 'Make a narrated video', prompt: 'Make a short narrated video. Follow the narrated-video skill: plan, script, pick a voice, record the voiceover, make the pictures or use mine, and put it together with video.make. What it is about:\n\n{{input}}' },
     { name: 'film', description: 'Film new footage with AI', prompt: 'Film new footage with AI for this. Follow the film-with-ai skill: plan short shots, say how long it will take, then video.generate. What it should show:\n\n{{input}}' },
+    { name: 'animate', description: 'Bring a picture to life', prompt: 'Bring my picture to life with video.animate. Follow the film-with-ai skill (picture to life). The picture and how it should move:\n\n{{input}}' },
     { name: 'captions', description: 'Add captions to a video', prompt: 'Add captions to my video. Follow the captions-for-a-video skill. The video and the look I want:\n\n{{input}}' },
     { name: 'shorts', description: 'Cut a long video into Shorts', prompt: 'Cut my long video into Shorts. Follow the shorts-from-a-long-video skill. The video and what I want:\n\n{{input}}' },
     { name: 'autoedit', description: 'Edit my footage into one video', prompt: 'Edit my footage into one video. Follow the auto-edit-footage skill. The files and what I want:\n\n{{input}}' },
@@ -58,6 +59,11 @@ export const VIDEO: BuiltinPluginDef = {
 4. Tell the user how long it will take, then call video.generate once per line with that shot, seconds about the line's length, the aspect, and filename shot1.mp4, shot2.mp4…
 5. video.make with the shot files as scenes, voiceover "voiceover.wav" and the aspect.
 6. If video.generate says this computer can't film (no graphics card, too little memory, no model), do what it says: pictures with slow moves, and tell the user why in one sentence.
+
+## More
+- Draft first for long jobs: quality "draft" is about 4× faster. For the final, same shots, quality "final" and the draft's seed.
+- One picture to life: video.animate with the picture and only what moves. loop true for a smooth loop, gif true for a GIF.
+- Same character: pass character (1–3 clear pictures) and who ("the fox mascot") on every call. Only people who agreed; never show someone doing what they didn't.
 
 ## Rules
 - Never film real, named people or anything the user hasn't the right to show.
