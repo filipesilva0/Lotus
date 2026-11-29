@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fmtDuration } from '../../services/voicebox';
-import { AudioLines, BookOpen, Phone, Boxes, Copy, FileAudio, FileText, Film, Mic, Mic2, Plus, Search, SlidersHorizontal, Star, Trash2, Upload, Volume2, ListPlus, ChevronDown } from 'lucide-react';
+import { AudioLines, BookOpen, BookAudio, Users, Phone, Boxes, Copy, FileAudio, FileText, Film, Mic, Mic2, Plus, Search, SlidersHorizontal, Star, Trash2, Upload, Volume2, ListPlus, ChevronDown } from 'lucide-react';
 import { Banner, Btn, Empty, IconBtn, Select, cx } from '../common/ui';
 import { InspectorPane, KV, MenuItem, Popover, Section, SidebarPane, SliderField, groupByDate } from '../common/Pane';
 import { PickerButton, PromptDock, PromptRow, PromptShell, PromptText, SendButton, TrayButton, TrayNote, VramMeter } from '../common/PromptBox';
@@ -11,11 +11,16 @@ import { VoicesView } from './studio/VoicesView';
 import { StoriesView, newStory } from './studio/StoriesView';
 import { SttEmpty, SttProgress, TranscriptCard } from './studio/SttView';
 import { CallView, PastCall } from './studio/CallView';
+import { BookView, NewBook, useBookQueue } from './studio/BooksView';
+import { DeliveryButton, DeliveryPanel, SayInButton } from './studio/Studio2Parts';
+import { bookProgress, useBooks, deleteBookAudio, removeBook, restoreBook } from '../../voice/audiobook';
+import { canSpeakIn, isLongText, isNeutral, splitChapters, type Delivery } from '../../voice/studio2';
+import { translateText } from '../../voice/translate';
 import type { MenuModel } from '../common/PromptParts';
 import { DictateButton, callTalk } from '../common/PromptParts';
 import { MicPicker } from '../common/MicPicker';
 import { saveCalls, startCall, useCall, useSavedCalls } from '../../voice/call';
-import { transcribeLong, useSttJob } from '../../voice/stt';
+import { busyState, transcribeLong, useSttJob } from '../../voice/stt';
 import { sortFiles, useFileIntake } from '../../lib/fileDrop';
 import { usePanels } from '../../lib/panels';
 import { deleteMedia } from '../../lib/core';
@@ -36,7 +41,10 @@ import type { LotusSettings } from '../../types/lotus';
  * Same three panes and chat bar as the other pages. Data: voice/useStudio.ts; audio in Lotus Studio/Audio.
  */
 
-type Mode = 'call' | 'speak' | 'voices' | 'stories' | 'dictate';
+type Mode = 'call' | 'speak' | 'voices' | 'stories' | 'books' | 'dictate';
+const DELIVERY_KEY = 'lotus.voice.delivery.v1';
+const SPEAKERS_KEY = 'lotus.voice.whoSaid.v1';
+const SPEAKER_CHOICES: { id: string; label: string }[] = [{ id: 'off', label: 'Off' }, { id: '0', label: 'Find Them Automatically' }, ...[2, 3, 4, 5, 6].map((n) => ({ id: String(n), label: `${n} People` }))];
 const LANGS = ['Auto', 'English', 'Portuguese', 'Spanish', 'French', 'German', 'Italian', 'Dutch', 'Japanese', 'Chinese', 'Korean', 'Russian'];
 const STARTERS = ['Good morning! Here is your plan for today.', 'Once upon a time, in a quiet village by the sea, there lived a curious little fox.', 'Welcome to our podcast. Today we talk about local AI.'];
 
@@ -70,7 +78,17 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
   const [callSel, setCallSel] = useState<string | null>(null);
   const [callMemory, setCallMemoryDefault] = useState(() => kv.getItem('lotus.voice.callMemory') !== '0');
   const pastCall = !call.call && callSel ? calls.find((c) => c.id === callSel) ?? null : null;
-  const transcribing = job?.state === 'reading' || job?.state === 'working';
+  const transcribing = busyState(job?.state);
+  // 0.32: delivery on the Speak page, "say it in", who said what, audiobooks.
+  const [delivery, setDeliveryRaw] = useState<Delivery | null>(() => { try { return JSON.parse(kv.getItem(DELIVERY_KEY) || 'null') as Delivery | null; } catch { return null; } });
+  const setDelivery = (d: Delivery) => { setDeliveryRaw(d); kv.setItem(DELIVERY_KEY, JSON.stringify(d)); };
+  const [sayIn, setSayIn] = useState('');
+  const [whoSaid, setWhoSaidRaw] = useState(() => kv.getItem(SPEAKERS_KEY) || 'off');
+  const setWhoSaid = (v: string) => { setWhoSaidRaw(v); kv.setItem(SPEAKERS_KEY, v); };
+  const books = useBooks();
+  const [bookSel, setBookSel] = useState<string | null>(null);
+  const [bookText, setBookText] = useState<string | undefined>(undefined);
+  useBookQueue(studio);
   const scroller = useRef<HTMLDivElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const textFile = useRef<HTMLInputElement>(null);
@@ -89,10 +107,13 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
   const speakNow = async () => {
     const t = text.trim();
     if (!t || !voice || busy) return;
-    setBusy('Speaking…'); setError(null);
+    setBusy(sayIn ? `Translating into ${sayIn}…` : 'Speaking…'); setError(null);
     try {
-      const r = await speakWith(voice, t, { speed: voiceModel?.clones ? undefined : speed, effects: fx });
-      const clip: Clip = { id: uid('vc'), text: t, path: r.path, voice: voice.name, voiceId: voice.id, seconds: r.seconds, ts: Date.now() };
+      // 0.32: "say it in" translates first, so one voice speaks another language.
+      const said = sayIn ? await translateText(t, sayIn) : t;
+      if (sayIn) setBusy('Speaking…');
+      const r = await speakWith(voice, said, { speed: voiceModel?.clones ? undefined : speed, effects: fx, delivery: isNeutral(delivery) ? undefined : delivery });
+      const clip: Clip = { id: uid('vc'), text: said, path: r.path, voice: sayIn ? `${voice.name} · in ${sayIn}` : voice.name, voiceId: voice.id, seconds: r.seconds, ts: Date.now() };
       studio.saveHistory((h) => ({ ...h, clips: [clip, ...h.clips] }));
       setFresh(clip.id); setText('');
     } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
@@ -101,7 +122,7 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
   const startJob = (blob: Blob, name: string) => {
     setError(null);
     if (!dictModel || !engineOk) { setError('Speech to text needs Lotus’s voice engine and a Whisper model. Get them in Models.'); return; }
-    transcribeLong(blob, { name, model: dictModel.id, modelTitle: dictModel.title, language: settings.whisperLanguage && settings.whisperLanguage !== 'Auto' ? settings.whisperLanguage : undefined });
+    transcribeLong(blob, { name, model: dictModel.id, modelTitle: dictModel.title, language: settings.whisperLanguage && settings.whisperLanguage !== 'Auto' ? settings.whisperLanguage : undefined, speakers: whoSaid === 'off' ? undefined : Number(whoSaid) || 0 });
   };
   const toggleRecord = async () => {
     if (rec) {
@@ -178,12 +199,13 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
     </>);
   };
 
-  const newLabel = { call: 'New Call', speak: 'New Speech', voices: 'New Voice', stories: 'New Story', dictate: 'New Transcript' }[mode];
+  const newLabel = { call: 'New Call', speak: 'New Speech', voices: 'New Voice', stories: 'New Story', books: 'New Audiobook', dictate: 'New Transcript' }[mode];
   const onNew = () => {
     if (mode === 'call') { setCallSel(null); }
     else if (mode === 'speak') { setText(''); setSelected(null); ta.current?.focus(); }
     else if (mode === 'voices') setVoiceSel(null);
     else if (mode === 'stories') { const s = newStory(); studio.saveStories((l) => [s, ...l]); setStorySel(s.id); }
+    else if (mode === 'books') { setBookSel(null); setBookText(undefined); }
     else audioFile.current?.click();
   };
   const notice = mode !== 'call' && (!engineOk || (mode === 'dictate' ? !dictation.length : !studio.models.length));
@@ -211,6 +233,7 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
           {navBtn('speak', <AudioLines className="w-4 h-4" />, 'Speak')}
           {navBtn('voices', <Mic2 className="w-4 h-4" />, 'Voices')}
           {navBtn('stories', <Film className="w-4 h-4" />, 'Stories')}
+          {navBtn('books', <BookAudio className="w-4 h-4" />, 'Audiobooks')}
           {navBtn('dictate', <FileAudio className="w-4 h-4" />, 'Speech to Text')}
         </nav>
         <div className="flex-1 min-h-0 overflow-y-auto px-2 py-3 mt-2 border-t border-[var(--sep)] space-y-3">
@@ -233,6 +256,14 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
               {!studio.options.some((o) => !o.mine) && <p className="px-2.5 text-[13px] text-[var(--color-text-muted)]">None downloaded.</p>}
             </div></div>
           </>)}
+          {mode === 'books' && (<div className="space-y-0.5">
+            {books.filter((x) => !needle || x.name.toLowerCase().includes(needle)).map((x) => { const p = bookProgress(x); return row(x.id, x.name, bookSel === x.id, () => setBookSel(x.id), x.state === 'done' ? `${x.chapters.length} chapters · about ${p.minutes} min` : `${Math.round((p.made / Math.max(1, p.total)) * 100)}% made`, () => {
+              const gone = removeBook(x.id);
+              if (bookSel === x.id) setBookSel(null);
+              if (gone) offerUndo('Audiobook deleted', () => restoreBook(gone), () => deleteBookAudio(gone));
+            }); })}
+            {!books.length && <p className="px-2.5 text-[13px] text-[var(--color-text-muted)]">No audiobooks yet.</p>}
+          </div>)}
           {mode === 'stories' && (<div className="space-y-0.5">
             {studio.stories.filter((s) => !needle || s.name.toLowerCase().includes(needle)).map((s) => row(s.id, s.name, storySel === s.id, () => setStorySel(s.id), `${s.items.length} lines`, () => {
               const keep = s;
@@ -254,6 +285,7 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
           {notice && <div className="max-w-[760px] mx-auto px-6 pt-4"><BuiltinNotice kind="voice" purpose={mode === 'dictate' ? 'to turn speech into text' : 'to speak'} /></div>}
           {mode === 'voices' && <VoicesView studio={studio} selected={voiceSel} onSelect={setVoiceSel} lastClip={lastClip} onOpenModels={onOpenModels} />}
           {mode === 'stories' && <StoriesView studio={studio} storyId={storySel} onStory={setStorySel} />}
+          {mode === 'books' && (bookSel ? <BookView key={bookSel} studio={studio} id={bookSel} onGone={() => setBookSel(null)} /> : <NewBook key={bookText ?? ''} studio={studio} initial={bookText} onMade={(id) => { setBookSel(id); setBookText(undefined); }} />)}
           {(mode === 'speak' || mode === 'dictate') && (
             <div className="max-w-[760px] mx-auto px-6 py-6 min-h-full flex flex-col">
               {mode === 'speak' && !clips.length && (
@@ -292,6 +324,7 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
                   <TranscriptCard key={t.id} t={t} selected={selected === t.id} onOpenInChat={onOpenInChat}
                     onTranslated={(lang, text) => studio.saveHistory((h) => ({ ...h, transcripts: h.transcripts.map((x) => (x.id === t.id ? { ...x, translations: [...(x.translations ?? []).filter((y) => y.lang !== lang), { lang, text, ts: Date.now() }] } : x)) }))}
                     onDelete={() => remove(t.id)} onSpeak={(x) => { setText(x); go('speak'); }}
+                    onSpeakerNames={(names) => studio.saveHistory((h) => ({ ...h, transcripts: h.transcripts.map((x) => (x.id === t.id ? { ...x, speakerNames: names } : x)) }))}
                     onFav={() => studio.saveHistory((h) => ({ ...h, transcripts: h.transcripts.map((x) => (x.id === t.id ? { ...x, fav: !x.fav } : x)) }))} />
                 ))}
               </div>
@@ -303,6 +336,11 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
         {(mode === 'speak' || mode === 'dictate') && (
           <PromptDock>
               {error && <Banner tone="error" className="mb-2">{error}</Banner>}
+              {mode === 'speak' && isLongText(text) && (
+                <Banner tone="info" className="mb-2" action={<Btn size="sm" variant="primary" icon={<BookAudio className="w-3 h-3" />} onClick={() => { setBookText(text); setBookSel(null); go('books'); }}>Make an Audiobook</Btn>}>
+                  This is a long text ({splitChapters(text).length} chapter{splitChapters(text).length === 1 ? '' : 's'}). As an audiobook it is saved chapter by chapter, and you can stop and carry on later.
+                </Banner>
+              )}
               <input ref={textFile} type="file" accept=".txt,.md,text/plain,text/markdown" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setText(await f.text()); e.target.value = ''; }} />
               <input ref={audioFile} type="file" accept="audio/*,video/*" multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => { Array.from(e.target.files ?? []).forEach((f) => transcribeFile(f)); e.target.value = ''; }} />
               <PromptShell tray={mode === 'speak' ? <>
@@ -325,6 +363,8 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
                   <PromptRow
                     chips={<>
                       <EffectsButton value={fx} onChange={setEffects} onMore={() => setRight(true)} />
+                      <DeliveryButton value={delivery} onChange={setDelivery} />
+                      <SayInButton value={sayIn} onChange={setSayIn} voice={voice} canSpeak={(l) => !voice || canSpeakIn(voice.model, voiceModel?.title ?? '', l) || voice.model === 'gptsovits'} />
                       {busy && <span role="status" className="ml-1 text-[12px] text-[var(--color-text-muted)] animate-pulse">{busy}</span>}
                     </>}
                     picker={<VoicePicker options={studio.options} value={voice} onPick={studio.setSelected} onNewVoice={() => { go('voices'); setVoiceSel(null); }} onGetVoices={onOpenModels} />}
@@ -338,6 +378,12 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
                     </div>
                     <Popover up align="right" className="w-[220px]" trigger={(o, t) => <PickerButton open={o} onClick={t} title="Language" text={settings.whisperLanguage && settings.whisperLanguage !== 'Auto' ? settings.whisperLanguage : 'Detect Language'} chevron={<ChevronDown className={cx('w-3.5 h-3.5 shrink-0 opacity-70', o && 'rotate-180')} />} />}>
                       {(close) => LANGS.map((l) => <MenuItem key={l} active={(settings.whisperLanguage || 'Auto') === l} onClick={() => { onSettings({ whisperLanguage: l }); close(); }}>{l === 'Auto' ? 'Detect Automatically' : l}</MenuItem>)}
+                    </Popover>
+                    <Popover up align="right" className="w-[240px]" trigger={(o, t) => <PickerButton open={o} onClick={t} title="Who said what: tell the voices apart" text={whoSaid === 'off' ? 'One Voice' : whoSaid === '0' ? 'Who Said What' : `${whoSaid} People`} chevron={<Users className="w-3.5 h-3.5 shrink-0 opacity-70" />} />}>
+                      {(close) => (<>
+                        <p className="px-2.5 pt-1 pb-1.5 text-[12px] text-[var(--color-text-muted)] leading-snug">Tell the voices apart (meetings, interviews, podcasts). The first time, Lotus downloads a 37 MB speaker finder; it runs on the processor.</p>
+                        {SPEAKER_CHOICES.map((c) => <MenuItem key={c.id} active={whoSaid === c.id} onClick={() => { setWhoSaid(c.id); close(); }}>{c.label}</MenuItem>)}
+                      </>)}
                     </Popover>
                     {rec ? <SendButton stop onClick={() => void toggleRecord()} label="Stop and write it down" tip="Stop and write it down" />
                       : <SendButton disabled={!dictation.length || !engineOk} onClick={() => void toggleRecord()} label="Record" tip="Record" icon={<Mic className="w-4 h-4" />} />}
@@ -363,6 +409,10 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
                 : <SliderField label="Speed" value={speed} min={0.6} max={1.6} step={0.05} onChange={setSpeed} format={(v) => `${v.toFixed(2)}×`} />}
             </div>
             <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">This voice also reads Lotus’s spoken questions and notices.</p>
+          </Section>
+          <Section title="Delivery">
+            <DeliveryPanel value={delivery} onChange={setDelivery} />
+            {isNeutral(delivery) && !isNeutral(voice?.delivery as Partial<Delivery> | undefined) && <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">{voice?.name} has its own delivery; pick a mood here to change it for this text.</p>}
           </Section>
           <Section title="Effects">
             <EffectsPanel value={fx} onChange={setEffects} sample={lastClip} />

@@ -13,9 +13,10 @@ import { entryById } from '../models/library';
 import { builtinSpeech } from './voice';
 import { GSV_KEY, gsvModel } from './gptsovits';
 import { applyEffects, clipSeconds, joinClips } from './render';
+import { GSV_LANG_CODES, deliveryChunks, hasDeliveryTags, isNeutral, planDelivery, type Delivery, type DeliveryPart } from './studio2';
 import { HISTORY_EVENT } from './stt';
 import { proUnlocked, usePro } from '../lib/pro';
-import { addEffects, callEffects, chunkText, effectsNeutral, Segment, Effects, MyVoice, pickVoice, Story, VoiceModel, VoiceOption, voiceOptions, withEffects } from './studio';
+import { addEffects, callEffects, chunkText, effectsNeutral, pitchRate, Segment, Effects, MyVoice, pickVoice, Story, VoiceModel, VoiceOption, voiceOptions, withEffects } from './studio';
 
 export const MINE_KEY = 'lotus.voice.mine.v1';
 export const SELECTED_KEY = 'lotus.voice.selected.v1';
@@ -23,7 +24,7 @@ export const STORIES_KEY = 'lotus.voice.stories.v1';
 export const HISTORY_KEY = 'lotus.voice.builtin.v1';
 
 export interface Clip { id: string; text: string; path: string; voice: string; voiceId?: string; seconds?: number; fav?: boolean; ts: number }
-export interface Transcript { id: string; text: string; model: string; source?: string; seconds?: number; segments?: Segment[]; fav?: boolean; ts: number; /** Language Whisper heard or was told (0.9.6). */ language?: string; /** Translations made by the chat model (0.9.6). */ translations?: { lang: string; text: string; ts: number }[] }
+export interface Transcript { id: string; text: string; model: string; source?: string; seconds?: number; segments?: (Segment & { speaker?: number })[]; /** 0.32: who said what was found. */ speakers?: boolean; /** 0.32: names you gave the speakers ('1' → 'Ana'). */ speakerNames?: Record<string, string>; fav?: boolean; ts: number; /** Language Whisper heard or was told (0.9.6). */ language?: string; /** Translations made by the chat model (0.9.6). */ translations?: { lang: string; text: string; ts: number }[] }
 
 const read = <T,>(key: string, fallback: T): T => { try { const v = kv.getItem(key); return v ? (JSON.parse(v) as T) : fallback; } catch { return fallback; } };
 const write = (key: string, v: unknown) => kv.setItem(key, JSON.stringify(v));
@@ -52,22 +53,35 @@ export const callVoiceEffects = (v: VoiceOption): Effects => callEffects(addEffe
 /**
  * Speaks `text` with a voice option: long texts in parts (joined), cloning voices with their
  * recording, then the voice's effects and any extra ones. Saves the result in Lotus Studio/Audio.
+ * 0.32: a delivery (mood and energy, the voice's own unless given) and tags in the text ([pause],
+ * [whisper]…) shape each part; `language` is what a copied voice speaks in (GPT-SoVITS).
  */
-export async function speakWith(v: VoiceOption, text: string, o: { speed?: number; effects?: Partial<Effects>; /** These effects instead of the voice's own (calls). */ only?: Effects; steps?: number } = {}): Promise<{ path: string; seconds: number }> {
-  const parts = chunkText(text);
-  if (!parts.length) throw new Error('There is nothing to say.');
+export async function speakWith(v: VoiceOption, text: string, o: { speed?: number; effects?: Partial<Effects>; /** These effects instead of the voice's own (calls). */ only?: Effects; steps?: number; delivery?: Partial<Delivery> | null; language?: string; signal?: AbortSignal } = {}): Promise<{ path: string; seconds: number }> {
+  const delivery = o.delivery === undefined ? (v.delivery as Partial<Delivery> | undefined) : o.delivery;
+  const shaped = !isNeutral(delivery) || hasDeliveryTags(text);
+  const parts: DeliveryPart[] = shaped ? deliveryChunks(planDelivery(text, delivery)) : chunkText(text).map((t) => ({ text: t, speed: 1, pitch: 0, fx: {}, pause: 0.25 }));
+  if (!parts.some((p) => p.text)) throw new Error('There is nothing to say.');
+  const lead = parts[0] && !parts[0].text ? parts[0].pause : 0;
+  const spoken = parts.filter((p) => p.text);
   const temp: string[] = [];
+  const language = o.language ?? (v.language ? GSV_LANG_CODES[v.language] ?? v.language : undefined);
   try {
     const blobs: Blob[] = [];
-    for (const p of parts) {
-      const m = await builtinSpeech(p, { voice: v.model, speaker: v.speaker, speed: o.speed ?? v.speed ?? 1, reference: v.reference, referenceText: v.referenceText, steps: o.steps ?? v.steps });
+    for (const p of spoken) {
+      if (o.signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      // A tape pitch change also speeds the voice up, so the engine is asked to speak a little slower.
+      const speed = Math.max(0.5, Math.min(2, (o.speed ?? v.speed ?? 1) * p.speed / pitchRate(p.pitch)));
+      const m = await builtinSpeech(p.text, { voice: v.model, speaker: v.speaker, speed, reference: v.reference, referenceText: v.referenceText, steps: o.steps ?? v.steps, language });
       temp.push(m.path);
-      blobs.push(await loadMedia(m.path));
+      let b = await loadMedia(m.path);
+      const partFx = p.pitch ? { ...p.fx, pitch: p.pitch } : p.fx;
+      if (!effectsNeutral(partFx)) b = await applyEffects(b, partFx);
+      blobs.push(b);
     }
     const fx = o.only ?? addEffects(v.effects, o.effects);
     // One part and no effects: keep the engine's own file.
-    if (blobs.length === 1 && effectsNeutral(fx)) { const path = temp.pop()!; return { path, seconds: await clipSeconds(blobs[0]) }; }
-    let out = await joinClips(blobs);
+    if (blobs.length === 1 && !lead && effectsNeutral(fx) && !shaped) { const path = temp.pop()!; return { path, seconds: await clipSeconds(blobs[0]) }; }
+    let out = await joinClips(blobs, spoken.slice(0, -1).map((p) => p.pause), lead);
     if (!effectsNeutral(fx)) out = await applyEffects(out, fx);
     const saved = await saveMedia(out, text.slice(0, 30) || 'speech');
     return { path: saved.path, seconds: await clipSeconds(out) };

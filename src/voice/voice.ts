@@ -38,10 +38,10 @@ export function builtinVoicePrefs(): { on: boolean; voice: string; speaker: numb
 const builtinReady = (engine: 'sherpa') => builtinsNow().engines.some((e) => e.id === engine && e.installed);
 
 /** Speaks with the built-in engine; returns the saved audio (the caller decides whether to keep it). */
-export async function builtinSpeech(text: string, o: { voice?: string; speaker?: number; speed?: number; reference?: string; referenceText?: string; steps?: number } = {}): Promise<SavedMedia> {
+export async function builtinSpeech(text: string, o: { voice?: string; speaker?: number; speed?: number; reference?: string; referenceText?: string; steps?: number; /** 0.32: the language to speak in (GPT-SoVITS). */ language?: string } = {}): Promise<SavedMedia> {
   const p = builtinVoicePrefs();
   // Voices made with GPT-SoVITS (0.15.0) are spoken by that program, started by Lotus when needed.
-  if (o.voice === GSV_ID) return gsvSpeech(text, { reference: o.reference, referenceText: o.referenceText, speed: o.speed, language: p.language || undefined });
+  if (o.voice === GSV_ID) return gsvSpeech(text, { reference: o.reference, referenceText: o.referenceText, speed: o.speed, language: o.language || p.language || undefined });
   if (!builtinsNow().loaded) await refreshBuiltins();
   const voice = o.voice ?? p.voice;
   if (!builtinReady('sherpa')) throw new Error('Lotus\'s voice engine isn\'t installed yet. Get it in Settings → Models.');
