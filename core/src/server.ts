@@ -241,7 +241,10 @@ export function startServer(o: CoreOptions): CoreServer {
   // 0.34: automations (when this happens, do that) and the phone bots, next to the board.
   const phoneBox: { p?: PhoneService } = {};
   const automations = new AutomationService({ db: o.db, studio: o.studio, board, agent, builtins, broadcast, log, phoneSend: (text, file) => phoneBox.p ? phoneBox.p.send(text, file) : Promise.resolve('Phone is not ready.') });
-  const phone = phoneBox.p = new PhoneService({ db: o.db, studio: o.studio, board, automations, broadcast, fetch: net, log, ...o.phone });
+  const phone = phoneBox.p = new PhoneService({ db: o.db, studio: o.studio, board, automations, broadcast, fetch: net, log,
+    models: async () => (await localApi.models()).map((m) => m.id),
+    sees: (m) => { const x = builtins.installed().find((i) => i.id === m); return x ? !!x.mmproj : null; },
+    ...o.phone });
   if (o.scheduler !== false) { automations.start(); phone.apply(); }
   // MCP tool servers (Advanced mode): started now and whenever their list changes.
   const mcp = new McpHub({ kvGet: (k) => kvGet(o.db, k), fetch: net, log, onChange: () => broadcast({ type: 'mcp' }) });

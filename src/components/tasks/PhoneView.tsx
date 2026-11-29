@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { Check, Loader2, MessageCircle, Send, Smartphone } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Loader2, MessageCircle, Send, ShieldCheck, Smartphone } from 'lucide-react';
 import { phone as store, useAutomations } from '../../tasks/automationStore';
 import type { PhoneApp, PhoneLink } from '../../tasks/automations';
 import { Section } from '../common/Pane';
 import { Toggle } from '../common/Toggle';
-import { Banner, Btn, Empty, Segmented, TextInput, cx } from '../common/ui';
+import { Banner, Btn, Empty, Segmented, Select, TextInput, cx } from '../common/ui';
+import { prettyModelName } from '../../models/names';
 
 const STATE: Record<PhoneLink['state'], string> = { off: 'Off', connecting: 'Connecting…', waiting: 'Waiting for the pairing code', ready: 'Connected', error: 'Problem', paused: 'Paused' };
 
@@ -16,7 +17,8 @@ const SETUP: Record<PhoneApp, { name: string; steps: React.ReactNode[]; keyLabel
     steps: [
       <>In Telegram, open a chat with <b>@BotFather</b> and send <b>/newbot</b>. Pick any name.</>,
       <>BotFather replies with a key that looks like <span className="font-mono">123456789:AA…</span>. Paste it below and switch Telegram on.</>,
-      <>Open your new bot in Telegram and send it the pairing code shown here.</>,
+      <>Open your new bot in Telegram and send it the pairing code shown here. That tells Lotus which account is yours.</>,
+      <>Optional: add the bot to a group. There it answers when someone writes <b>@</b> and its name, or replies to it.</>,
     ],
   },
   discord: {
@@ -26,7 +28,9 @@ const SETUP: Record<PhoneApp, { name: string; steps: React.ReactNode[]; keyLabel
     steps: [
       <>Go to <b>discord.com/developers/applications</b>, press <b>New Application</b>, then open <b>Bot</b>.</>,
       <>On the Bot page, turn on <b>Message Content Intent</b>, press <b>Reset Token</b> and copy it. Paste it below and switch Discord on.</>,
-      <>Under <b>OAuth2 → URL Generator</b>, tick <b>bot</b>, open the link and add the bot to a server you own (an empty one is fine). Then click the bot’s name and send it a direct message with the pairing code.</>,
+      <>Under <b>OAuth2 → URL Generator</b>, tick <b>bot</b>, then under Bot Permissions tick <b>Send Messages</b>, <b>Read Message History</b> and <b>Attach Files</b>. Open the link and add the bot to your server.</>,
+      <>Click the bot’s name and send it a <b>direct message</b> with the pairing code. That tells Lotus which account is yours.</>,
+      <>In your server, write <b>@</b> and the bot’s name to talk to it there (or reply to one of its messages).</>,
     ],
   },
 };
@@ -67,7 +71,16 @@ const AppCard: React.FC<{ app: PhoneApp; link: PhoneLink; code: string }> = ({ a
           <p className="mt-1 text-[26px] font-semibold tracking-[0.2em] tabular-nums select-all">{code}</p>
         </div>
       )}
-      {link.paired && <div className="mt-3 flex justify-end"><Btn size="sm" variant="ghost" onClick={() => void store.unpair(app)}>Unpair</Btn></div>}
+      {link.paired && (
+        <div className="mt-3 flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-[var(--c-green)] shrink-0" aria-hidden="true" />
+          <p className="flex-1 text-[12px] text-[var(--color-text-muted)]">
+            Your account{link.ownerId ? <> (ID <span className="font-mono select-all">{link.ownerId}</span>)</> : null} is the owner. Only you get your memories, tasks and files.
+            {(link.blocked ?? 0) > 0 ? ` Ignored ${link.blocked} message${link.blocked === 1 ? '' : 's'} from other people.` : ''}
+          </p>
+          <Btn size="sm" variant="ghost" onClick={() => void store.unpair(app)}>Unpair</Btn>
+        </div>
+      )}
     </div>
   );
 };
@@ -76,18 +89,35 @@ const AppCard: React.FC<{ app: PhoneApp; link: PhoneLink; code: string }> = ({ a
 export const PhoneView: React.FC = () => {
   const { phone, offline } = useAutomations();
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
+  const [models, setModels] = useState<{ models: string[]; chat: string }>({ models: [], chat: '' });
+  useEffect(() => { if (!offline) void store.models().then(setModels); }, [offline]);
   if (offline) return <Empty icon={<Smartphone className="w-5 h-5" />} className="flex-1" title="Phone needs the Lotus app" body="The bots run in Lotus’s background core, which this preview doesn’t have." />;
   if (!phone) return <div className="flex-1 flex items-center justify-center"><Loader2 className="w-5 h-5 animate-spin text-[var(--color-text-muted)]" /></div>;
   const paired = phone.telegram.paired || phone.discord.paired;
   return (
     <div className="flex-1 overflow-y-auto"><div className="w-full max-w-[760px] mx-auto pb-6">
-      <Section title="Message Lotus from your phone" hint="Make your own bot in Telegram or Discord (free, about two minutes), and Lotus answers it from this PC. Only you can use it: Lotus answers the one account that sends the pairing code. Your PC has to be on with Lotus open (it can be hidden in the tray).">
+      <Section title="Message Lotus from your phone" hint="Make your own bot in Telegram or Discord (free, about two minutes), and Lotus answers it from this PC with its own soul and memory. The account that sends the pairing code is the owner: only the owner gets your memories, tasks and files. Your PC has to be on with Lotus open (it can be hidden in the tray).">
         <div className="space-y-3">
           <AppCard app="telegram" link={phone.telegram} code={phone.code} />
           <AppCard app="discord" link={phone.discord} code={phone.code} />
         </div>
       </Section>
-      <Section title="What your phone may do">
+      <Section title="Model">
+        <Select aria-label="Model for the bots" value={phone.model} onChange={(e) => void store.set({ model: e.target.value })}>
+          <option value="">Same as Chat{models.chat ? ` (${prettyModelName(models.chat)})` : ''}</option>
+          {models.models.map((m) => <option key={m} value={m}>{prettyModelName(m)}</option>)}
+          {phone.model && !models.models.includes(phone.model) && <option value={phone.model}>{prettyModelName(phone.model)} (not found)</option>}
+        </Select>
+        <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">The model that answers your bots. To see pictures you send, pick one that can see (marked Vision in Models). You can also switch from your phone: send <span className="font-mono">/model</span>.</p>
+      </Section>
+      <Section title="Other people">
+        <div className="flex items-center gap-3">
+          <p className="flex-1 text-[13px] leading-relaxed">Talk with other people too, like a person would: they can chat with your assistant, but it keeps your life private (no memories, tasks, files or commands for them).</p>
+          <Toggle checked={phone.guests} onChange={(v) => void store.set({ guests: v })} ariaLabel="Talk with other people" />
+        </div>
+        <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">{phone.guests ? 'Each person gets up to 20 messages an hour. In servers and groups it answers when someone @mentions it.' : 'Off: only you get answers. Everyone else is ignored.'}</p>
+      </Section>
+      <Section title="What you may do from your phone">
         <Segmented<'chat' | 'tools'> label="Phone access" value={phone.mode} onChange={(m) => void store.set({ mode: m })}
           options={[{ id: 'chat', label: 'Ask and add tasks' }, { id: 'tools', label: 'Also use tools on this PC' }]} />
         <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">
@@ -100,7 +130,8 @@ export const PhoneView: React.FC = () => {
           <li><span className="font-mono">/tasks</span> — what is on your board</li>
           <li><span className="font-mono">/add Buy milk</span> — a task for you · <span className="font-mono">/lotus Plan the trip</span> — a task for Lotus</li>
           <li><span className="font-mono">/automations</span> and <span className="font-mono">/run name</span> — run an automation now</li>
-          <li>Any other message is a question for Lotus. In Telegram, voice notes work too (with a dictation model).</li>
+          <li><span className="font-mono">/model</span> — see or change the model</li>
+          <li>Any other message is a question for Lotus. Pictures, documents (PDF, Word, text…) and voice notes work too. Files you send are kept in Lotus Studio → Phone.</li>
         </ul>
         <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">Automations can message you too: add the step “Send to my phone”.</p>
         {paired && (
