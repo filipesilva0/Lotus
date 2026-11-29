@@ -27,6 +27,10 @@ export interface ChatMessage {
   thinkingMs?: number;
   tools?: ChatToolCall[];
   sources?: ChatSource[];
+  /** 0.33 "Save this as a skill" on this reply. */
+  skillSaved?: { status: 'saving' | 'saved' | 'error'; id?: string; name?: string; error?: string };
+  /** 0.33: the web gave few results, or from one site only (shown under the sources). */
+  sourcesThin?: boolean;
   memoryEvent?: ChatMemoryEvent;
   /** Base64 images for vision models. Held in memory only (never persisted). */
   images?: string[];
@@ -125,7 +129,7 @@ export interface Personality { id: string; name: string; prompt: string; builtin
 /** 0.25: a saved prompt run with a slash, like /summarise. `{input}` is replaced by what follows the command. */
 export interface CommandTemplate { id: string; name: string; prompt: string; help: string; builtin?: boolean }
 
-export interface ContextChunk { id: string; text: string; on: boolean }
+export interface ContextChunk { id: string; text: string; on: boolean; /** 0.33: the page, slide or sheet it starts on ("page 12"). */ page?: string }
 export interface ContextItem { id: string; name: string; kind: 'file' | 'source'; url?: string; chunks: ContextChunk[] }
 export interface ChatFolder { id: string; name: string; /** 0.25: one of chat/folders.ts FOLDER_COLOURS. */ color?: string }
 export interface MemoryItem {
@@ -140,6 +144,9 @@ export interface MemoryItem {
   chatId?: string;
   /** When a reply last recalled it. */
   lastUsed?: number;
+  /** 0.33: why Lotus remembered it ("You said you moved to Porto"), and the chat it was learned in. */
+  why?: string;
+  fromChat?: string;
 }
 export type MemoryTier = 'long' | 'short' | 'chat';
 

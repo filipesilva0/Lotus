@@ -326,7 +326,8 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
             onImage={(id, proposal, yes) => { chat.decideImage(id, yes); if (yes) onCreateImage?.(proposal); }}
             onStep={(id, step, allow, always, change) => chat.decideAgentStep(id, step, allow, always, change)}
             onRewind={chat.rewindTo} onCancelRewind={chat.cancelRewind} onBranch={(id) => { chat.branchChat(id); }}
-            allSessions={chat.sessions.filter((x) => !hiddenChats.has(x.id))} onOpenChat={selectChat} onKeep={chat.keepCompared} />
+            allSessions={chat.sessions.filter((x) => !hiddenChats.has(x.id))} onOpenChat={selectChat} onKeep={chat.keepCompared}
+            onSaveSkill={session.incognito ? undefined : (id) => void chat.saveSkill(id)} />
         )}
         <Composer model={settings.selectedModel} streaming={chat.isStreaming} disabled={offline} sendOnEnter={settings.sendOnEnter}
           models={models} onModel={(id) => onSettings({ selectedModel: id })} onOpenModels={onOpenModels}

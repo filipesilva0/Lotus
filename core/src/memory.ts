@@ -10,7 +10,7 @@ import { skillFits } from '../../src/memory/skillMatch';
 
 export interface IndexedMsg { id: string; sessionId: string; title: string; role: string; content: string; ts: number }
 export interface Hit { id: string; sessionId: string; title: string; role: string; snippet: string; ts: number; score: number }
-export interface MemoryRow { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier?: string; chatId?: string | null; lastUsed?: number | null }
+export interface MemoryRow { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier?: string; chatId?: string | null; lastUsed?: number | null; /** 0.33 */ why?: string | null; fromChat?: string | null }
 export interface SkillRow {
   id: string; name: string; description: string; whenToUse: string; body: string; tags: string[];
   version: number; uses: number; wins: number; enabled: boolean; origin: string; created: number; updated: number;
@@ -129,15 +129,15 @@ export function searchMessages(db: Db, query: string, exclude = '', limit = 6): 
 const tierOf = (t: unknown) => (t === 'short' || t === 'chat' ? t : 'long');
 
 export function listMemories(db: Db): MemoryRow[] {
-  type R = { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier: string; chat_id: string | null; last_used: number | null };
-  return db.sql.query<R, []>('SELECT id, kind, text, source, uses, ts, updated, tier, chat_id, last_used FROM memories ORDER BY ts').all()
-    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, source: m.source, uses: Number(m.uses) || 0, ts: Number(m.ts) || 0, updated: Number(m.updated) || 0, tier: tierOf(m.tier), chatId: m.chat_id ?? null, lastUsed: m.last_used == null ? null : Number(m.last_used) }));
+  type R = { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier: string; chat_id: string | null; last_used: number | null; why: string | null; from_chat: string | null };
+  return db.sql.query<R, []>('SELECT id, kind, text, source, uses, ts, updated, tier, chat_id, last_used, why, from_chat FROM memories ORDER BY ts').all()
+    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, source: m.source, uses: Number(m.uses) || 0, ts: Number(m.ts) || 0, updated: Number(m.updated) || 0, tier: tierOf(m.tier), chatId: m.chat_id ?? null, lastUsed: m.last_used == null ? null : Number(m.last_used), why: m.why ?? null, fromChat: m.from_chat ?? null }));
 }
 
 export function putMemories(db: Db, items: MemoryRow[]): void {
-  const up = db.sql.query(`INSERT INTO memories(id, kind, text, source, uses, ts, updated, tier, chat_id, last_used) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const up = db.sql.query(`INSERT INTO memories(id, kind, text, source, uses, ts, updated, tier, chat_id, last_used, why, from_chat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, text = excluded.text, source = excluded.source, uses = excluded.uses, updated = excluded.updated,
-      tier = excluded.tier, chat_id = excluded.chat_id, last_used = excluded.last_used`);
+      tier = excluded.tier, chat_id = excluded.chat_id, last_used = excluded.last_used, why = coalesce(excluded.why, memories.why), from_chat = coalesce(excluded.from_chat, memories.from_chat)`);
   const del = db.sql.query('DELETE FROM memories_fts WHERE id = ?');
   const ins = db.sql.query('INSERT INTO memories_fts(id, text) VALUES (?, ?)');
   db.sql.transaction(() => {
@@ -145,7 +145,8 @@ export function putMemories(db: Db, items: MemoryRow[]): void {
       const id = String(m.id);
       const tier = tierOf(m.tier);
       up.run(id, String(m.kind ?? 'memory'), String(m.text ?? ''), String(m.source ?? 'user'), Number(m.uses) || 0, Number(m.ts) || 0, Number(m.updated ?? m.ts) || 0,
-        tier, tier === 'chat' && m.chatId ? String(m.chatId) : null, m.lastUsed == null ? null : Number(m.lastUsed) || null);
+        tier, tier === 'chat' && m.chatId ? String(m.chatId) : null, m.lastUsed == null ? null : Number(m.lastUsed) || null,
+        m.why ? String(m.why).slice(0, 300) : null, m.fromChat ? String(m.fromChat).slice(0, 120) : (tier === 'chat' && m.chatId ? String(m.chatId) : null));
       del.run(id);
       ins.run(id, String(m.text ?? ''));
     }

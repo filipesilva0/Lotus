@@ -33,7 +33,7 @@ export function looksSensitive(text: string): boolean {
     || /\b(sk|pk|ghp|xox[abp])[-_][A-Za-z0-9]{12,}/.test(text); // key-like strings
 }
 
-export interface MemoryOps { add: { kind: 'memory' | 'instruction'; text: string; tier: MemoryTier }[]; update: { id: string; text: string }[]; remove: string[] }
+export interface MemoryOps { add: { kind: 'memory' | 'instruction'; text: string; tier: MemoryTier; /** 0.33 */ why?: string }[]; update: { id: string; text: string; why?: string }[]; remove: string[] }
 
 /**
  * Validates the model's proposal against the current list. Only learned ('auto') items can be changed.
@@ -57,12 +57,14 @@ export function parseMemoryOps(raw: unknown, current: MemoryItem[], chatId?: str
     if (text.length < 6 || text.length > MAX_TEXT || looksSensitive(text)) continue;
     const seen = current.filter((m) => tierOf(m) !== 'chat' || m.chatId === chatId);
     if (seen.some((m) => similarity(m.text, text) >= 0.7) || out.add.some((x) => similarity(x.text, text) >= 0.7)) continue;
-    out.add.push({ kind, text, tier });
+    const why = clean((a as Record<string, unknown>)?.why).slice(0, 160);
+    out.add.push({ kind, text, tier, ...(why && !looksSensitive(why) ? { why } : {}) });
   }
   for (const u of Array.isArray(r.update) ? r.update.slice(0, 5) : []) {
     const id = String((u as Record<string, unknown>)?.id ?? ''), text = clean((u as Record<string, unknown>)?.text);
     if (!auto.has(id) || text.length < 6 || text.length > MAX_TEXT || looksSensitive(text)) continue;
-    out.update.push({ id, text });
+    const why = clean((u as Record<string, unknown>)?.why).slice(0, 160);
+    out.update.push({ id, text, ...(why && !looksSensitive(why) ? { why } : {}) });
   }
   for (const id of Array.isArray(r.remove) ? r.remove.slice(0, 5) : []) if (auto.has(String(id))) out.remove.push(String(id));
   return out;
@@ -128,12 +130,12 @@ Recent conversation:
 ${convo}
 
 Propose changes so the memory stays accurate, short and useful:
-- add: things the USER stated, one per item, under 200 characters, in the third person ("Uses Windows 11 with an RTX 4070"), each with its layer.
+- add: things the USER stated, one per item, under 200 characters, in the third person ("Uses Windows 11 with an RTX 4070"), each with its layer and "why": a few words the user will read, saying what they said that shows it ("You said your new PC has an RTX 4070").
 - update: learned items that the conversation corrected or made more precise.
 - remove: learned items the conversation shows are wrong or obsolete.
 Never store: passwords, keys, account or ID numbers, health, religion, politics or other sensitive details, things the assistant said, or guesses.
 If nothing is worth changing, return empty lists.
-Reply with JSON only: {"add":[{"kind":"memory"|"instruction","layer":"long"|"short"|"chat","text":"..."}],"update":[{"id":"...","text":"..."}],"remove":["id"]}`;
+Reply with JSON only: {"add":[{"kind":"memory"|"instruction","layer":"long"|"short"|"chat","text":"...","why":"..."}],"update":[{"id":"...","text":"...","why":"..."}],"remove":["id"]}`;
 
 /** What the reflect prompt shows: this chat's notes, short-term items and the long-term items that match, not all of memory. */
 async function relatedMemory(turns: Turn[], chatId?: string): Promise<MemoryItem[]> {
@@ -160,9 +162,9 @@ export function reflect(turns: Turn[], label = 'Updating memory', chatId?: strin
     for (const a of ops.add) {
       if (room[a.tier] <= 0) continue;
       room[a.tier]--;
-      adds.push({ id: uid('mem'), kind: a.kind, text: a.text, source: 'auto', ts: now, updated: now, uses: 0, tier: a.tier, ...(a.tier === 'chat' ? { chatId } : {}) });
+      adds.push({ id: uid('mem'), kind: a.kind, text: a.text, source: 'auto', ts: now, updated: now, uses: 0, tier: a.tier, ...(a.tier === 'chat' ? { chatId } : {}), ...(a.why ? { why: a.why } : {}), ...(chatId ? { fromChat: chatId } : {}) });
     }
-    const ups: MemoryItem[] = ops.update.map((u) => ({ ...current.find((m) => m.id === u.id)!, text: u.text, updated: now })).filter((m) => m.id);
+    const ups: MemoryItem[] = ops.update.map((u) => ({ ...current.find((m) => m.id === u.id)!, text: u.text, updated: now, ...(u.why ? { why: u.why } : {}), ...(chatId ? { fromChat: chatId } : {}) })).filter((m) => m.id);
     for (const id of ops.remove) await memoryStore.deleteMemory(id);
     await memoryStore.putMemories([...adds, ...ups]);
     return adds.length + ups.length + ops.remove.length;
@@ -215,6 +217,39 @@ export function considerSkill(turns: Turn[], o: { outcome?: string; label?: stri
     await memoryStore.putSkill(skill);
     return skill;
   }, { priority: 2 });
+}
+
+const SKILL_SAVE_PROMPT = (convo: string, steps: string) => `The user liked how a job went and asked to save it as a reusable "skill": a short procedure a local AI assistant follows next time a similar request comes up.
+The job:
+${convo}
+${steps ? `\nWhat the assistant actually did, step by step (tools it used):\n${steps}\n` : ''}
+Write the skill. Generalise it: no names, numbers or data specific to this one job; keep the steps, the tools used, the checks and the pitfalls.
+Reply with JSON only:
+{"create": true,
+ "name": "short imperative title, e.g. Turn a CSV of expenses into a monthly budget",
+ "description": "one sentence: what the skill achieves",
+ "when_to_use": "the kind of request that should trigger it",
+ "tags": ["2-5 lowercase keywords"],
+ "body": "Markdown with: ## Steps (numbered, concrete, naming the tools to use), ## Pitfalls, ## Check that it worked"}`;
+
+/**
+ * 0.33 "Save this as a skill": the user asked, so a skill is always written (unless the model fails),
+ * from the conversation up to that reply and the steps the agent took. Returns the saved skill, or why not.
+ */
+export function saveAsSkill(turns: Turn[], steps: string[] = []): Promise<Skill | { error: string }> {
+  return agentPool.run('Saving a skill', 'skill', async ({ model, numCtx, signal }) => {
+    const convo = transcript(turns, Math.min(10_000, numCtx * 2));
+    const r = await llm.chatOnce([{ role: 'user', content: SKILL_SAVE_PROMPT(convo, steps.slice(0, 30).map((x, i) => `${i + 1}. ${x}`).join('\n')) }], { model, numCtx, temperature: 0.2, json: true, signal, numPredict: 1600 });
+    const d = parseSkillDraft({ ...(extractJson<Record<string, unknown>>(r.content) ?? {}), create: true });
+    if (!d || !d.name) return { error: 'The model could not write a skill from this. Try again, or a larger model.' };
+    const now = Date.now();
+    const same = memoryStore.get().skills.find((k) => similarity(k.name, d.name) >= 0.6);
+    const skill: Skill = same
+      ? { ...same, description: d.description || same.description, whenToUse: d.whenToUse || same.whenToUse, body: d.body, tags: d.tags.length ? d.tags : same.tags, version: same.version + 1, updated: now, history: [...(same.history ?? []), { at: now, note: 'Rewritten from a chat you saved' }] }
+      : { id: uid('skill'), name: d.name, description: d.description, whenToUse: d.whenToUse, body: d.body, tags: d.tags, version: 1, uses: 0, wins: 0, enabled: true, origin: 'user', created: now, updated: now, history: [{ at: now, note: 'Saved from a chat when you asked' }] };
+    await memoryStore.putSkill(skill);
+    return skill;
+  }, { priority: 0 });
 }
 
 async function refineWith(skill: Skill, convo: string, why: string, model: string, numCtx: number, signal: AbortSignal): Promise<Skill | null> {

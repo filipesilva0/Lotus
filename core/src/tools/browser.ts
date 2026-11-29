@@ -15,6 +15,10 @@ import { join } from 'node:path';
 import { platform } from 'node:os';
 import type { Tool, ToolCtx } from '../agent/types';
 import { saveMedia } from '../media';
+import { isBotWall, type WebPage } from '../../../src/chat/webCore';
+
+/** 0.33: never loaded in Lotus's browser (ads, trackers, chat widgets). Chrome's wildcard patterns. */
+export const BLOCKED_URLS = ['*doubleclick.net*', '*googlesyndication.com*', '*google-analytics.com*', '*googletagmanager.com*', '*googleadservices.com*', '*adservice.google.*', '*facebook.net/*', '*connect.facebook.*', '*hotjar.com*', '*scorecardresearch.com*', '*amazon-adsystem.com*', '*taboola.com*', '*outbrain.com*', '*criteo.*', '*adnxs.com*', '*quantserve.com*', '*segment.io*', '*mixpanel.com*', '*intercom.io*', '*intercomcdn.com*', '*zdassets.com*', '*clarity.ms*', '*tiktok.com/i18n/pixel*', '*bat.bing.com*', '*pubmatic.com*', '*rubiconproject.com*', '*moatads.com*'];
 
 const PORT = 9333;
 
@@ -66,6 +70,9 @@ class Cdp {
     });
     await this.send('Page.enable');
     await this.send('Page.bringToFront').catch(() => undefined);
+    // 0.33: ads, trackers and chat widgets are never loaded: pages open faster and read cleaner.
+    await this.send('Network.enable').catch(() => undefined);
+    await this.send('Network.setBlockedURLs', { urls: BLOCKED_URLS }).catch(() => undefined);
   }
 
   private async ping() {
@@ -89,13 +96,34 @@ class Cdp {
     return r.result.value;
   }
 
-  async settle(ms = 15_000) {
+  /**
+   * Waits until the page can be read. 0.33: no longer for every last image and script ("complete", up
+   * to 15 s): once the page is interactive, as soon as its text stops changing (two looks 300 ms apart).
+   */
+  async settle(ms = 12_000) {
     const t0 = Date.now();
+    let lastLen = -1, same = 0;
     while (Date.now() - t0 < ms) {
-      try { if ((await this.eval<string>('document.readyState')) === 'complete') break; } catch { /* navigating */ }
-      await Bun.sleep(250);
+      try {
+        const s = await this.eval<{ state: string; len: number }>('({ state: document.readyState, len: document.body ? document.body.innerText.length : 0 })');
+        if (s.state === 'complete' && s.len > 0 && s.len === lastLen) break;
+        if (s.state !== 'loading' && s.len > 0) { same = s.len === lastLen ? same + 1 : 0; if (same >= 2) break; }
+        lastLen = s.len;
+      } catch { /* navigating */ }
+      await Bun.sleep(300);
     }
-    await Bun.sleep(400);
+  }
+
+  /** 0.33: a "prove you're human" check often clears by itself in a real browser after a few seconds. */
+  async passBotCheck(ms = 15_000): Promise<boolean> {
+    const t0 = Date.now();
+    for (;;) {
+      let wall = false;
+      try { const p = await this.eval<{ title: string; text: string }>("({ title: document.title, text: document.body ? document.body.innerText.slice(0, 2000) : '' })"); wall = isBotWall(p.title, p.text); } catch { wall = true; }
+      if (!wall) return true;
+      if (Date.now() - t0 > ms) return false;
+      await Bun.sleep(1000);
+    }
   }
 }
 
@@ -122,6 +150,17 @@ async function readPage() {
   return { ...r, out: `Page: ${r.title}\nURL: ${r.url}\n\n${r.text}\n\nThings you can click or type in (use the number):\n${r.items.join('\n') || '(none)'}` };
 }
 
+/** 0.33: web.read's fallback for sites that refuse automatic readers: open it in Lotus's browser and read the text. */
+export async function readUrlInBrowser(url: string, studio: string): Promise<WebPage> {
+  await cdp.ensure(studio);
+  await cdp.send('Page.navigate', { url });
+  await cdp.settle();
+  const passed = await cdp.passBotCheck();
+  const r = await cdp.eval<{ title: string; url: string; text: string }>(READ_SCRIPT);
+  if (!passed) return { url, title: r.title, text: '', error: 'the site wants a person to prove they are human', blocked: true };
+  return { url: r.url || url, title: r.title, text: r.text };
+}
+
 const fail = (e: unknown) => ({ ok: false, text: (e as Error).message || String(e), summary: (e as Error).message?.slice(0, 80) || 'Browser error' });
 
 async function center(id: number): Promise<{ x: number; y: number } | null> {
@@ -140,6 +179,10 @@ export const browserOpen: Tool = {
       await cdp.ensure(ctx.studio);
       await cdp.send('Page.navigate', { url });
       await cdp.settle();
+      if (!(await cdp.passBotCheck())) {
+        const p = await readPage();
+        return { ok: false, text: `${p.out}\n\n(Lotus) This site is showing a "prove you are human" check that didn't clear by itself. Ask the user to solve it in Lotus's browser window (it is open), then call browser.read; or use another site.`, summary: 'The site wants a person to prove they are human', data: { url: p.url, botCheck: true } };
+      }
       const p = await readPage();
       return { ok: true, text: p.out, summary: `Opened ${p.title || p.url}`, data: { url: p.url } };
     } catch (e) { return fail(e); }

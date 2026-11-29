@@ -2,7 +2,7 @@
 // the internet unless the user turned it on). Same search and page reader as Chat's Web mode.
 
 import type { Tool, ToolCtx } from '../agent/types';
-import { EngineHealth, ENGINE_LABEL, metaSearch, providerOf, readPageWith, SearchBlocked, searchWebWith, type EngineId, type WebIO, type WebResult } from '../../../src/chat/webCore';
+import { EngineHealth, ENGINE_LABEL, metaSearch, providerOf, readPageWith, SearchBlocked, searchWebWith, siteOf, sourceQuality, type EngineId, type WebIO, type WebResult } from '../../../src/chat/webCore';
 import { kvGet } from '../kv';
 import { stripMarkdown } from '../../../src/chat/webQuery';
 import type { Db } from '../db';
@@ -110,12 +110,14 @@ export const webSearch: Tool = {
   async run(a, ctx) {
     const q = stripMarkdown(String(a.query)) || String(a.query);
     const { results, provider } = await findOnWeb(io(ctx), ctx.kvGet, q, 6, ctx.signal);
+    // 0.33: each result names its site, and thin results are said to be thin.
+    const qual = sourceQuality(results);
     return {
       ok: true,
-      text: results.length ? results.map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${r.snippet}`).join('\n\n') : 'No results.',
-      summary: results.length ? `${results.length} result${results.length === 1 ? '' : 's'} · ${provider}` : `No results · ${provider}`,
+      text: results.length ? `${results.map((r, i) => `[${i + 1}] ${r.title} (${siteOf(r.url)})\n${r.url}\n${r.snippet}`).join('\n\n')}${qual.note ? `\n\n${qual.note}` : ''}` : 'No results. Say that the search found nothing; don\'t answer as if it had.',
+      summary: results.length ? `${results.length} result${results.length === 1 ? '' : 's'} · ${qual.thin ? 'few sources · ' : ''}${provider}` : `No results · ${provider}`,
       // 0.20.0: an empty search is shown as "nothing found", not with a green check.
-      data: { results: results.map((r) => ({ title: r.title, url: r.url })), ...(results.length ? {} : { empty: true }) },
+      data: { results: results.map((r) => ({ title: r.title, url: r.url })), ...(results.length ? {} : { empty: true }), ...(qual.thin ? { thin: true } : {}) },
     };
   },
 };
@@ -128,10 +130,27 @@ export const webRead: Tool = {
   async run(a, ctx) {
     const url = String(a.url).trim();
     if (!/^https?:\/\//i.test(url)) return { ok: false, text: 'Only http and https addresses can be opened.', summary: 'Not a web address' };
-    const page = await readPageWith(io(ctx), url, ctx.signal);
-    if (page.error) return { ok: false, text: `Could not read ${url}: ${page.error}`, summary: page.error };
+    let page = await readPageWith(io(ctx), url, ctx.signal);
+    // 0.33: a site that refuses automatic readers opens in Lotus's own browser window instead, when the
+    // user turned the browser on (Settings → Tools); a real browser gets past most of these checks.
+    if (page.blocked && browserOn(ctx)) {
+      const viaBrowser = await readInBrowser(url, ctx).catch((e: Error) => ({ url, title: '', text: '', error: e.message, blocked: true }));
+      if (!viaBrowser.error) page = viaBrowser;
+      else page = { ...page, error: `${page.error}; Lotus's browser couldn't open it either (${viaBrowser.error})` };
+    }
+    if (page.error) return { ok: false, text: `Could not read ${url}: ${page.error}.${page.blocked ? browserOn(ctx) ? ' Try another source.' : ' This site blocks automatic readers: try another source, or the user can turn on "Let Lotus use a browser" in Settings → Tools so Lotus opens such sites in its own Chrome window.' : ''}`, summary: page.error };
     return { ok: true, text: `${page.title}\n${url}\n\n${page.text}`, summary: `${page.title || url.replace(/^https?:\/\//, '').slice(0, 60)} · ${page.text.length.toLocaleString('en')} characters`, data: { url, title: page.title } };
   },
 };
+
+const browserOn = (ctx: ToolCtx) => { try { return JSON.parse(ctx.kvGet('lotus.settings.v1') || '{}').browserUse === true; } catch { return false; } };
+
+/** Tests: replace how a blocked page is read in the browser. */
+export const BROWSER_READ: { fn: ((url: string, ctx: ToolCtx) => Promise<import('../../../src/chat/webCore').WebPage>) | null } = { fn: null };
+async function readInBrowser(url: string, ctx: ToolCtx) {
+  if (BROWSER_READ.fn) return BROWSER_READ.fn(url, ctx);
+  const { readUrlInBrowser } = await import('./browser');
+  return readUrlInBrowser(url, ctx.studio);
+}
 
 export const WEB_TOOLS = [webSearch, webRead];

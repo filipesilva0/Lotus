@@ -233,7 +233,7 @@ describe('searches through the core', () => {
     const ctx = { fetch: async (url: string) => { calls.push(url); return Response.json({ results: [{ title: 'S', url: 'https://s.example', content: 'from searx' }] }); },
       kvGet: () => JSON.stringify({ webSearchProvider: 'searxng', searxngUrl: 'http://127.0.0.1:8888/' }), signal: new AbortController().signal } as never;
     const r = await webSearch.run({ query: 'lotus' }, ctx);
-    expect(r.summary).toBe('1 result · SearXNG');
+    expect(r.summary).toBe('1 result · few sources · SearXNG');
     expect(calls[0]).toStartWith('http://127.0.0.1:8888/search?q=lotus&format=json');
   });
 

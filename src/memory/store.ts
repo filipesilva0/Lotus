@@ -81,15 +81,15 @@ interface Backend {
 }
 
 interface SkillRow { id: string; name: string; description: string; whenToUse: string; body: string; tags: string[]; version: number; uses: number; wins: number; enabled: boolean; origin: string; created: number; updated: number }
-interface MemRow { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier?: string; chatId?: string | null; lastUsed?: number | null }
+interface MemRow { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier?: string; chatId?: string | null; lastUsed?: number | null; why?: string | null; fromChat?: string | null }
 /** Which memories a search may return: some layers only; chat notes only of `chatId`. */
 export interface MemoryFilter { tiers?: MemoryTier[]; chatId?: string }
 
 const fromRow = (r: MemRow): MemoryItem => ({
   id: r.id, kind: r.kind === 'instruction' ? 'instruction' : 'memory', text: r.text, source: r.source === 'auto' ? 'auto' : 'user', uses: r.uses, ts: r.ts, updated: r.updated,
-  tier: tierOf({ tier: r.tier as MemoryTier }), ...(r.chatId ? { chatId: r.chatId } : {}), ...(r.lastUsed ? { lastUsed: r.lastUsed } : {}),
+  tier: tierOf({ tier: r.tier as MemoryTier }), ...(r.chatId ? { chatId: r.chatId } : {}), ...(r.lastUsed ? { lastUsed: r.lastUsed } : {}), ...(r.why ? { why: r.why } : {}), ...(r.fromChat ? { fromChat: r.fromChat } : {}),
 });
-const toRow = (m: MemoryItem) => ({ id: m.id, kind: m.kind, text: m.text, source: m.source ?? 'user', uses: m.uses ?? 0, ts: m.ts, updated: m.updated ?? m.ts, tier: tierOf(m), chatId: tierOf(m) === 'chat' ? m.chatId ?? null : null, lastUsed: m.lastUsed ?? null });
+const toRow = (m: MemoryItem) => ({ id: m.id, kind: m.kind, text: m.text, source: m.source ?? 'user', uses: m.uses ?? 0, ts: m.ts, updated: m.updated ?? m.ts, tier: tierOf(m), chatId: tierOf(m) === 'chat' ? m.chatId ?? null : null, lastUsed: m.lastUsed ?? null, why: m.why ?? null, fromChat: m.fromChat ?? null });
 const passes = (m: MemoryItem, f: MemoryFilter = {}) => (!f.tiers?.length || f.tiers.includes(tierOf(m))) && (tierOf(m) !== 'chat' || (!!f.chatId && m.chatId === f.chatId));
 
 const SKILL_META = 'lotus.skills.meta.v1'; // change history is UI-only metadata, kept beside the DB

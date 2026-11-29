@@ -43,7 +43,19 @@ export function parseCron(expr: string): Cron {
   };
 }
 
+// 0.33: a one-off run ("do this at 6 pm"), saved as "@once <epoch ms>". It runs once, then switches off.
+const ONCE_RE = /^@once\s+(\d{10,14})$/i;
+
+/** The time of a one-off schedule, or null for a repeating one. */
+export function onceAt(expr: string): number | null {
+  const m = ONCE_RE.exec(String(expr ?? '').trim());
+  return m ? Number(m[1]) : null;
+}
+
+export const onceSchedule = (at: number | Date) => `@once ${Math.round(typeof at === 'number' ? at : at.getTime())}`;
+
 export function validateCron(expr: string): string | null {
+  if (onceAt(expr) !== null) return null;
   try { parseCron(expr); return null; } catch (e) { return (e as Error).message; }
 }
 
@@ -57,6 +69,7 @@ function dayMatches(c: Cron, d: Date): boolean {
 
 /** First time strictly after `from` that matches (local time). Null if none within 5 years. */
 export function nextRun(expr: string | Cron, from: Date): Date | null {
+  if (typeof expr === 'string') { const at = onceAt(expr); if (at !== null) return at > from.getTime() ? new Date(at) : null; }
   const c = typeof expr === 'string' ? parseCron(expr) : expr;
   const d = new Date(from.getTime());
   d.setSeconds(0, 0);
@@ -76,7 +89,9 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** Plain-language description of common schedules; falls back to the expression. */
-export function describeCron(expr: string): string {
+export function describeCron(expr: string, now = new Date()): string {
+  const once = onceAt(expr);
+  if (once !== null) return `Once · ${describeWhen(new Date(once), now)}`;
   let c: Cron;
   try { c = parseCron(expr); } catch { return 'Invalid schedule'; }
   const e = (MACROS[expr.trim().toLowerCase()] ?? expr).trim().split(/\s+/);
@@ -98,6 +113,17 @@ export function describeCron(expr: string): string {
     if (c.dowAny && c.dom.size === 1) { const d = [...c.dom][0]; return `Monthly on day ${d} ${at}`; }
   }
   return expr;
+}
+
+/** "Today 18:00", "Tomorrow 09:30", "Fri 5 Dec 10:00" (local time). */
+export function describeWhen(d: Date, now = new Date()): string {
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(now)) / 86_400_000);
+  const at = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (diff === 0) return `Today ${at}`;
+  if (diff === 1) return `Tomorrow ${at}`;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${DAY_NAMES[d.getDay()].slice(0, 3)} ${d.getDate()} ${months[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ` ${d.getFullYear()}` : ''} ${at}`;
 }
 
 /** Builds a cron expression from the simple editor (preset + time + weekday). */

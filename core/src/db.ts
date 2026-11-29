@@ -9,6 +9,7 @@
 //      JSON in kv: `lotus.tasks.v1`, `lotus.routines.v1`; imported once, the kv keys are left as they were)
 //   4  memories.tier/chat_id/last_used (0.22: long-term, short-term and per-chat memory; existing rows are
 //      long-term)
+//   5  memories.why/from_chat (0.33: why Lotus remembered something, and the chat it learned it in)
 // New versions append a step to MIGRATIONS; never edit a step that has shipped.
 
 import { Database } from 'bun:sqlite';
@@ -103,6 +104,11 @@ const MIGRATIONS: ((sql: Database) => void)[] = [
     sql.run('ALTER TABLE memories ADD COLUMN chat_id TEXT');                        // 'chat' tier: whose notes
     sql.run('ALTER TABLE memories ADD COLUMN last_used INTEGER');                   // last recalled
     sql.run('CREATE INDEX IF NOT EXISTS memories_chat ON memories(chat_id)');
+  },
+  // 4 → 5
+  (sql) => {
+    sql.run('ALTER TABLE memories ADD COLUMN why TEXT');       // what the user said that showed it
+    sql.run('ALTER TABLE memories ADD COLUMN from_chat TEXT'); // the chat it was learned in (any layer)
   },
 ];
 

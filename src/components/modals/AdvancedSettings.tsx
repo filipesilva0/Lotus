@@ -2,7 +2,9 @@
 // API moved to Settings → Models in 0.28.0). Shown when Advanced mode is on (Settings → General).
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, RotateCw, Trash2 } from 'lucide-react';
+import { Check, Plus, RotateCw, Trash2 } from 'lucide-react';
+import { catalogConfig, MCP_CATALOG, NEEDS_LABEL, type CatalogEntry } from '../../plugins/mcpCatalog';
+import { openExternal } from '../../lib/open';
 import { LotusSettings } from '../../types/lotus';
 import { Toggle } from '../common/Toggle';
 import { Btn, IconBtn, Select, TextInput } from '../common/ui';
@@ -43,7 +45,7 @@ export function splitCommand(line: string): string[] {
 
 const readMcp = (): McpServerConfig[] => { try { const l = JSON.parse(kv.getItem(MCP_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } };
 
-const McpServers: React.FC = () => {
+export const McpServers: React.FC = () => {
   const [list, setList] = useState<McpServerConfig[]>(readMcp);
   const [status, setStatus] = useState<McpStatus[]>([]);
   const [adding, setAdding] = useState(false);
@@ -103,9 +105,70 @@ const McpServers: React.FC = () => {
           </div>
         </div>
       ) : (
-        <Btn icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setAdding(true)}>Add a tool server</Btn>
+        <Btn icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setAdding(true)}>Add your own server</Btn>
       )}
+      <McpCatalog list={list} onAdd={(c) => save([...list, c])} />
     </Section>
+  );
+};
+
+/** 0.33: well-known tool servers, added with one click (a folder or key asked first where needed). */
+const McpCatalog: React.FC<{ list: McpServerConfig[]; onAdd: (c: McpServerConfig) => void }> = ({ list, onAdd }) => {
+  const [req, setReq] = useState<{ node: boolean; uv: boolean } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [vals, setVals] = useState<Record<string, string>>({});
+  useEffect(() => { rpc<{ node: boolean; uv: boolean }>('mcp_requirements').then(setReq).catch(() => setReq(null)); }, []);
+  const added = (e: CatalogEntry) => list.some((c) => c.name === e.name || (e.args && c.args?.some((a) => e.args!.includes(a) && !a.startsWith('-') && !a.includes('{'))) || (!!e.url && c.url === e.url));
+  const pickFolder = async (key: string) => {
+    const { isTauri } = await import('../../lib/http');
+    if (!isTauri) return;
+    const { open: pick } = await import('@tauri-apps/plugin-dialog');
+    const p = await pick({ directory: true, multiple: false });
+    if (typeof p === 'string') setVals((v) => ({ ...v, [key]: p }));
+  };
+  const add = (e: CatalogEntry) => {
+    const c = catalogConfig(e, vals, `mcp-${e.id}-${Date.now().toString(36)}`);
+    if ('missing' in c) return;
+    onAdd(c);
+    setOpen(null); setVals({});
+  };
+  return (
+    <div className="mt-3">
+      <p className="text-[13px] font-semibold mb-1.5">Catalogue</p>
+      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {MCP_CATALOG.map((e) => {
+          const has = added(e);
+          const missing = e.needs && req && !req[e.needs] ? NEEDS_LABEL[e.needs] : null;
+          const c = open === e.id ? catalogConfig(e, vals, 'x') : null;
+          return (
+            <li key={e.id} className="rounded-[10px] border border-[var(--sep)] p-2.5">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-medium">{e.name}</p>
+                  <p className="text-[12px] text-[var(--color-text-muted)] leading-snug">{e.what}</p>
+                  <p className="mt-0.5 text-[12px] text-[var(--color-text-muted)]">{e.maker} · {e.licence} · <button type="button" className="underline" onClick={() => void openExternal(e.link)}>About</button></p>
+                  {e.caution && <p className="mt-0.5 text-[12px] text-[var(--c-orange)]">{e.caution}</p>}
+                  {missing && <p className="mt-0.5 text-[12px]">Needs {missing.name}: <button type="button" className="underline text-[var(--color-accent-vibrant)]" onClick={() => void openExternal(missing.link)}>get it</button>, then restart Lotus.</p>}
+                </div>
+                {has ? <span className="text-[12px] text-[var(--c-green)] inline-flex items-center gap-1 shrink-0"><Check className="w-3.5 h-3.5" />Added</span>
+                  : <Btn size="sm" variant="secondary" disabled={!!missing} onClick={() => (e.fields?.length ? setOpen(open === e.id ? null : e.id) : add(e))}>Add</Btn>}
+              </div>
+              {open === e.id && (
+                <div className="mt-2 space-y-1.5">
+                  {e.fields?.map((f) => (
+                    <div key={f.key} className="flex gap-1.5">
+                      <TextInput aria-label={f.label} placeholder={f.placeholder ?? f.label} type={f.kind === 'secret' ? 'password' : 'text'} autoComplete="off" value={vals[f.key] ?? ''} onChange={(ev) => setVals((v) => ({ ...v, [f.key]: ev.target.value }))} />
+                      {f.kind === 'folder' && <Btn size="sm" variant="ghost" onClick={() => void pickFolder(f.key)}>Choose…</Btn>}
+                    </div>
+                  ))}
+                  <div className="flex justify-end gap-2"><Btn size="sm" variant="ghost" onClick={() => setOpen(null)}>Cancel</Btn><Btn size="sm" variant="primary" disabled={!c || 'missing' in c} onClick={() => add(e)}>Add {e.name}</Btn></div>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 };
 

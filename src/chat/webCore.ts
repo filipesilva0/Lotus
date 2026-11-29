@@ -3,7 +3,7 @@
 
 
 export interface WebResult { title: string; url: string; snippet: string }
-export interface WebPage { url: string; title: string; text: string; error?: string }
+export interface WebPage { url: string; title: string; text: string; error?: string; /** 0.33: the site refused an automatic reader (403/429, a bot check). */ blocked?: boolean }
 
 /** Wikimedia's User-Agent policy: a name and a way to reach the maker (https://meta.wikimedia.org/wiki/User-Agent_policy). */
 export const WIKI_UA = 'LotusLocalAI/1.0 (https://github.com/filipesilva0/Lotus; desktop assistant)';
@@ -100,6 +100,30 @@ export const ENGINE_ORDER: EngineId[] = ['duckduckgo', 'bing', 'ddglite', 'wikip
 
 /** Words on a refusal page (DuckDuckGo, Bing, Cloudflare-style checks). */
 const BLOCK_RE = /bots use DuckDuckGo|anomaly-modal|challenge-form|complete the following challenge|captcha|unusual traffic|are you a (?:human|robot)|verify you are human|too many requests|rate.?limit/i;
+/** 0.33: a bot check page ("Just a moment…", "Verify you are human") rather than the page itself. */
+export function isBotWall(title: string, text: string): boolean {
+  const t = `${title}\n${text.slice(0, 1500)}`;
+  return text.length < 1500 && /just a moment|attention required|checking your browser|verify (you are|that you are) (a )?human|are you a robot|press (and hold|& hold)|enable javascript and cookies|access denied|captcha|pardon our interruption|unusual traffic/i.test(t);
+}
+
+/**
+ * 0.33: how much a set of results can be trusted. Thin = fewer than 3 results, or all from one site:
+ * the model is told to say so instead of sounding sure.
+ */
+export function sourceQuality(results: { url: string }[]): { sites: string[]; thin: boolean; note: string } {
+  const sites = [...new Set(results.map((r) => siteOf(r.url)).filter(Boolean))];
+  const thin = results.length > 0 && (results.length < 3 || sites.length < 2);
+  const note = !results.length ? '' : thin
+    ? `(Lotus) Only ${results.length} result${results.length === 1 ? '' : 's'} from ${sites.length} site${sites.length === 1 ? '' : 's'} (${sites.join(', ')}). The sources are thin: say so in your answer, say which site it comes from, and don't sound more sure than they are.`
+    : '';
+  return { sites, thin, note };
+}
+
+/** "https://www.bbc.co.uk/news/x" → "bbc.co.uk". */
+export function siteOf(url: string): string {
+  try { return new URL(url).hostname.replace(/^www\d?\./, '').toLowerCase(); } catch { return ''; }
+}
+
 export const looksBlocked = (status: number, html: string) => status === 202 || status === 403 || status === 429 || status === 503 || BLOCK_RE.test(html.slice(0, 200_000));
 
 /** Real target of a Bing link: direct, or `bing.com/ck/a?…&u=a1<base64url>…`. */
@@ -338,8 +362,9 @@ export function dataText(raw: string, type: string): string {
 
 export async function readPageWith(io: WebIO, url: string, signal?: AbortSignal): Promise<WebPage> {
   try {
-    const res = await io.fetch(url, { signal: io.timeout(10_000, signal), headers: { 'User-Agent': UA, Accept: 'text/html,text/plain;q=0.9,application/json;q=0.8,text/csv;q=0.8' } });
-    if (!res.ok) return { url, title: '', text: '', error: `HTTP ${res.status}` };
+    // 0.33: the headers a real browser sends; some sites refuse a request without them.
+    const res = await io.fetch(url, { signal: io.timeout(10_000, signal), headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,text/csv;q=0.8,*/*;q=0.5', 'Accept-Language': 'en-US,en;q=0.9', 'Upgrade-Insecure-Requests': '1' } });
+    if (!res.ok) return { url, title: '', text: '', error: `HTTP ${res.status}`, ...(res.status === 401 || res.status === 403 || res.status === 429 || res.status === 503 ? { blocked: true } : {}) };
     const type = res.headers.get('content-type') ?? '';
     const data = isDataType(type);
     if (!data && !/text\/(html|plain)|xhtml/i.test(type)) return { url, title: '', text: '', error: `Not a web page (${type.split(';')[0] || 'unknown type'})` };
@@ -347,7 +372,10 @@ export async function readPageWith(io: WebIO, url: string, signal?: AbortSignal)
     // 0.21: open data feeds (earthquakes, flights, satellites, weather…) answer JSON or CSV.
     if (data) return { url, title: url, text: dataText(raw, type) };
     if (/text\/plain/i.test(type)) return { url, title: url, text: raw.slice(0, 6000) };
-    return { url, ...readableText(raw) };
+    const page = readableText(raw);
+    // A "prove you're human" page instead of the article.
+    if (isBotWall(page.title, page.text)) return { url, title: page.title, text: '', error: 'The site asked to prove a person is reading (a bot check)', blocked: true };
+    return { url, ...page };
   } catch (e) {
     return { url, title: '', text: '', error: (e as Error).name === 'AbortError' ? 'Timed out' : (e as Error).message };
   }

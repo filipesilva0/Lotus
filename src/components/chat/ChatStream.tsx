@@ -1,6 +1,6 @@
 import { ReplyHeader } from '../common/ReplyHeader';
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Brain, BrainCircuit, Globe, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, FileText, Loader2, Pencil, RefreshCw, ThumbsDown, ThumbsUp, Wrench, User, AlertCircle, PanelRight, MoreHorizontal, Undo2, GitBranch, RotateCcw, X } from 'lucide-react';
+import { Bot, Brain, BrainCircuit, Globe, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, FileText, Loader2, Pencil, RefreshCw, ThumbsDown, ThumbsUp, Wrench, User, AlertCircle, PanelRight, MoreHorizontal, Undo2, GitBranch, RotateCcw, X, AlertTriangle, GraduationCap } from 'lucide-react';
 import { MenuItem, Popover } from '../common/Pane';
 import { branchPoints, childBranches, visibleMessages } from '../../chat/rewind';
 import { ChatMessage, ChatSession } from '../../types/lotus';
@@ -8,6 +8,7 @@ import { MarkdownLite } from '../../lib/markdownLite';
 import { copyText } from '../../lib/copyText';
 import { thinkLabel } from '../../chat/thinkLevel';
 import { openExternal } from '../../lib/open';
+import { siteOf } from '../../chat/webCore';
 import { Btn, IconBtn, TextArea, cx } from '../common/ui';
 import { parseChoices } from '../../chat/choices';
 import { ChoiceCard } from './ChoiceCard';
@@ -16,6 +17,7 @@ import { parseImageProposal, type ImageProposal } from '../../chat/imageProposal
 import { ImageProposalCard } from './ImageProposalCard';
 import { InstallCard } from './InstallCard';
 import { AgentSteps, CheckpointBar, UnverifiedNote } from './AgentSteps';
+import { CodeRun, runnableLang } from './CodeRun';
 import { draftLabel } from '../../chat/rethink';
 import type { ChatToolCall } from '../../types/lotus';
 import type { ChatSession as Session } from '../../types/lotus';
@@ -41,6 +43,8 @@ interface Props {
   allSessions?: Session[]; onOpenChat?: (id: string) => void;
   /** 0.29: keep one answer of a comparison (an index, or 'combined'). */
   onKeep?: (msgId: string, choice: number | 'combined') => void;
+  /** 0.33: "Save this as a skill" on a reply. */
+  onSaveSkill?: (msgId: string) => void;
 }
 
 export const ThinkingDrawer: React.FC<{ m: ChatMessage; mode: 'collapsed' | 'expanded' | 'hidden' }> = ({ m, mode }) => {
@@ -73,7 +77,7 @@ export const ThinkingDrawer: React.FC<{ m: ChatMessage; mode: 'collapsed' | 'exp
   );
 };
 
-export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, reasoningMode, onEdit, onRegenerate, onSwitch, onMemory, onOpenArtifact, onAnswer, onInstall, onImage, onFeedback, onStep, onRewind, onCancelRewind, onBranch, allSessions = [], onOpenChat, onKeep }) => {
+export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, reasoningMode, onEdit, onRegenerate, onSwitch, onMemory, onOpenArtifact, onAnswer, onInstall, onImage, onFeedback, onStep, onRewind, onCancelRewind, onBranch, allSessions = [], onOpenChat, onKeep, onSaveSkill }) => {
   const modelName = session.model || 'The model';
   const end = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -161,7 +165,8 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                           codeActions={(lang, code) => (<>
                             <button type="button" onClick={() => void copyText(code)} className="h-6 px-2 rounded-[5px] bg-black/50 text-white text-[12px]">Copy</button>
                             <button type="button" onClick={() => onOpenArtifact(lang, code)} className="h-6 px-2 rounded-[5px] bg-black/50 text-white text-[12px] inline-flex items-center gap-1"><PanelRight className="w-3 h-3" />Open in Artifacts</button>
-                          </>)} />
+                          </>)}
+                          codeFooter={user || m.isStreaming ? undefined : (lang, code) => (runnableLang(lang) ? <CodeRun lang={lang} code={code} /> : null)} />
                       : m.isStreaming ? <span className="text-[var(--color-text-muted)] animate-pulse">{m.tools?.some((t) => t.status === 'waiting') ? 'Waiting for your answer above…' : m.tools?.find((t) => t.status === 'running')?.label.concat('…') ?? (m.thinking ? `${modelName} is reasoning before it answers…` : `${modelName} is reading your message…`)}</span> : null}
                     {img?.pending && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] animate-pulse">Choosing the image settings…</p>}
                     {inst?.pending && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] animate-pulse">Preparing an install request…</p>}
@@ -207,9 +212,10 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                     {m.sources.map((s) => (
                       <button key={s.n} type="button" onClick={() => void openExternal(s.url)} title={s.title}
                         className="inline-flex items-center gap-1.5 h-6 px-2 max-w-[260px] rounded-[6px] text-[12px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] hover:bg-[var(--hover)]">
-                        <span className="font-semibold text-[var(--color-accent-vibrant)]">{s.n}</span><span className="truncate">{s.title}</span><ExternalLink className="w-3 h-3 shrink-0 opacity-60" />
+                        <span className="font-semibold text-[var(--color-accent-vibrant)]">{s.n}</span>{siteOf(s.url) && <span className="text-[var(--color-text-muted)] shrink-0">{siteOf(s.url)}</span>}<span className="truncate">{s.title}</span><ExternalLink className="w-3 h-3 shrink-0 opacity-60" />
                       </button>
                     ))}
+                    {m.sourcesThin && <span className="inline-flex items-center gap-1 h-6 px-2 rounded-[6px] text-[12px] text-[var(--c-orange)] bg-[color-mix(in_srgb,var(--c-orange)_12%,transparent)]" title="The web search found fewer than 3 results, or all from one site. Check before relying on this answer."><AlertTriangle className="w-3 h-3" />Few sources</span>}
                   </div>
                 )}
 
@@ -243,6 +249,15 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
 
                 {/* HIG Generative AI: edit, retry and feedback sit next to the output. The latest reply always shows them. */}
                 {!user && m.feedbackNote && <p role="status" className="mt-1 text-[12px] text-[var(--color-text-muted)]">{m.feedbackNote}</p>}
+                {!user && onSaveSkill && !m.isStreaming && (m.skillSaved || (m.feedback === 'good' && (m.tools ?? []).filter((t) => t.status === 'done').length >= 2)) && (
+                  <p role="status" className="mt-1 flex items-center gap-2 text-[12px] text-[var(--color-text-muted)]">
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    {!m.skillSaved && <>That went well. Save how it was done, so Lotus does it the same way next time?<Btn size="sm" variant="secondary" onClick={() => onSaveSkill(m.id)}>Save as Skill</Btn></>}
+                    {m.skillSaved?.status === 'saving' && <><Loader2 className="w-3 h-3 animate-spin" />Writing the skill…</>}
+                    {m.skillSaved?.status === 'saved' && <>Saved as the skill “{m.skillSaved.name}” (Assistant → Skills).</>}
+                    {m.skillSaved?.status === 'error' && <span className="text-[var(--c-red)]">{m.skillSaved.error}</span>}
+                  </p>
+                )}
                 <div className={cx('mt-1 flex items-center gap-0.5 h-6 transition-opacity', !(isLast && !user && !m.isStreaming) && 'opacity-0 group-hover:opacity-100 focus-within:opacity-100', user && 'flex-row-reverse')}>
                   {b && b.list.length > 1 && (
                     <span className="inline-flex items-center text-[12px] text-[var(--color-text-muted)] tabular-nums">
@@ -255,12 +270,13 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                   <IconBtn label={copied === m.id ? 'Copied' : 'Copy'} className="!w-6 !h-6" onClick={() => void copy(user ? m.content : body, m.id)}>{copied === m.id ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
                   {copyFailed === m.id && <span role="alert" className="text-[12px] text-[var(--c-red)]">Couldn’t copy. Select the text and press Ctrl+C.</span>}
                   {!user && !m.isStreaming && !isStreaming && <IconBtn label="Try again" className="!w-6 !h-6" onClick={() => onRegenerate(m.id)}><RefreshCw className="w-3.5 h-3.5" /></IconBtn>}
-                  {!m.isStreaming && !isStreaming && (onRewind || onBranch) && (
+                  {!m.isStreaming && !isStreaming && (onRewind || onBranch || onSaveSkill) && (
                     <Popover align={user ? 'right' : 'left'} up trigger={(_o, t) => <IconBtn label="More" className="!w-6 !h-6" onClick={t}><MoreHorizontal className="w-3.5 h-3.5" /></IconBtn>}>
                       {(close) => (<div className="w-[250px]">
                         {onRewind && !isLast && <MenuItem onClick={() => { onRewind(m.id); close(); }}><Undo2 className="w-3.5 h-3.5" />Go back to here</MenuItem>}
                         {user && <MenuItem onClick={() => { onEdit(m.id, m.content); close(); }}><RotateCcw className="w-3.5 h-3.5" />Retry from here</MenuItem>}
                         {onBranch && <MenuItem onClick={() => { onBranch(m.id); close(); }}><GitBranch className="w-3.5 h-3.5" />Branch into a new chat</MenuItem>}
+                        {onSaveSkill && !user && m.content.trim() && <MenuItem onClick={() => { onSaveSkill(m.id); close(); }}><GraduationCap className="w-3.5 h-3.5" />Save this as a skill</MenuItem>}
                       </div>)}
                     </Popover>
                   )}

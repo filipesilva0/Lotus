@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bot, Check, ChevronDown, Globe, History, Loader2, Play, RotateCcw, Square, Timer, Trash2, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, Globe, History, Loader2, Play, RotateCcw, Split, Square, Timer, Trash2, X } from 'lucide-react';
 import { emitEvent } from '../../lib/bus';
 import { loadIsland } from '../../island/state';
 import { blockedBy, blockersOf, COLUMNS, Priority, runAction, Status, Task, TaskLink } from '../../tasks/kanban';
@@ -22,6 +22,8 @@ export const TaskInspector: React.FC<{ task: Task; all: Task[]; onClose: () => v
   const [linkType, setLinkType] = useState<TaskLink['type'] | 'blocked-by'>('blocks');
   const [openStep, setOpenStep] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
+  // 0.33: Break This Down (the model splits the task into cards).
+  const [split, setSplit] = useState<{ busy: boolean; note?: string; error?: string }>({ busy: false });
   useEffect(() => { setTitle(t.title); setDesc(t.description); setEditDesc(!t.description); }, [t.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patch = (fn: (x: Task) => Task) => store.patch(t.id, fn);
@@ -74,6 +76,16 @@ export const TaskInspector: React.FC<{ task: Task; all: Task[]; onClose: () => v
           {running && <p className="mt-2 text-[12px] inline-flex items-center gap-1.5 text-[var(--color-accent-vibrant)]"><Loader2 className="w-3.5 h-3.5 animate-spin" />{t.run?.state === 'queued' ? 'Waiting for a free agent slot (limited by video memory).' : t.log[t.log.length - 1]?.text}</p>}
           {t.run?.state === 'failed' && t.run.error && t.run.error !== 'Stopped' && <Banner tone="error" className="mt-2">{t.run.error}</Banner>}
           {blockers.length > 0 && <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">Waiting for {blockers.map((b) => `“${b.title}”`).join(', ')}.</p>}
+          {agentAvailable() && t.status !== 'done' && !running && (
+            <div className="mt-3 pt-3 border-t border-[var(--sep)]">
+              <Btn size="sm" variant="secondary" icon={<Split className="w-3.5 h-3.5" />} loading={split.busy}
+                onClick={() => { setSplit({ busy: true }); void store.breakDown(t.id).then((r) => setSplit('error' in r ? { busy: false, error: r.error } : { busy: false, note: `Made ${r.count} cards in order. Each waits for the one before, and this task waits for all of them.` })); }}>
+                Break This Down
+              </Btn>
+              <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] leading-snug">{split.note ?? 'A big job? Lotus splits it into smaller cards in the order to do them, and says which ones it can do and which are yours.'}</p>
+              {split.error && <Banner tone="error" className="mt-2">{split.error}</Banner>}
+            </div>
+          )}
         </Section>
 
         {t.result && (

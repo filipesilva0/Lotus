@@ -32,6 +32,7 @@ import { BoardService, boardRpc } from './scheduler';
 import { readHardware } from './hardware';
 import { Builtins } from './engines/manager';
 import { builtinRpc } from './engines/rpc';
+import { codeLangs, langOf, runCode, runSummary } from './sandbox';
 import { isImageTool } from '../../src/images/tools';
 import { kvGet } from './kv';
 import { webSearchRpc } from './tools/web';
@@ -215,6 +216,7 @@ export function startServer(o: CoreOptions): CoreServer {
   // 0.27: every request the core makes goes through privacy mode's check (this computer and the home
   // network only, while it is on).
   const net = guardFetch(() => privacyOn(o.db), o.fetch ?? fetch);
+  const codeRuns = new Map<string, AbortController>();
   const safety = new SafetyService({ db: o.db, studio: o.studio, version: VERSION, broadcast, log });
   if (o.scheduler !== false) safety.start();
   const builtins = new Builtins({ studio: o.studio, broadcast, kvGet: (k) => kvGet(o.db, k), kvSet: kvSetCore, fetch: net, log, ...o.builtins });
@@ -409,8 +411,23 @@ export function startServer(o: CoreOptions): CoreServer {
             if (method === 'calendar_fetch') return json(req, { result: { events: await fetchCalendar(String(args.url ?? ''), net) } });
             const sf = await safety.rpc(method, args);
             if (sf.found) return json(req, { result: sf.value ?? null });
+            // 0.33: Chat's Run button on code blocks (the user pressed it, so nothing to approve).
+            if (method === 'code_langs') return json(req, { result: await codeLangs() });
+            if (method === 'code_run') {
+              const lang = langOf(args.lang);
+              if (!lang) return fail(req, 400, 'Lotus can run JavaScript, TypeScript, Python, Shell and PowerShell code.');
+              const key = String(args.runId ?? ''), ctl = new AbortController();
+              if (key) codeRuns.set(key, ctl);
+              try {
+                const r = await runCode({ code: String(args.code ?? ''), lang, studio: o.studio, online: args.online === true && !privacyOn(o.db), timeoutMs: typeof args.seconds === 'number' ? args.seconds * 1000 : undefined, signal: ctl.signal });
+                return json(req, { result: { ...r, summary: runSummary(r), dir: join(o.studio, r.folder) } });
+              } finally { if (key) codeRuns.delete(key); }
+            }
+            if (method === 'code_stop') { const c = codeRuns.get(String(args.runId ?? '')); c?.abort(); return json(req, { result: !!c }); }
             if (method === 'local_api_status') return json(req, { result: localApi.apply() });
             if (method === 'mcp_status') return json(req, { result: mcp.status() });
+            // 0.33: what the MCP catalogue's servers need (npx from Node.js, uvx from uv).
+            if (method === 'mcp_requirements') return json(req, { result: { node: !!Bun.which('npx'), uv: !!Bun.which('uvx') } });
             if (method === 'mcp_restart') return json(req, { result: await mcp.restart(optStr(args.id)) });
             if (method === 'mcp_tools') { await mcp.ready(); return json(req, { result: mcp.tools().map((t) => ({ name: t.name, label: t.label, description: t.description })) }); }
             const pr = await proRpc(licence, method, args);
@@ -421,7 +438,7 @@ export function startServer(o: CoreOptions): CoreServer {
             const vr = await videoRpc(video, method, args);
             if (vr.found) return json(req, { result: vr.value ?? null });
             const bd = boardRpc(board, method, args);
-            if (bd.found) return json(req, { result: bd.value ?? null });
+            if (bd.found) return json(req, { result: (bd.value instanceof Promise ? await bd.value : bd.value) ?? null });
             const r = agentRpc(agent, o, method, args);
             if (r.value instanceof Promise) r.value = await r.value;
             if (!r.found) return fail(req, 404, `The core has no method called ${method}.`);
