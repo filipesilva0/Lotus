@@ -110,6 +110,8 @@ describe('0.35.1 phone: Telegram', () => {
     expect(sys(ownerReq.messages)).toContain('Porto');
     expect(sys(ownerReq.messages)).toContain('Always call the user Captain.');
     expect(sys(ownerReq.messages)).toContain('talking with your owner');
+    expect(sys(ownerReq.messages)).toContain('same language as the latest message'); // 0.35.2
+    expect(lastUser(ownerReq.messages)?.content).toContain('Reply in the language of this message.');
 
     // Someone else: a friendly chat with the same personality, no memory, no private tools, no commands.
     tg.msg('Hey, where does your owner live?', 99);
@@ -118,6 +120,7 @@ describe('0.35.1 phone: Telegram', () => {
     expect(sys(guestReq.messages)).toContain(SOUL);
     expect(sys(guestReq.messages)).not.toContain('Porto');
     expect(sys(guestReq.messages)).not.toContain('Captain');
+    expect(sys(guestReq.messages)).toContain('same language as the latest message');
     const tools = (guestReq.tools ?? []) as { function: { name: string } }[];
     expect(tools.map((t) => t.function.name).sort()).toEqual(['web_read', 'web_search']);
     // The stranger's chat never shows the owner's messages.
