@@ -23,6 +23,7 @@ import { effectiveNumCtx, hardware, modelCapabilities } from '../hardware/monito
 import { agentPool } from '../agents/pool';
 import { loadMemory, memoryStore, useMemoryStore } from '../memory/store';
 import { buildRecall } from '../memory/recall';
+import { LANGUAGE_RULE } from '../chat/language';
 import { maybeTidy } from '../memory/tidy';
 import { feedbackEffect, feedbackNote, type Feedback } from '../chat/feedback';
 import { considerSkill, correction, isComplexExchange, positiveFeedback, recordUse, recordWin, reflect, refineSkill, saveAsSkill, shouldReflect } from '../memory/learn';
@@ -251,7 +252,7 @@ export function useChat(settings: LotusSettings) {
       });
       usedSkillIds = recall.usedSkills.map((k) => k.id);
       // 0.25: the chat's personality and reply style go right after the soul.
-      let system = `${s.systemPrompt}${personalityBlock(findPersonality(s.personalities, session0.personalityId))}${replyStyleBlock(replyStyleOf(session0.replyStyle, s.replyStyle))}\n\nToday's date is ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Format replies with GitHub Flavored Markdown when it helps (tables, task lists, code blocks).`;
+      let system = `${s.systemPrompt}${personalityBlock(findPersonality(s.personalities, session0.personalityId))}${replyStyleBlock(replyStyleOf(session0.replyStyle, s.replyStyle))}\n\nToday's date is ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Format replies with GitHub Flavored Markdown when it helps (tables, task lists, code blocks).${LANGUAGE_RULE}`;
       system += CHOICES_INSTRUCTIONS;
       // 0.15.1: the install and image instructions (about 2,500 characters) only go with messages that
       // need them; on an 8 GB card every token of the system prompt delays the first word.
@@ -484,7 +485,7 @@ export function useChat(settings: LotusSettings) {
   const compareSystem = (session: ChatSession, personalityId: string) => {
     const s = setRef.current;
     const budget = Math.max(4000, hardware.get().plan.contextBudgetTokens * 4);
-    let system = `${s.systemPrompt}${personalityBlock(findPersonality(s.personalities, personalityId || session.personalityId))}${replyStyleBlock(replyStyleOf(session.replyStyle, s.replyStyle))}\n\nToday's date is ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Format replies with GitHub Flavored Markdown when it helps (tables, task lists, code blocks).`;
+    let system = `${s.systemPrompt}${personalityBlock(findPersonality(s.personalities, personalityId || session.personalityId))}${replyStyleBlock(replyStyleOf(session.replyStyle, s.replyStyle))}\n\nToday's date is ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Format replies with GitHub Flavored Markdown when it helps (tables, task lists, code blocks).${LANGUAGE_RULE}`;
     system += contextPayload(session.context, undefined, Math.max(2000, budget - system.length));
     return system;
   };
