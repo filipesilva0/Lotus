@@ -394,7 +394,7 @@ export class BoardService implements BoardAccess {
           const model = this.model();
           if (!model) throw new Error('No model selected. Choose one in Chat or Settings → Models.');
           const tools = readAgentSettings(this.o.db).enabled;
-          const out = await this.run({ model, source: 'routine', ref: r.id, memoryOn: true, web: r.web, ...(tools ? {} : { only: [] }), prompt: r.prompt.slice(0, 400),
+          const out = await this.run({ model, source: 'routine', ref: r.id, memoryOn: true, web: r.web, ...(tools ? {} : { only: [] }), ...(r.folders?.length ? { folders: r.folders } : {}), prompt: r.prompt.slice(0, 400),
             messages: [{ role: 'system', content: ROUTINE_SYSTEM(r, tools) }, { role: 'user', content: r.prompt }], options: { temperature: 0.4, numPredict: 2000 } }, signal);
           const warn = out.unverified.length ? `\n\n> Lotus check: this says it did things no step did (${out.unverified.join(', ')}).` : '';
           const output = `${out.content.trim()}${warn}`;

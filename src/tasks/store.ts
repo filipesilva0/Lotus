@@ -45,6 +45,8 @@ export interface Routine {
   web: boolean;
   /** Run once at start-up if a run was missed while Lotus was closed. */
   catchUp: boolean;
+  /** 0.34: extra folders its run may use (the downloads clean-up reads Downloads). */
+  folders?: string[];
   nextRun?: number;
   lastRun?: number;
   running?: boolean;

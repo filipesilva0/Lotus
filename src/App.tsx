@@ -27,6 +27,7 @@ import { setLiveSettings } from './lib/liveSettings';
 import { hardware, startHardwareMonitor } from './hardware/monitor';
 import { contextItemFromText } from './chat/helpers';
 import { startScheduler } from './tasks/store';
+import { startAutomationHelpers } from './tasks/automationStore';
 import { loadMemory } from './memory/store';
 import { SettingsModal, type SettingsTab } from './components/modals/SettingsModal';
 import { PrivacyBadge } from './components/common/PrivacyBadge';
@@ -332,7 +333,7 @@ export default function App() {
   // Work runs too (session 16), and spoken questions / permission prompts when voice is on.
   const work = useWork(settings);
   useEffect(() => { startVoiceController(); }, []);
-  useEffect(() => { startHardwareMonitor(); void loadMemory(); startScheduler(); }, []);
+  useEffect(() => { startHardwareMonitor(); void loadMemory(); startScheduler(); startAutomationHelpers(); }, []);
 
   // The chat model can change its soul (system prompt) with soul.update (0.10.5); the core saves it in
   // the settings, so take that one field from there.
