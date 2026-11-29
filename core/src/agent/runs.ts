@@ -4,8 +4,8 @@
 import type { Db } from '../db';
 import type { Step } from './types';
 
-export type RunSource = 'chat' | 'work' | 'island' | 'task' | 'routine' | 'call';
-export const RUN_SOURCES: RunSource[] = ['chat', 'work', 'island', 'task', 'routine', 'call'];
+export type RunSource = 'chat' | 'work' | 'island' | 'task' | 'routine' | 'call' | 'automation' | 'phone';
+export const RUN_SOURCES: RunSource[] = ['chat', 'work', 'island', 'task', 'routine', 'call', 'automation', 'phone'];
 
 export interface RunRow {
   id: string; chatId: string | null; created: number; finished: number | null; model: string; mode: string | null;

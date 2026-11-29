@@ -48,6 +48,8 @@ import { appendNote } from './quickNotes';
 import { captureScreen } from './tools/computer';
 import { guardFetch, privacyOn } from './privacy';
 import { SafetyService } from './safety';
+import { AutomationService, automationRpc } from './automations';
+import { PhoneService, phoneRpc } from './phone';
 
 const MAX_WORK_UPLOAD = 4 * 1024 ** 3;
 /** A safe file name for a video, picture or sound added to a Work folder; null for anything else. */
@@ -75,6 +77,8 @@ export interface CoreOptions {
   scheduler?: boolean;
   /** Tests: Lotus Pro licence options (fake Freemius, fixed clock, temp trial marker). */
   licence?: Partial<LicenceOptions>;
+  /** Tests: fake Telegram and Discord addresses for the phone bots (0.34). */
+  phone?: { telegramApi?: string; discordApi?: string; pollSeconds?: number };
 }
 
 const DEFAULT_ORIGINS = ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost', 'http://127.0.0.1:3000', 'http://localhost:3000'];
@@ -173,7 +177,7 @@ async function videoRpc(v: VideoEditService, method: string, a: Json): Promise<{
   }
 }
 
-export type CoreServer = Server<{ id: number }> & { agent: AgentService; builtins: Builtins; board: BoardService; licence: Licence; mcp: McpHub; localApi: LocalApi; video: VideoEditService; safety: SafetyService };
+export type CoreServer = Server<{ id: number }> & { agent: AgentService; builtins: Builtins; board: BoardService; licence: Licence; mcp: McpHub; localApi: LocalApi; video: VideoEditService; safety: SafetyService; automations: AutomationService; phone: PhoneService };
 
 export function startServer(o: CoreOptions): CoreServer {
   const log = o.log ?? (() => undefined);
@@ -234,12 +238,17 @@ export function startServer(o: CoreOptions): CoreServer {
   const board = new BoardService({ db: o.db, agent, broadcast, log });
   agent.board = board;
   if (o.scheduler !== false) board.start();
+  // 0.34: automations (when this happens, do that) and the phone bots, next to the board.
+  const phoneBox: { p?: PhoneService } = {};
+  const automations = new AutomationService({ db: o.db, studio: o.studio, board, agent, builtins, broadcast, log, phoneSend: (text, file) => phoneBox.p ? phoneBox.p.send(text, file) : Promise.resolve('Phone is not ready.') });
+  const phone = phoneBox.p = new PhoneService({ db: o.db, studio: o.studio, board, automations, broadcast, fetch: net, log, ...o.phone });
+  if (o.scheduler !== false) { automations.start(); phone.apply(); }
   // MCP tool servers (Advanced mode): started now and whenever their list changes.
   const mcp = new McpHub({ kvGet: (k) => kvGet(o.db, k), fetch: net, log, onChange: () => broadcast({ type: 'mcp' }) });
   agent.mcp = mcp;
   if (mcp.configs().length) void mcp.ready();
   // The local API for other apps (Advanced mode): off unless turned on in Settings.
-  const localApi = new LocalApi({ db: o.db, builtins, fetch: o.fetch, log });
+  const localApi = new LocalApi({ db: o.db, builtins, fetch: o.fetch, log, automations });
   if (o.scheduler !== false) localApi.apply();
   const licence = new Licence({ dataDir: o.db.dir, fetch: net, log, ...o.licence });
   // The 30-day recheck: once shortly after start, then daily. It never blocks anything when offline.
@@ -296,6 +305,8 @@ export function startServer(o: CoreOptions): CoreServer {
             if (Object.keys(done.set).length || done.remove.length) broadcast({ type: 'kv', ...done, origin: str(body.origin) });
             if (MCP_KEY in done.set || done.remove.includes(MCP_KEY)) void mcp.ready();
             if (LOCAL_API_KEY in done.set || done.remove.includes(LOCAL_API_KEY)) localApi.apply();
+            // 0.34: privacy mode switched on or off: the phone bots pause or go on.
+            if ('lotus.settings.v1' in done.set) phone.privacyChanged();
             return json(req, { ok: true });
           }
         }
@@ -437,6 +448,10 @@ export function startServer(o: CoreOptions): CoreServer {
             }
             const vr = await videoRpc(video, method, args);
             if (vr.found) return json(req, { result: vr.value ?? null });
+            const au = automationRpc(automations, method, args);
+            if (au.found) return json(req, { result: au.value ?? null });
+            const ph = await phoneRpc(phone, method, args);
+            if (ph.found) return json(req, { result: ph.value ?? null });
             const bd = boardRpc(board, method, args);
             if (bd.found) return json(req, { result: (bd.value instanceof Promise ? await bd.value : bd.value) ?? null });
             const r = agentRpc(agent, o, method, args);
@@ -459,5 +474,5 @@ export function startServer(o: CoreOptions): CoreServer {
       message() { /* clients only listen */ },
     },
   });
-  return Object.assign(server, { agent, builtins, board, licence, mcp, localApi, video, safety });
+  return Object.assign(server, { agent, builtins, board, licence, mcp, localApi, video, safety, automations, phone });
 }

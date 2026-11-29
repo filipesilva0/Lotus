@@ -41,8 +41,8 @@ export interface Task {
   run?: { state: 'queued' | 'running' | 'failed' | 'done'; jobId?: string; error?: string; startedAt?: number; finishedAt?: number };
   /** The agent's final write-up (Markdown). */
   result?: string;
-  /** Created by a routine. */
-  source?: { routineId: string; name: string };
+  /** Created by a routine (or, 0.34, an automation: routineId is then empty). */
+  source?: { routineId: string; name: string; automationId?: string };
 }
 
 const now = () => Date.now();
@@ -54,7 +54,7 @@ export function newTask(id: string, p: Partial<Task> & { title: string }, all: T
   return {
     id, title: p.title.trim(), description: p.description ?? '', status, assignee: p.assignee ?? 'me', priority: p.priority ?? 'normal',
     labels: p.labels ?? [], due: p.due, steps: p.steps ?? [], links: p.links ?? [], web: p.web, order, created: now(), updated: now(),
-    log: [{ at: now(), text: p.source ? `Created by routine “${p.source.name}”` : 'Created', kind: 'status' }], source: p.source,
+    log: [{ at: now(), text: p.source ? `Created by ${p.source.automationId ? 'automation' : 'routine'} “${p.source.name}”` : 'Created', kind: 'status' }], source: p.source,
   };
 }
 

@@ -96,6 +96,8 @@ export class BoardService implements BoardAccess {
   private routineRunning = new Set<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private cfg: RunnerConfig = { model: '', numCtx: 0, limit: 1 };
+  /** 0.34: told when Lotus finishes a task, or a task is moved to Done (automations.ts listens). */
+  onTaskEvent?: (t: Task, how: 'finished' | 'done') => void;
 
   constructor(private o: { db: Db; agent: AgentService; broadcast: (e: Record<string, unknown>) => void; log?: (m: string) => void }) {
     // A run that was going when the core stopped did not finish.
@@ -110,7 +112,14 @@ export class BoardService implements BoardAccess {
   tasks(): Task[] { return listTasks(this.o.db); }
   routines(): Routine[] { return listRoutines(this.o.db).map((r) => (this.routineRunning.has(r.id) ? { ...r, running: true } : r)); }
   setTasks(list: Task[]): void {
-    if (saveTasks(this.o.db, list).changed) this.changed('tasks');
+    const before = this.onTaskEvent ? new Map(this.tasks().map((t) => [t.id, t.status])) : null;
+    if (saveTasks(this.o.db, list).changed) {
+      this.changed('tasks');
+      if (before) for (const t of list) if (t.status === 'done' && before.has(t.id) && before.get(t.id) !== 'done') this.taskEvent(t, 'done');
+    }
+  }
+  private taskEvent(t: Task, how: 'finished' | 'done') {
+    try { this.onTaskEvent?.(t, how); } catch (e) { this.o.log?.(`task event: ${(e as Error).message}`); }
   }
   setRoutines(list: Routine[]): void {
     if (saveRoutines(this.o.db, list).changed) this.changed('routines');
@@ -242,12 +251,31 @@ export class BoardService implements BoardAccess {
     try {
       const result = await this.taskAgent(id, signal);
       this.patch(id, (x) => ({ ...x, result, status: 'review', run: { state: 'done', jobId, startedAt, finishedAt: Date.now() }, log: [...x.log, { at: Date.now(), text: 'Finished. Ready for review.', kind: 'status' }] }));
+      const done = this.tasks().find((t) => t.id === id);
+      if (done) this.taskEvent(done, 'finished');
     } catch (e) {
       const stop = isAbort(e) || signal.aborted;
       const msg = stop ? 'Stopped' : (e as Error)?.message || String(e);
       if (!this.tasks().some((t) => t.id === id)) return; // deleted while running
       this.patch(id, (x) => ({ ...x, run: { state: 'failed', jobId, error: msg, startedAt, finishedAt: Date.now() }, log: [...x.log, { at: Date.now(), text: stop ? 'Stopped' : `Failed: ${msg}`, kind: 'error' }] }));
     }
+  }
+
+  /** 0.34: the chat model background jobs use (automations, phone messages). */
+  chatModel(): string { return this.model(); }
+  /** 0.34: an unattended agent run with the board's context size (automations, phone messages). */
+  runAgent(a: Omit<StartArgs, 'model' | 'unattended'> & { model: string }, signal: AbortSignal, on?: (e: AgentEvent) => void) { return this.run(a, signal, on); }
+  /** 0.34: another background job in the same queue as tasks and routines, so they never overfill memory. */
+  enqueueJob(key: string, label: string, priority: 0 | 1, go: (signal: AbortSignal) => Promise<void>): string {
+    const id = uid('job');
+    this.enqueue({ id, key, label, priority, go });
+    return id;
+  }
+  /** 0.34: stops every queued or running job whose key starts with this. */
+  cancelJobs(prefix: string) {
+    for (const j of [...this.queue]) if (j.key.startsWith(prefix)) { this.queue.splice(this.queue.indexOf(j), 1); j.ctrl.abort(); }
+    for (const j of this.active.values()) if (j.key.startsWith(prefix)) j.ctrl.abort();
+    this.o.broadcast({ type: 'board', jobs: this.jobs() });
   }
 
   private model(): string {
