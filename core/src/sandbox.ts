@@ -15,7 +15,7 @@
 // it is not a wall against code written on purpose to break out, so code.run still asks first.
 
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 
 export type CodeLang = 'javascript' | 'typescript' | 'python' | 'shell' | 'powershell';
@@ -374,9 +374,11 @@ export async function runCode(o: RunCodeOpts): Promise<CodeResult> {
   mkdirSync(root, { recursive: true });
   pruneBoxes(root, KEEP_BOXES - 1);
   const id = `box-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${Math.random().toString(36).slice(2, 7)}`;
-  const box = join(root, id);
+  mkdirSync(join(root, id, '.tmp'), { recursive: true });
+  // The real path (macOS keeps temp and some home folders behind /var → /private/var links, Windows can
+  // use short 8.3 names), so the guards, the traceback tidy-up and the change list all see one spelling.
+  const box = realpathSync.native(join(root, id));
   const meta = join(box, '.lotus');
-  mkdirSync(join(box, '.tmp'), { recursive: true });
   mkdirSync(meta, { recursive: true });
   for (const f of o.inputs ?? []) {
     const name = basename(f.name).replace(/[<>:"|?*\x00-\x1f]/g, '_');
@@ -454,7 +456,7 @@ export async function runCode(o: RunCodeOpts): Promise<CodeResult> {
   try { logText = readFileSync(log, 'utf8'); } catch { /* none */ }
   const touched = [...changes, ...readTouchLog(logText, box).filter((t) => !(t.change === 'read' && changes.some((c) => c.path === t.path)))];
   const so = cutText(rawOut), se = cutText(tidyErr(rawErr, box));
-  const folder = relative(o.studio, box).split(sep).join('/');
+  const folder = relative(realpathSync.native(o.studio), box).split(sep).join('/');
   return {
     ok: !timedOut && !stopped && exitCode === 0, lang: o.lang, exitCode: timedOut || stopped ? null : exitCode,
     stdout: so.text, stderr: se.text, timedOut, stopped, cut: so.cut || se.cut, ms: Date.now() - t0, folder, touched, offline,
@@ -466,6 +468,8 @@ export async function runCode(o: RunCodeOpts): Promise<CodeResult> {
 export function tidyErr(s: string, box: string): string {
   const lines = s.split('\n');
   const out: string[] = [];
+  // The box's folder however the program spelled it (C:\Users\RUNNER~1 vs C:\Users\runneradmin, /var vs /private/var).
+  const anyBox = new RegExp(`[^"'\\s]*${(box.split(/[\\/]/).pop() ?? box).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]`, 'gi');
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     const guardFrame = /[\\/]\.lotus[\\/]guard\.(py|cjs)/.test(l) || /File "<frozen runpy>"/.test(l) || /^\s+File ".*[\\/]runpy\.py"/.test(l);
@@ -473,7 +477,7 @@ export function tidyErr(s: string, box: string): string {
       if (/^\s+File /.test(l)) { while (i + 1 < lines.length && (/^\s{4}\S/.test(lines[i + 1]) || /^\s*[~^]+\s*$/.test(lines[i + 1])) && !/^\s+File /.test(lines[i + 1])) i++; }
       continue;
     }
-    out.push(l.split(box + sep).join('').split(box + '/').join(''));
+    out.push(l.replace(anyBox, '').split(box + sep).join('').split(box + '/').join(''));
   }
   return out.join('\n').trim();
 }
