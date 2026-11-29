@@ -97,6 +97,9 @@ describe('the locked box (sandbox.ts)', () => {
     const log = ['{"change":"read","path":"/box/data.csv"}', '{"change":"read","path":"/box/data.csv"}', '{"change":"read","path":"/box/.lotus/guard.cjs"}', '{"change":"blocked","path":"api.x.com","why":"go online"}', 'junk'].join('\n');
     expect(readTouchLog(log, '/box')).toEqual([{ path: 'data.csv', change: 'read' }, { path: 'api.x.com', change: 'blocked', why: 'go online' }]);
     expect(tidyErr('Traceback (most recent call last):\n  File "/box/.lotus/guard.py", line 99, in <module>\n    runpy.run_path(x)\n    ~~~~^^^\n  File "/box/main.py", line 2\nValueError: x', '/box')).toBe('Traceback (most recent call last):\n  File "main.py", line 2\nValueError: x');
+    // The same box spelled another way (macOS /private/var, Windows short names): still cut.
+    expect(tidyErr('  File "/private/var/t/Sandbox/box-1-ab/main.py", line 7', '/var/t/Sandbox/box-1-ab')).toBe('File "main.py", line 7');
+    expect(tidyErr('  File "C:\\Users\\runneradmin\\T\\box-2-cd\\main.py", line 1', 'C:\\Users\\RUNNER~1\\T\\box-2-cd')).toBe('File "main.py", line 1');
   });
 
   test('code.run: the model gets the output and what was touched; inputs are copies; shell always asks', async () => {
@@ -285,5 +288,18 @@ describe('Break this down', () => {
     expect(all.find((t) => t.id === big.id)!.log.some((l) => l.text.startsWith('Broken down into 3 cards'))).toBe(true);
     expect(await board.breakDown('nope')).toEqual({ error: 'Task not found.' });
     board.stop();
+  });
+});
+
+describe('the locked box behind a linked folder (macOS keeps temp folders behind /var → /private/var)', () => {
+  test.skipIf(process.platform === 'win32')('code still runs, and its folder and errors name the box plainly', async () => {
+    const real = tmp('linked');
+    const link = `${real}-link`;
+    require('node:fs').symlinkSync(real, link);
+    dirs.push(link);
+    const r = await runCode({ studio: link, lang: 'javascript', code: "import fs from 'node:fs'; fs.writeFileSync('result.txt', '42'); console.log('ok')" });
+    expect(r.ok).toBe(true);
+    expect(r.folder.startsWith('Sandbox/box-')).toBe(true);
+    expect(r.touched).toEqual([{ path: 'result.txt', change: 'created', bytes: 2 }]);
   });
 });

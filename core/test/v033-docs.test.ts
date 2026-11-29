@@ -19,7 +19,7 @@ import type { ContextItem, MemoryItem } from '../../src/types/lotus';
 
 const dirs: string[] = [];
 const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), `lotus-v33d-${p}-`)); dirs.push(d); return d; };
-afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+afterAll(() => { for (const d of dirs) { try { rmSync(d, { recursive: true, force: true }); } catch { /* Windows: a file still open */ } } });
 const FIX = join(import.meta.dir, 'fixtures', 'docs');
 
 describe('docSearch', () => {
@@ -127,6 +127,7 @@ describe('memory why and map', () => {
     expect(listMemories(db)[0]).toMatchObject({ why: 'Said so', fromChat: 'chat1' });
     putMemories(db, [{ id: 'm1', kind: 'memory', text: 'Lives in Porto, Portugal', source: 'auto', uses: 0, ts: 1, updated: 2 }]);
     expect(listMemories(db)[0]).toMatchObject({ text: 'Lives in Porto, Portugal', why: 'Said so' });
+    db.sql.close();
   });
   test('the map joins memories by shared topics, the same way every time', () => {
     const mems = [
