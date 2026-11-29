@@ -420,12 +420,14 @@ export function startServer(o: CoreOptions): CoreServer {
               if (key) codeRuns.set(key, ctl);
               try {
                 const r = await runCode({ code: String(args.code ?? ''), lang, studio: o.studio, online: args.online === true && !privacyOn(o.db), timeoutMs: typeof args.seconds === 'number' ? args.seconds * 1000 : undefined, signal: ctl.signal });
-                return json(req, { result: { ...r, summary: runSummary(r) } });
+                return json(req, { result: { ...r, summary: runSummary(r), dir: join(o.studio, r.folder) } });
               } finally { if (key) codeRuns.delete(key); }
             }
             if (method === 'code_stop') { const c = codeRuns.get(String(args.runId ?? '')); c?.abort(); return json(req, { result: !!c }); }
             if (method === 'local_api_status') return json(req, { result: localApi.apply() });
             if (method === 'mcp_status') return json(req, { result: mcp.status() });
+            // 0.33: what the MCP catalogue's servers need (npx from Node.js, uvx from uv).
+            if (method === 'mcp_requirements') return json(req, { result: { node: !!Bun.which('npx'), uv: !!Bun.which('uvx') } });
             if (method === 'mcp_restart') return json(req, { result: await mcp.restart(optStr(args.id)) });
             if (method === 'mcp_tools') { await mcp.ready(); return json(req, { result: mcp.tools().map((t) => ({ name: t.name, label: t.label, description: t.description })) }); }
             const pr = await proRpc(licence, method, args);

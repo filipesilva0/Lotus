@@ -262,6 +262,16 @@ export const tasks = {
     if (viaCore()) { send('task_stop', { id }); return; }
     const t = state.tasks.find((x) => x.id === id); if (t?.run?.jobId) agentPool.cancel(t.run.jobId);
   },
+  /** 0.33 "Break this down": the core asks the model to split the task into cards in order. Resolves with how many, or an error. */
+  async breakDown(id: string): Promise<{ count: number } | { error: string }> {
+    if (!viaCore()) return { error: 'Break This Down needs the Lotus desktop app.' };
+    try {
+      const r = await rpc<{ ids?: string[]; error?: string }>('task_breakdown', { id });
+      if (r?.error) return { error: r.error };
+      void refresh();
+      return { count: r?.ids?.length ?? 0 };
+    } catch (e) { return { error: (e as Error).message }; }
+  },
   /** Clears a failed run so the auto-runner may pick the task up again. */
   retry(id: string) {
     if (viaCore()) { send('task_retry', { id }); return; }

@@ -17,6 +17,7 @@ import { parseImageProposal, type ImageProposal } from '../../chat/imageProposal
 import { ImageProposalCard } from './ImageProposalCard';
 import { InstallCard } from './InstallCard';
 import { AgentSteps, CheckpointBar, UnverifiedNote } from './AgentSteps';
+import { CodeRun, runnableLang } from './CodeRun';
 import { draftLabel } from '../../chat/rethink';
 import type { ChatToolCall } from '../../types/lotus';
 import type { ChatSession as Session } from '../../types/lotus';
@@ -164,7 +165,8 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                           codeActions={(lang, code) => (<>
                             <button type="button" onClick={() => void copyText(code)} className="h-6 px-2 rounded-[5px] bg-black/50 text-white text-[12px]">Copy</button>
                             <button type="button" onClick={() => onOpenArtifact(lang, code)} className="h-6 px-2 rounded-[5px] bg-black/50 text-white text-[12px] inline-flex items-center gap-1"><PanelRight className="w-3 h-3" />Open in Artifacts</button>
-                          </>)} />
+                          </>)}
+                          codeFooter={user || m.isStreaming ? undefined : (lang, code) => (runnableLang(lang) ? <CodeRun lang={lang} code={code} /> : null)} />
                       : m.isStreaming ? <span className="text-[var(--color-text-muted)] animate-pulse">{m.tools?.some((t) => t.status === 'waiting') ? 'Waiting for your answer above…' : m.tools?.find((t) => t.status === 'running')?.label.concat('…') ?? (m.thinking ? `${modelName} is reasoning before it answers…` : `${modelName} is reading your message…`)}</span> : null}
                     {img?.pending && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] animate-pulse">Choosing the image settings…</p>}
                     {inst?.pending && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] animate-pulse">Preparing an install request…</p>}

@@ -13,6 +13,8 @@ interface Opts {
   onDark: boolean;
   sources?: CiteSource[];
   codeActions?: (lang: string, code: string) => React.ReactNode;
+  /** 0.33: shown under a finished code block (Chat's Run button and its output). */
+  codeFooter?: (lang: string, code: string) => React.ReactNode;
   /** Prefix for footnote anchors so several messages on one page do not clash. */
   idp: string;
 }
@@ -73,6 +75,7 @@ function renderBlocks(blocks: Block[], o: Opts, key: string, tight = false): Rea
             {b.lang && <span className={`absolute top-1.5 left-2.5 text-[12px] ${o.onDark ? 'text-white/60' : 'text-[var(--color-text-muted)]'}`}>{b.lang}</span>}
             <pre className={`p-2.5 ${b.lang ? 'pt-6' : ''} rounded-[8px] text-[12px] leading-relaxed overflow-x-auto whitespace-pre font-mono ${o.onDark ? 'bg-black/30' : 'bg-[var(--hover)]'}`}><code>{b.v}</code></pre>
             {o.codeActions && !b.open && <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 group-hover/code:opacity-100 focus-within:opacity-100 transition-opacity">{o.codeActions(b.lang, b.v)}</div>}
+            {o.codeFooter && !b.open && <div className="mt-1.5">{o.codeFooter(b.lang, b.v)}</div>}
           </div>
         );
       case 'quote':
@@ -121,10 +124,10 @@ function renderBlocks(blocks: Block[], o: Opts, key: string, tight = false): Rea
 let seq = 0;
 
 /** GitHub Flavored Markdown for chat bubbles. (Name kept from the earlier, smaller renderer.) */
-export const MarkdownLite: React.FC<{ text: string; onDark?: boolean; sources?: CiteSource[]; codeActions?: (lang: string, code: string) => React.ReactNode }> = ({ text, onDark = true, sources, codeActions }) => {
+export const MarkdownLite: React.FC<{ text: string; onDark?: boolean; sources?: CiteSource[]; codeActions?: (lang: string, code: string) => React.ReactNode; codeFooter?: (lang: string, code: string) => React.ReactNode }> = ({ text, onDark = true, sources, codeActions, codeFooter }) => {
   const idp = React.useMemo(() => `md${++seq}`, []);
   const blocks = React.useMemo(() => parseMarkdown(text), [text]);
-  return <div className="gfm min-w-0">{renderBlocks(blocks, { onDark, sources, codeActions, idp }, idp)}</div>;
+  return <div className="gfm min-w-0">{renderBlocks(blocks, { onDark, sources, codeActions, codeFooter, idp }, idp)}</div>;
 };
 
 export const Markdown = MarkdownLite;

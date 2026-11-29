@@ -8,6 +8,7 @@ import { SidebarPane } from '../common/Pane';
 import { Segmented, cx } from '../common/ui';
 import { LibraryPane, type LibraryTab } from '../library/LibraryPane';
 import { MemoryPane } from '../library/MemoryPane';
+import { McpServers } from '../modals/AdvancedSettings';
 import { SkillsView } from '../tasks/SkillsView';
 
 export type AssistantTab = LibraryTab;
@@ -37,6 +38,7 @@ export const AssistantWorkspace: React.FC<{ settings: LotusSettings; onSettings:
   useEffect(() => { if (request) setTab(request.tab); }, [request?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Kept under its old key so the choice made on the Tasks page before 0.21 carries over.
   const [skillView, setSkillView] = usePersisted<'yours' | 'all'>('lotus.tasks.skillView.v1', 'yours');
+  const [pluginView, setPluginView] = usePersisted<'plugins' | 'mcp'>('lotus.assistant.pluginView.v1', 'plugins');
   const name = useAssistantName();
 
   const navBtn = (on: boolean) => cx('w-full min-h-9 px-2.5 py-1.5 flex items-center gap-2.5 rounded-[8px] text-[13px] text-left', on ? 'bg-[var(--pressed)] font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]');
@@ -60,6 +62,7 @@ export const AssistantWorkspace: React.FC<{ settings: LotusSettings; onSettings:
           ))}
         </nav>
         {tab === 'skills' && <div className="px-3 pt-3"><Segmented<'yours' | 'all'> label="Which skills" value={skillView} onChange={setSkillView} options={[{ id: 'yours', label: 'Yours' }, { id: 'all', label: 'All' }]} /></div>}
+        {tab === 'plugins' && <div className="px-3 pt-3"><Segmented<'plugins' | 'mcp'> label="Which add-ons" value={pluginView} onChange={setPluginView} options={[{ id: 'plugins', label: 'Plugins' }, { id: 'mcp', label: 'Tool Servers' }]} /></div>}
       </SidebarPane>
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         {tab === 'skills' && skillView === 'yours' && <SkillsView settings={settings} onSettings={onSettings} />}
@@ -67,7 +70,9 @@ export const AssistantWorkspace: React.FC<{ settings: LotusSettings; onSettings:
         {tab === 'memory' && <MemoryPane folder={folder} />}
         {tab === 'personalities' && <PersonalitiesPane settings={settings} onSettings={onSettings} />}
         {tab === 'commands' && <CommandsPane settings={settings} onSettings={onSettings} />}
-        {(tab === 'soul' || tab === 'plugins') && <LibraryPane tab={tab} settings={settings} onSettings={onSettings} folder={folder} />}
+        {(tab === 'soul' || (tab === 'plugins' && pluginView === 'plugins')) && <LibraryPane tab={tab} settings={settings} onSettings={onSettings} folder={folder} />}
+        {/* 0.33: MCP tool servers and their catalogue, here as well as in Settings → Advanced. */}
+        {tab === 'plugins' && pluginView === 'mcp' && <div className="flex-1 min-h-0 overflow-y-auto"><div className="max-w-[860px] mx-auto px-6 py-5"><McpServers /></div></div>}
       </div>
     </div>
   );
