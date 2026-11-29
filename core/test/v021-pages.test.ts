@@ -49,9 +49,9 @@ describe('rail pages', () => {
 });
 
 describe('Tasks and Assistant pages', () => {
-  test('Tasks keeps the board, routines and activity only', () => {
+  test('Tasks keeps the board, routines and activity (0.34 adds automations and phone), not skills', () => {
     const t = read('components/workspaces/TasksWorkspace.tsx');
-    expect(t).toContain("const TABS: Tab[] = ['board', 'routines', 'activity'];");
+    expect(t).toContain("const TABS: Tab[] = ['board', 'routines', 'automations', 'phone', 'activity'];");
     expect(t).not.toMatch(/LibraryPane|SkillsView/);
   });
   test('Assistant holds memory, soul, skills and plugins', () => {
