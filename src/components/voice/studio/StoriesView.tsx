@@ -4,15 +4,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fmtDuration } from '../../../services/voicebox';
 import { ProGate } from '../../pro/TryPro';
-import { ArrowDown, ArrowUp, Download, FileText, ListPlus, Play, RefreshCw, Square, Trash2, Wand2 } from 'lucide-react';
-import { Banner, Btn, Empty, IconBtn, Segmented, Select, TextArea, cx } from '../../common/ui';
+import { ArrowDown, ArrowUp, Download, FileText, ListPlus, Music, Play, RefreshCw, Sparkles, Square, Trash2, Wand2, X } from 'lucide-react';
+import { Banner, Btn, Checkbox, Empty, IconBtn, Segmented, Select, TextArea, TextInput, cx } from '../../common/ui';
 import { SliderField } from '../../common/Pane';
 import { ClipAudio } from './parts';
 import { deleteMedia, loadMedia, saveMedia } from '../../../lib/core';
 import { uid } from '../../../lib/persist';
 import { downloadBlob } from '../../../lib/audio';
 import { mixStory, playTogether } from '../../../voice/render';
-import { Story, StoryItem, layoutStory, parseScript, scriptSpeakers, storyLength } from '../../../voice/studio';
+import { Story, StoryItem, cleanModelText, layoutStory, parseScript, scriptSpeakers, storyLength } from '../../../voice/studio';
+import { castVoices, parseCast, storyPrompt } from '../../../voice/studio2';
+import { llm } from '../../../services/llm';
+import { hasLiveSettings, liveSettings } from '../../../lib/liveSettings';
 import { kv } from '../../../lib/store';
 import { Studio, speakWith } from '../../../voice/useStudio';
 import { offerUndo } from '../../common/Alerts';
@@ -41,11 +44,32 @@ const StoriesViewInner: React.FC<{ studio: Studio; storyId: string | null; onSto
   const [sel, setSel] = useState<string | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopRef.current?.(), []);
+  // 0.32: the chat model writes the script and Lotus casts the voices; a music track goes under it.
+  const [idea, setIdea] = useState('');
+  const [ideaLen, setIdeaLen] = useState<'short' | 'medium' | 'long'>('short');
+  const [writing, setWriting] = useState<AbortController | null>(null);
+  const musicFile = useRef<HTMLInputElement>(null);
   useEffect(() => { setScript(''); setSel(null); stopRef.current?.(); }, [storyId]);
 
   const ready = studio.options.filter((o) => o.ready);
   const fallback = studio.voice?.id ?? ready[0]?.id ?? '';
   const speakers = useMemo(() => scriptSpeakers(script, by), [script, by]);
+  const writeIt = async () => {
+    const model = hasLiveSettings() ? liveSettings().selectedModel : '';
+    if (!model) { setErr('Writing a story needs a chat model. Pick or get one in Chat first.'); return; }
+    const ctrl = new AbortController();
+    setWriting(ctrl); setErr(null);
+    try {
+      const r = await llm.chatOnce([{ role: 'user', content: storyPrompt({ idea, speakers: 2, length: ideaLen }) }], { model, temperature: 0.8, signal: ctrl.signal });
+      const { cast: genders, script: body } = parseCast(cleanModelText(r.content));
+      if (!body.trim()) throw new Error('The chat model returned an empty story. Try again, or pick another model in Chat.');
+      setBy('line');
+      setScript(body);
+      const who = scriptSpeakers(body, 'line');
+      setCast(castVoices(who, genders, studio.options, { narrator: studio.voice?.id }));
+    } catch (e) { if (!ctrl.signal.aborted) setErr((e as Error).message); }
+    finally { setWriting(null); }
+  };
   // Every new speaker gets a different voice to start with.
   useEffect(() => {
     setCast((c) => { const n = { ...c }; speakers.forEach((s, i) => { if (!n[s]) n[s] = ready[(i + 1) % Math.max(1, ready.length)]?.id ?? fallback; }); return n; });
@@ -85,14 +109,25 @@ const StoriesViewInner: React.FC<{ studio: Studio; storyId: string | null; onSto
     const lay = layoutStory(cur);
     return Promise.all(cur.items.filter((it) => it.clip).map(async (it) => ({ blob: await loadMedia(it.clip!), start: lay.find((l) => l.id === it.id)!.start, gain: it.gain })));
   };
+  const bed = async () => {
+    const m = (studio.stories.find((s) => s.id === story.id) ?? story).music;
+    if (!m) return null;
+    try { return { blob: await loadMedia(m.path), gain: m.gain, duck: m.duck, loop: m.loop }; } catch { return null; }
+  };
+  const addMusic = async (f?: File) => {
+    if (!f) return;
+    setErr(null);
+    try { const saved = await saveMedia(f, `music-${f.name}`); if (story.music) void deleteMedia(story.music.path).catch(() => undefined); save((s) => ({ ...s, music: { path: saved.path, name: f.name, gain: 0.35, duck: true, loop: true } })); }
+    catch (e) { setErr((e as Error).message); }
+  };
   const play = async () => {
     if (playing) { stopRef.current?.(); return; }
     setPlaying(true);
-    stopRef.current = playTogether(await parts(), () => { setPlaying(false); stopRef.current = null; });
+    stopRef.current = playTogether(await parts(), () => { setPlaying(false); stopRef.current = null; }, 0, await bed());
   };
   const exportWav = async () => {
     setErr(null); setBusy('Mixing…');
-    try { const wav = await mixStory(await parts()); await saveMedia(wav, story.name); downloadBlob(wav, `${story.name.replace(/[^\w\- ]+/g, '').trim() || 'story'}.wav`); }
+    try { const wav = await mixStory(await parts(), await bed()); await saveMedia(wav, story.name); downloadBlob(wav, `${story.name.replace(/[^\w\- ]+/g, '').trim() || 'story'}.wav`); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
   };
   const move = (i: number, d: -1 | 1) => save((s) => { const items = [...s.items]; const j = i + d; if (j < 0 || j >= items.length) return s; [items[i], items[j]] = [items[j], items[i]]; return { ...s, items }; });
@@ -139,6 +174,28 @@ const StoriesViewInner: React.FC<{ studio: Studio; storyId: string | null; onSto
         </div>
       )}
 
+      {/* 0.32: music track */}
+      <section aria-label="Music" className="rounded-[12px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] p-3">
+        <input ref={musicFile} type="file" accept="audio/*" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => { void addMusic(e.target.files?.[0]); e.target.value = ''; }} />
+        {story.music ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <Music className="w-4 h-4 text-[var(--color-accent-fill)] shrink-0" />
+            <span className="text-[13px] font-medium truncate max-w-[220px]" title={story.music.name}>{story.music.name}</span>
+            <div className="w-[170px]"><SliderField label="Music volume" value={story.music.gain} min={0} max={1} step={0.05} onChange={(g) => save((s) => ({ ...s, music: s.music && { ...s.music, gain: g } }))} format={(g) => `${Math.round(g * 100)}%`} /></div>
+            <Checkbox checked={story.music.duck} onChange={(v) => save((s) => ({ ...s, music: s.music && { ...s.music, duck: v } }))} label="Quieter while someone talks" />
+            <Checkbox checked={story.music.loop} onChange={(v) => save((s) => ({ ...s, music: s.music && { ...s.music, loop: v } }))} label="Repeat to the end" />
+            <span className="flex-1" />
+            <IconBtn label="Remove the music" onClick={() => { const m = story.music; save((s) => ({ ...s, music: undefined })); if (m) offerUndo('Music removed', () => save((s) => ({ ...s, music: m })), () => void deleteMedia(m.path).catch(() => undefined)); }}><X className="w-3.5 h-3.5" /></IconBtn>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <Music className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />
+            <p className="flex-1 text-[12px] text-[var(--color-text-muted)]">Add music under the voices: it repeats to the end, gets quieter while someone talks and fades out. Use music you have the right to use.</p>
+            <Btn size="sm" icon={<Music className="w-3 h-3" />} onClick={() => musicFile.current?.click()}>Add Music</Btn>
+          </div>
+        )}
+      </section>
+
       {/* Lines */}
       <ol className="space-y-2">
         {story.items.map((it, i) => (
@@ -172,6 +229,16 @@ const StoriesViewInner: React.FC<{ studio: Studio; storyId: string | null; onSto
           <input ref={textFile} type="file" accept=".txt,.md,text/plain,text/markdown" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setScript(await f.text()); e.target.value = ''; }} />
           <Btn size="sm" variant="ghost" icon={<FileText className="w-3.5 h-3.5" />} onClick={() => textFile.current?.click()}>Open Text</Btn>
           {!script && <Btn size="sm" variant="ghost" onClick={() => setScript(by === 'paragraph' ? SAMPLE_TEXT : SAMPLE)}>Use an Example</Btn>}
+        </div>
+        <div className="p-2.5 rounded-[10px] bg-[var(--hover)] space-y-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--color-accent-fill)] shrink-0" />
+            <TextInput value={idea} onChange={(e) => setIdea(e.target.value)} placeholder="Or let the AI write it: “two friends find a map in the attic”" aria-label="Story idea" onKeyDown={(e) => { if (e.key === 'Enter' && idea.trim() && !writing) void writeIt(); }} />
+            <div className="w-[110px] shrink-0"><Select aria-label="Story length" value={ideaLen} onChange={(e) => setIdeaLen(e.target.value as 'short' | 'medium' | 'long')}><option value="short">Short</option><option value="medium">Medium</option><option value="long">Long</option></Select></div>
+            {writing ? <Btn size="sm" icon={<Square className="w-3 h-3" fill="currentColor" />} onClick={() => writing.abort()}>Stop</Btn>
+              : <Btn size="sm" variant="primary" disabled={!idea.trim()} icon={<Wand2 className="w-3 h-3" />} onClick={() => void writeIt()}>Write It</Btn>}
+          </div>
+          {writing && <p role="status" className="text-[12px] text-[var(--color-text-muted)]">The chat model is writing the script; Lotus then gives each character a different voice.</p>}
         </div>
         <p className="text-[12px] text-[var(--color-text-muted)] leading-snug">{by === 'paragraph'
           ? 'Paste a whole text, a chapter or an article: every paragraph becomes its own line, ready to give its own voice, speed, track and volume. A paragraph that starts with “Name:” switches the speaker.'

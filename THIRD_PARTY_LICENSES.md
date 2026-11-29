@@ -105,6 +105,12 @@ Saved in `Lotus Studio/Models/image/tools` and `Lotus Studio/Models/image/contro
 - **ControlNet Union for SDXL** (`xinsir/controlnet-union-sdxl-1.0`, the ProMax file): Apache-2.0, Copyright xinsir.
 - Deliberately not used: the original OpenPose finder and CodeFormer and InsightFace (non-commercial), YOLO face and hand finders (AGPL), Depth Anything V2 Base and Large (non-commercial).
 
+## Speaker finder models (0.32.0; downloaded the first time "who said what" is used, not bundled)
+Saved in `Lotus Studio/Models/voice/speakers` and run by sherpa-onnx's `sherpa-onnx-offline-speaker-diarization` on the processor.
+- **pyannote segmentation 3.0** (finds where each voice talks, `model.int8.onnx` from k2-fsa's ONNX export): MIT, Copyright CNRS. https://github.com/pyannote/pyannote-audio. Downloaded from https://github.com/k2-fsa/sherpa-onnx/releases (tag `speaker-segmentation-models`), falling back to `csukuangfj/sherpa-onnx-pyannote-segmentation-3-0` on Hugging Face.
+- **3D-Speaker CAM++** (tells voices apart, `3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx`): Apache-2.0, Copyright Alibaba (3D-Speaker). https://github.com/modelscope/3D-Speaker. Downloaded from https://github.com/k2-fsa/sherpa-onnx/releases (tag `speaker-recongition-models`).
+- Deliberately not used: pyannote's newer "community-1" pipeline (needs a sign-in and agreeing to its terms) and NVIDIA NeMo speaker models (licences differ per model). For voices, still deliberately not used: XTTS-v2, F5-TTS and Fish Speech (no commercial use).
+
 ## Lotus's own engines (session 17; downloaded on request, not bundled)
 Downloaded from each project's GitHub releases into `Lotus Studio/Engines` when the user installs them (Models page or the first-run guide). Lotus finds the release through `api.github.com` and downloads from `github.com`.
 - **llama.cpp** (llama-server, chat): MIT. https://github.com/ggml-org/llama.cpp (NVIDIA builds come with NVIDIA's CUDA runtime libraries, under NVIDIA's own licence terms, as published by the project).

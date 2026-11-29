@@ -35,6 +35,8 @@ export interface HfHit { repo: string; downloads: number; likes: number; vision:
 import { sdcppHasVideo, sdcppVideoArgs, videoStepTotals, type VideoAttempt, type VideoFamily, type VideoFiles, type VideoRun } from '../../../src/models/videoModels';
 import { freemem } from 'node:os';
 import { IMAGE_TOOL_IDS, IMAGE_TOOLS, imageToolPath, type ImageToolId } from '../../../src/images/tools';
+import { VOICE_TOOL_IDS, VOICE_TOOLS, type VoiceToolId } from '../../../src/voice/tools';
+import { parseTurns, type SpeakerTurn } from '../../../src/voice/studio2';
 import { guideOnCpu, sdcppGuideCpu, sdcppHasGuides } from '../../../src/images/guides';
 import { missingFor, sdcppArgs, sdcppHasMask, sdcppHasUpscale, sdcppProgress, sdcppSeamless, sdcppStepReader, sizeFor, type ImageFolder, type Slot, type ImageProfile, type LoraUse, type SdRun } from '../../../src/models/imageProfiles';
 
@@ -1288,6 +1290,83 @@ export class Builtins {
     if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
     if (code !== 0) throw new Error(`${basename(exe)} failed: ${failureLines(`${out}\n${err}`)}`);
     return `${out}\n${err}`;
+  }
+
+  // ── Who said what (0.32) ─────────────────────────────────────────────
+  /** Which speaker helper models are downloaded (src/voice/tools.ts). */
+  voiceTools(): Record<VoiceToolId, { have: boolean; bytes: number; path: string }> {
+    const out = {} as Record<VoiceToolId, { have: boolean; bytes: number; path: string }>;
+    for (const id of VOICE_TOOL_IDS) {
+      const full = join(this.modelsDir, VOICE_TOOLS[id].path);
+      let bytes = 0;
+      try { bytes = statSync(full).size; } catch { /* not there */ }
+      out[id] = { have: bytes > 0, bytes, path: full };
+    }
+    return out;
+  }
+
+  private voiceDownloads = new Map<VoiceToolId, Promise<string>>();
+  /** Downloads a speaker helper model once; an archive is unpacked and only the model is kept. */
+  ensureVoiceTool(id: VoiceToolId, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<string> {
+    const t = VOICE_TOOLS[id];
+    const full = join(this.modelsDir, t.path);
+    if (existsSync(full) && statSync(full).size > 0) return Promise.resolve(full);
+    let hit = this.voiceDownloads.get(id);
+    if (!hit) {
+      hit = (async () => {
+        let last: unknown;
+        for (const url of t.urls) {
+          const archive = /\.tar\.bz2$/i.test(url);
+          const dest = archive ? join(this.modelsDir, '_downloads', `${id}.tar.bz2`) : full;
+          try {
+            await download(url, dest, { fetch: this.d.fetch, signal: o.signal, onProgress: (x) => o.onProgress?.(x.done, x.total) });
+            if (archive) {
+              const tmp = join(this.modelsDir, '_downloads', `${id}-unpacked`);
+              removeTree(tmp);
+              await unpack(dest, tmp);
+              const inner = t.inside ? findFile(tmp, [t.inside], 4) : null;
+              if (!inner) throw new Error(`${t.inside} wasn't in the download.`);
+              mkdirSync(dirname(full), { recursive: true });
+              writeFileSync(full, readFileSync(inner));
+              removeTree(tmp);
+              try { rmSync(dest, { force: true }); } catch { /* temp */ }
+            }
+            return full;
+          } catch (e) {
+            last = e;
+            if (o.signal?.aborted) throw e;
+            try { rmSync(`${dest}.part`, { force: true }); rmSync(dest, { force: true }); } catch { /* keep */ }
+          }
+        }
+        throw new Error(`Lotus couldn't download ${t.purpose} (${t.title}). Check the internet connection and try again. ${(last as Error)?.message ?? ''}`.trim());
+      })();
+      this.voiceDownloads.set(id, hit);
+      hit.finally(() => this.voiceDownloads.delete(id)).catch(() => undefined);
+    }
+    return hit;
+  }
+
+  /** sherpa-onnx's speaker finder, next to its other programs (in every 1.x release since 1.10). */
+  private diarizeExe(): string {
+    const offline = this.exe('sherpa', 'sherpa-onnx-offline');
+    const name = `sherpa-onnx-offline-speaker-diarization${/\.exe$/i.test(offline) ? '.exe' : ''}`;
+    const p = join(dirname(offline), name);
+    if (!existsSync(p)) throw new Error('This copy of sherpa-onnx can\'t tell speakers apart. Update it in Settings → Models (Lotus Engines).');
+    return p;
+  }
+
+  /**
+   * Who talks when in a 16 kHz mono WAV: speaker turns from sherpa-onnx (pyannote segmentation + CAM++
+   * voice prints). `speakers` fixes how many there are (0 = let it decide). Runs on the processor.
+   */
+  async diarize(wav: string, o: { speakers?: number; signal?: AbortSignal; onTool?: (id: VoiceToolId, done: number, total: number) => void } = {}): Promise<SpeakerTurn[]> {
+    const exe = this.diarizeExe();
+    const seg = await this.ensureVoiceTool('speaker-seg', { signal: o.signal, onProgress: (d, t) => o.onTool?.('speaker-seg', d, t) });
+    const emb = await this.ensureVoiceTool('speaker-emb', { signal: o.signal, onProgress: (d, t) => o.onTool?.('speaker-emb', d, t) });
+    const n = Math.max(0, Math.min(12, Math.round(o.speakers ?? 0)));
+    const args = [`--segmentation.pyannote-model=${seg}`, `--embedding.model=${emb}`, '--segmentation.num-threads=2', '--embedding.num-threads=2',
+      ...(n ? [`--clustering.num-clusters=${n}`] : ['--clustering.cluster-threshold=0.9']), wav];
+    return parseTurns(await this.runTool(exe, args, o.signal));
   }
 
   /** Stops everything this manager started (the core is shutting down). */

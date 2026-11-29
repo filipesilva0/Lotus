@@ -92,6 +92,7 @@ Text to image and image to image on your own GPU.
 
 Everything voice, with Lotus's own engine and no extra install.
 
+- **Voice studio 2** (0.32): give any voice a **mood**, energy and tags like `[pause]` or `[whisper]`; **describe a voice** in words; give a voice a **personality** for calls; let one copied voice speak other languages; make whole **audiobooks** chapter by chapter; let the AI **write a story** and cast it, with music underneath; and see **who said what** in a recording. All of it runs on the processor, on any PC.
 - **Call** your model and talk out loud. It answers as it writes, you can interrupt it, and it can remember the call afterwards.
 - **Speak** any length of text in any voice, with effects and presets. **Voices** copies a voice from 5 to 15 seconds of speech, or tunes a built-in speaker.
 - **Stories** turns a whole text into one line per paragraph, with several voices on a timeline you can play and export.

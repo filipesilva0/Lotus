@@ -25,6 +25,8 @@
 //   image_upscale { path | data, model: 'photo' | 'drawing', dir?, name?, genId } → { image: MediaRow, dir, sec }   (×4, Real-ESRGAN)
 //   image_builtin also takes start, mask (painting over / extending) and seamless (0.30), and guide { kind, image, strength, file? } (0.31)
 //   tts_builtin { voice, text, speaker?, speed?, reference?, referenceText?, steps? } → MediaRow (audio)   (reference: a media path, for cloning voices)
+//   stt_speakers { path, speakers? } → { turns: { start, end, speaker }[] }   (0.32: who said what; downloads two small models once)
+//   voice_tools → { [id]: { have, bytes } }
 //   stt_builtin { model, path, language?, warm? } → { text }    (path: a media file, e.g. Audio/2026-11/x.wav; warm: keep Whisper loaded)
 //   stt_warm    { model, language? }             → boolean     (loads Whisper ahead of a call)
 //   gsv_status  { dir }  → { folderOk, running, startedByLotus, error? }   GPT-SoVITS (optional voice engine)
@@ -290,6 +292,22 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
       if (!ref) throw new Error('This voice has no recording yet. Add one in Voice → Voices.');
       const wav = await gptSovits(studio).speak({ dir: str(a.dir), text: str(a.text), refAudio: ref, refText: str(a.referenceText) || undefined, lang: str(a.language) || undefined, speed: a.speed === undefined ? undefined : num(a.speed, 1) });
       return { found: true, value: await saveMedia(db, studio, tagWav(new Uint8Array(wav)), 'audio/wav', str(a.text).slice(0, 30) || 'speech') };
+    }
+    // 0.32: who said what. path: a 16 kHz mono WAV in Lotus Studio (deleted after unless keep).
+    case 'voice_tools': {
+      const t = b.voiceTools();
+      return { found: true, value: Object.fromEntries(Object.entries(t).map(([k, v]) => [k, { have: v.have, bytes: v.bytes }])) };
+    }
+    case 'stt_speakers': {
+      const full = resolveMedia(studio, str(a.path));
+      if (!full) throw new Error('That recording is outside the Lotus Studio folder.');
+      const genId = str(a.genId);
+      try {
+        const turns = await b.diarize(full, { speakers: num(a.speakers, 0), onTool: (id, done, total) => broadcast({ type: 'voice-tool', id, genId, done, total }) });
+        return { found: true, value: { turns } };
+      } finally {
+        if (a.keep !== true) { try { rmSync(full, { force: true }); db.sql.query('DELETE FROM media WHERE path = ?').run(str(a.path)); } catch { /* keep */ } }
+      }
     }
     case 'stt_warm': return { found: true, value: await b.warmDictation(str(a.model), str(a.language) || undefined).catch(() => false) };
     default: return { found: false };

@@ -30,6 +30,14 @@ export interface MyVoice {
   created: number;
   /** When the maker ticked VOICE_CONSENT for its recording (0.17.0). Missing on voices made before. */
   consentAt?: number;
+  /** 0.32: how it speaks by default (mood, amount, energy). */
+  delivery?: { mood: string; amount?: number; energy?: number };
+  /** 0.32: its way of talking on calls (a persona for the chat model). */
+  personality?: string;
+  /** 0.32: the language a copied voice speaks in (GPT-SoVITS can speak five); missing = the text's own. */
+  language?: string;
+  /** 0.32: made from a description ("warm older man, slow"). */
+  design?: string;
 }
 
 /**
@@ -42,7 +50,7 @@ export const VOICE_CONSENT_NOTE = 'Only copy voices you have the right to use. D
 export const canCloneVoice = (o: { hasSample: boolean; consent: boolean }): boolean => o.hasSample && o.consent;
 
 /** One entry in the voice picker. `id` is `preset:<model>:<speaker>` or a MyVoice id. */
-export interface VoiceOption { id: string; name: string; detail: string; mine: boolean; ready: boolean; model: string; speaker: number; reference?: string; referenceText?: string; steps?: number; speed?: number; effects?: Effects; why?: string }
+export interface VoiceOption { id: string; name: string; detail: string; mine: boolean; ready: boolean; model: string; speaker: number; reference?: string; referenceText?: string; steps?: number; speed?: number; effects?: Partial<Effects>; why?: string; delivery?: MyVoice['delivery']; personality?: string; language?: string }
 
 /** Kokoro voice ids ("af_heart") → "Heart · US English, female". */
 export const speakerLabel = (n: string) => { const m = /^([ab])([fm])_(\w+)$/.exec(n); return m ? `${m[3][0].toUpperCase()}${m[3].slice(1)} · ${m[1] === 'a' ? 'US' : 'UK'} English, ${m[2] === 'f' ? 'female' : 'male'}` : n; };
@@ -70,7 +78,7 @@ export function voiceOptions(models: VoiceModel[], mine: MyVoice[], o: { proLock
     const why = !m ? 'Its voice model isn’t downloaded.' : m.clones && o.proLocked ? 'Cloned voices are part of Lotus Pro.' : m.clones && !v.reference ? 'It has no recording yet.' : m.needsReferenceText && !v.referenceText?.trim() ? 'Add the words spoken in its recording.' : undefined;
     // Names saved from an old library title keep the engine in front ("Piper · Tugão"); show just the voice.
     return { id: v.id, name: v.name.replace(/^(Piper|Kokoro)\s*·\s*/, ''), detail: m ? `Your voice · ${voiceLabel(m.title).engine}` : 'Your voice', mine: true, ready: !why, why,
-      model: v.model, speaker: v.speaker ?? 0, reference: v.reference, referenceText: v.referenceText, steps: v.steps, speed: v.speed, effects: v.effects };
+      model: v.model, speaker: v.speaker ?? 0, reference: v.reference, referenceText: v.referenceText, steps: v.steps, speed: v.speed, effects: v.effects, delivery: v.delivery, personality: v.personality, language: v.language };
   });
   const presets = models.filter((m) => !m.clones).flatMap((m) => (m.speakers.length ? m.speakers : [{ id: 0, name: m.title }]).map((s): VoiceOption => {
     const l = voiceLabel(m.title);
@@ -109,8 +117,8 @@ export interface Effects {
   room: number;
   /** Echo amount 0…1. */
   echo: number;
-  /** Narrow band like a phone or radio: 'off' | 'phone' | 'radio'. */
-  band: 'off' | 'phone' | 'radio';
+  /** Narrow band like a phone or radio; 0.32 adds a megaphone and the next room. */
+  band: 'off' | 'phone' | 'radio' | 'megaphone' | 'wall';
   /** Robot voice amount 0…1 (ring modulation). */
   robot: number;
   /** Fade in / out in seconds. */
@@ -118,9 +126,20 @@ export interface Effects {
   fadeOut: number;
   /** Bring the loudest point to −1 dB. */
   normalize: boolean;
+  // 0.32: more effects.
+  /** Even out loud and quiet parts 0…1 (a compressor). */
+  compress: number;
+  /** Warm overdrive, a rough edge 0…1. */
+  drive: number;
+  /** Doubled voice, a little detuned 0…1 (chorus). */
+  chorus: number;
+  /** Breath: soft noise that follows the voice 0…1 (whispers). */
+  air: number;
+  /** A shaky voice 0…1 (tremolo and vibrato). */
+  tremble: number;
 }
 
-export const NO_EFFECTS: Effects = { volume: 0, bass: 0, treble: 0, pitch: 0, room: 0, echo: 0, band: 'off', robot: 0, fadeIn: 0, fadeOut: 0, normalize: false };
+export const NO_EFFECTS: Effects = { volume: 0, bass: 0, treble: 0, pitch: 0, room: 0, echo: 0, band: 'off', robot: 0, fadeIn: 0, fadeOut: 0, normalize: false, compress: 0, drive: 0, chorus: 0, air: 0, tremble: 0 };
 
 export const EFFECT_PRESETS: { id: string; label: string; fx: Partial<Effects> }[] = [
   { id: 'none', label: 'Natural', fx: {} },
@@ -133,6 +152,14 @@ export const EFFECT_PRESETS: { id: string; label: string; fx: Partial<Effects> }
   { id: 'deep', label: 'Deep Voice', fx: { pitch: -3, bass: 3 } },
   { id: 'chipmunk', label: 'Chipmunk', fx: { pitch: 5 } },
   { id: 'robot', label: 'Robot', fx: { robot: 0.7, treble: 2 } },
+  // 0.32
+  { id: 'audiobook', label: 'Audiobook', fx: { bass: 2, treble: 1, compress: 0.5, normalize: true } },
+  { id: 'megaphone', label: 'Megaphone', fx: { band: 'megaphone', volume: -1, drive: 0.2 } },
+  { id: 'wall', label: 'Next Room', fx: { band: 'wall', room: 0.3, volume: -3 } },
+  { id: 'stadium', label: 'Stadium', fx: { room: 0.9, echo: 0.35, compress: 0.4 } },
+  { id: 'ghost', label: 'Ghost', fx: { chorus: 0.6, room: 0.6, air: 0.3, pitch: -1 } },
+  { id: 'monster', label: 'Monster', fx: { pitch: -5, drive: 0.4, bass: 5 } },
+  { id: 'nervous', label: 'Nervous', fx: { tremble: 0.6, pitch: 1 } },
 ];
 
 export const withEffects = (fx?: Partial<Effects> | null): Effects => ({ ...NO_EFFECTS, ...(fx ?? {}) });
@@ -183,7 +210,9 @@ export interface StoryItem {
   speed?: number;
 }
 
-export interface Story { id: string; name: string; items: StoryItem[]; gap: number; created: number; updated: number }
+/** 0.32: a music track under the voices (a file in Lotus Studio), repeated to the end, quieter under speech. */
+export interface StoryMusic { path: string; name: string; gain: number; duck: boolean; loop: boolean }
+export interface Story { id: string; name: string; items: StoryItem[]; gap: number; created: number; updated: number; music?: StoryMusic }
 
 /**
  * Reads a script: one line per sentence, "Name: what they say" picks the speaker. Lines without a

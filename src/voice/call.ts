@@ -26,6 +26,8 @@ import { reflect, shouldReflect } from '../memory/learn';
 import { hush, listen, playSpeech, speak, synthesize, warmVoice } from './voice';
 import { watchForBargeIn } from './bargeIn';
 import type { MicRecorder } from '../lib/audio';
+import { personaFor } from './studio2';
+import { currentVoice } from './useStudio';
 import { CallLog, CallTurn, callSystemPrompt, callTitle, cleanModelText, firstClause, spokenPart, takeSentences } from './studio';
 
 export const CALLS_KEY = 'lotus.voice.calls.v1';
@@ -198,7 +200,9 @@ async function reply(a: AbortController, recent: CallTurn[]) {
       memoryBlock = r.system;
     } catch { /* recall is best effort */ }
   }
-  const system = callSystemPrompt({ persona: s?.systemPrompt, date: new Date(), recent }) + memoryBlock;
+  // 0.32: the voice's personality (Voice → Voices) leads; your own instructions from Chat still apply.
+  const persona = personaFor({ personality: currentVoice()?.personality, persona: s?.systemPrompt });
+  const system = callSystemPrompt({ persona, date: new Date(), recent }) + memoryBlock;
   const turns = [{ role: 'system' as const, content: system }, ...call.turns.slice(-16).map((t) => ({ role: t.role, content: t.text }))];
 
   const rc = new AbortController(); replyCtrl = rc;

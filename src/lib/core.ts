@@ -20,6 +20,8 @@ export type CoreEvent =
   | { type: 'builtin-image'; genId: string; step: number; total: number }
   /** 0.30: a helper model (AI upscaler, background remover) downloading the first time it is needed. */
   | { type: 'image-tool'; id: string; genId: string; done: number; total: number }
+  /** 0.32: a speaker helper model downloading (who said what). */
+  | { type: 'voice-tool'; id: string; genId: string; done: number; total: number }
   /** Lotus Pro status changed (0.18.0: licence key, trial). */
   | { type: 'pro'; status: unknown }
   /** MCP tool servers started, stopped or failed (Settings → Advanced). */

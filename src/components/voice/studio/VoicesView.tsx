@@ -12,8 +12,10 @@ import { MicRecorder, micErrorMessage, toWav } from '../../../lib/audio';
 import { deleteMedia, saveMedia } from '../../../lib/core';
 import { fmtSize, installModel, useBuiltins } from '../../../lib/builtins';
 import { builtinTranscribePath } from '../../../voice/voice';
-import { MyVoice, READING_SCRIPTS, VOICE_CONSENT, VOICE_CONSENT_NOTE, VoiceOption, canCloneVoice, speakerLabel } from '../../../voice/studio';
+import { MyVoice, VOICE_CONSENT, VOICE_CONSENT_NOTE, VoiceOption, canCloneVoice, speakerLabel } from '../../../voice/studio';
 import { VoiceConsent } from '../VoiceConsent';
+import { DeliveryPanel, DesignVoicePanel, EngineList, PersonalityPanel } from './Studio2Parts';
+import { GUIDED_SCRIPTS, recordingTip, voiceLanguages, type Delivery } from '../../../voice/studio2';
 import { Studio, speakWith } from '../../../voice/useStudio';
 import { GSV_DOWNLOAD, GSV_ID, GSV_NOTE, useGptSovits } from '../../../voice/gptsovits';
 import { openExternal } from '../../../lib/open';
@@ -101,7 +103,7 @@ const GptSovitsCard: React.FC = () => {
 const NewVoice: React.FC<{ studio: Studio; onDone: (id: string) => void; onOpenModels: () => void }> = ({ studio, onDone, onOpenModels }) => {
   const cloners = studio.models.filter((m) => m.clones);
   const presetModels = studio.models.filter((m) => !m.clones);
-  const [how, setHow] = useState<'clone' | 'preset'>('clone');
+  const [how, setHow] = useState<'clone' | 'preset' | 'design'>('clone');
   const proOk = usePro().unlocked; // 0.18.0: cloning is Lotus Pro (unlocked until Pro launches)
   const [name, setName] = useState('');
   const [model, setModel] = useState(cloners[0]?.id ?? '');
@@ -112,7 +114,11 @@ const NewVoice: React.FC<{ studio: Studio; onDone: (id: string) => void; onOpenM
   const [level, setLevel] = useState(0);
   const [secs, setSecs] = useState(0);
   const [words, setWords] = useState('');
-  const [script] = useState(() => READING_SCRIPTS[Math.floor(Math.random() * READING_SCRIPTS.length)]);
+  // 0.32: a guided recording: lines in your language, another line on request, live advice, auto stop.
+  const [scriptLang, setScriptLang] = useState('English');
+  const [scriptN, setScriptN] = useState(() => Math.floor(Math.random() * 3));
+  const lines = GUIDED_SCRIPTS[scriptLang] ?? GUIDED_SCRIPTS.English;
+  const script = lines[scriptN % lines.length];
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [getting, setGetting] = useState(false);
@@ -127,9 +133,10 @@ const NewVoice: React.FC<{ studio: Studio; onDone: (id: string) => void; onOpenM
   const toggleRec = async () => {
     setErr(null);
     if (rec) { setRec(null); try { const r = await rec.stop(); setSample(r.wav); if (!words) setWords(script); } catch (e) { setErr((e as Error).message); } setLevel(0); return; }
-    const r = new MicRecorder((l, t) => { setLevel(l); setSecs(t); });
+    const r = new MicRecorder((l, t) => { setLevel(l); setSecs(t); if (t >= 20 && recRef.current === r) { recRef.current = null; void toggleRecRef.current?.(); } });
     try { await r.start(); setRec(r); setSample(null); } catch (e) { setErr(micErrorMessage(e)); }
   };
+  const toggleRecRef = useRef<(() => Promise<void>) | null>(null); toggleRecRef.current = toggleRec;
   const upload = async (f?: File) => { if (!f) return; setErr(null); try { setSample(await toWav(f)); setWords(''); } catch { setErr('Lotus couldn’t read that file. Try a WAV, MP3, M4A or OGG recording.'); } };
 
   const create = async () => {
@@ -160,9 +167,10 @@ const NewVoice: React.FC<{ studio: Studio; onDone: (id: string) => void; onOpenM
       </div>
       <Segmented2 value={how} onChange={setHow} />
       {how === 'clone' && <TryPro feature="voice-clone" />}
-      <div><H>Name</H><TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder={how === 'clone' ? 'e.g. My Voice, Grandpa, Narrator' : 'e.g. Calm Narrator'} aria-label="Voice name" /></div>
+      {how === 'design' && <DesignVoicePanel studio={studio} onSaved={onDone} onOpenModels={onOpenModels} />}
+      {how !== 'design' && <div><H>Name</H><TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder={how === 'clone' ? 'e.g. My Voice, Grandpa, Narrator' : 'e.g. Calm Narrator'} aria-label="Voice name" /></div>}
 
-      {how === 'preset' ? (
+      {how === 'design' ? null : how === 'preset' ? (
         <div><H>Start From</H>
           <Select aria-label="Built-in voice" value={preset} onChange={(e) => setPreset(e.target.value)}>
             {studio.options.filter((o) => !o.mine).map((o) => <option key={o.id} value={o.id}>{o.name}{o.detail !== 'Built-in voice' ? ` · ${o.detail}` : ''}</option>)}
@@ -178,8 +186,13 @@ const NewVoice: React.FC<{ studio: Studio; onDone: (id: string) => void; onOpenM
         )}
         <div>
           <H>Recording</H>
-          <p className="text-[12px] text-[var(--color-text-muted)] mb-2">5–15 seconds of one person speaking clearly, in a quiet room. Read this aloud:</p>
+          <div className="flex items-center gap-2 mb-2">
+            <p className="flex-1 text-[12px] text-[var(--color-text-muted)]">5–15 seconds of one person speaking clearly, in a quiet room. Read this aloud:</p>
+            <div className="w-[130px]"><Select aria-label="Language of the line" value={scriptLang} onChange={(e) => { setScriptLang(e.target.value); setScriptN(0); }}>{Object.keys(GUIDED_SCRIPTS).map((l) => <option key={l} value={l}>{l}</option>)}</Select></div>
+            {lines.length > 1 && <Btn size="sm" variant="ghost" disabled={!!rec} onClick={() => setScriptN((n) => n + 1)}>Another Line</Btn>}
+          </div>
           <blockquote className="mb-3 px-3 py-2 rounded-[10px] bg-[var(--hover)] text-[14px] leading-relaxed">{script}</blockquote>
+          {rec && <p role="status" className="mb-2 text-[12px] text-[var(--color-accent-vibrant)]">{recordingTip(level, secs)}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Btn variant={rec ? 'danger' : 'primary'} icon={rec ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />} onClick={() => void toggleRec()}>{rec ? `Stop (${Math.floor(secs)}s)` : sample ? 'Record Again' : 'Record'}</Btn>
             <input ref={file} type="file" accept="audio/*" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} />
@@ -210,14 +223,18 @@ const NewVoice: React.FC<{ studio: Studio; onDone: (id: string) => void; onOpenM
       </>)}
 
       {err && <Banner tone="error">{err}</Banner>}
-      <Btn variant="primary" loading={busy} disabled={how === 'clone' ? !proOk || !canCloneVoice({ hasSample: !!sample, consent }) || !chosen || !!rec : !preset} icon={<Check className="w-3.5 h-3.5" />} onClick={() => void create()}>Create Voice</Btn>
+      {how !== 'design' && <Btn variant="primary" loading={busy} disabled={how === 'clone' ? !proOk || !canCloneVoice({ hasSample: !!sample, consent }) || !chosen || !!rec : !preset} icon={<Check className="w-3.5 h-3.5" />} onClick={() => void create()}>Create Voice</Btn>}
+      <div className="pt-2"><H>Voice Engines</H>
+        <p className="text-[12px] text-[var(--color-text-muted)] mb-2">Every engine Lotus can speak with, what each is good at, and whether it fits this computer.</p>
+        <EngineList inUse={studio.voice?.model} onOpenModels={onOpenModels} />
+      </div>
     </div>
   );
 };
 
-const Segmented2: React.FC<{ value: 'clone' | 'preset'; onChange: (v: 'clone' | 'preset') => void }> = ({ value, onChange }) => (
-  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How to make it">
-    {([['clone', 'Copy a Voice', 'From a recording of someone speaking'], ['preset', 'Tune a Built-in Voice', 'Pick a voice, then add your settings']] as const).map(([id, t, d]) => (
+const Segmented2: React.FC<{ value: 'clone' | 'preset' | 'design'; onChange: (v: 'clone' | 'preset' | 'design') => void }> = ({ value, onChange }) => (
+  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="radiogroup" aria-label="How to make it">
+    {([['clone', 'Copy a Voice', 'From a recording of someone speaking'], ['design', 'Describe a Voice', '“Warm older man, slow, British”'], ['preset', 'Tune a Built-in Voice', 'Pick a voice, then add your settings']] as const).map(([id, t, d]) => (
       <button key={id} type="button" role="radio" aria-checked={value === id} onClick={() => onChange(id)}
         className={cx('text-left p-3 rounded-[12px]', value === id ? 'bg-[var(--color-accent-pastel)] shadow-[0_0_0_1px_var(--color-accent-fill)]' : 'bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] hover:bg-[var(--hover)]')}>
         <span className="block text-[13px] font-medium">{t}</span><span className="block text-[12px] text-[var(--color-text-muted)]">{d}</span>
@@ -284,6 +301,19 @@ const VoiceDetail: React.FC<{ studio: Studio; id: string; lastClip: string | nul
           )}
         </div>
       )}
+      {v && model?.clones && voiceLanguages(model.id).length > 1 && (
+        <div><H>Speaks In</H>
+          <Select aria-label="Language this voice speaks" value={v.language ?? ''} onChange={(e) => studio.patchVoice(v.id, { language: e.target.value || undefined })}>
+            <option value="">The text’s own language</option>
+            {voiceLanguages(model.id).map((l) => <option key={l} value={l}>{l}</option>)}
+          </Select>
+          <p className="mt-1 text-[12px] text-[var(--color-text-muted)]">The same copied voice speaks any of these, whatever language the recording was in. On the Speak page, “As Written” can also translate your text first.</p>
+        </div>
+      )}
+      {v && <div><H>Delivery</H><DeliveryPanel value={v.delivery as Partial<Delivery> | undefined} onChange={(d) => studio.patchVoice(v.id, { delivery: d })} />
+        <p className="mt-1 text-[12px] text-[var(--color-text-muted)]">How this voice speaks everywhere: Speak, Stories, calls and read-aloud.</p></div>}
+      {v && <div><H>Personality</H><PersonalityPanel value={v.personality} onChange={(persona, d) => studio.patchVoice(v.id, { personality: persona || undefined, ...(d ? { delivery: d } : {}) })} /></div>}
+      {v?.design && <p className="text-[12px] text-[var(--color-text-muted)]">Made from the description “{v.design}”.</p>}
       {v && <div><H>Effects</H><EffectsPanel value={v.effects ?? {}} onChange={(fx) => studio.patchVoice(v.id, { effects: fx })} sample={lastClip ?? v.reference} /></div>}
       {v && <div><H>Notes</H><TextArea rows={2} value={v.notes ?? ''} onChange={(e) => studio.patchVoice(v.id, { notes: e.target.value })} placeholder="What this voice is for" aria-label="Notes" /></div>}
       {!v && <Btn onClick={() => { const nv = studio.addVoice({ name: opt.name, model: opt.model, speaker: opt.speaker }); onSaved(nv.id); }}>Save as My Voice</Btn>}
