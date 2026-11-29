@@ -19,7 +19,7 @@ import { kvGet } from './kv';
 import { listSkills, searchSkills, type SkillRow } from './memory';
 import { addRoutineRun, listRoutines, listTasks, saveRoutines, saveTasks, type Routine, type RoutineRun } from './board';
 import { addLink, blockersOf, moveTask, newTask, nextRunnable, parseSteps, removeLink, removeTask, restoreTask, type RemovedTask, type Status, type Task, type TaskLink, type TaskStep } from '../../src/tasks/kanban';
-import { nextRun, validateCron } from '../../src/tasks/cron';
+import { nextRun, onceAt, validateCron } from '../../src/tasks/cron';
 
 export const TICK_MS = { value: 20_000 };
 
@@ -42,6 +42,40 @@ export function parsePlan(text: string): string[] {
   }
   return parseSteps(text, 8);
 }
+
+/** 0.33 "Break this down": cards from a model reply ({"cards":[{"title","details","who"}]} or a list). */
+export interface CardDraft { title: string; details: string; who: 'me' | 'lotus' | null }
+export function parseCards(text: string, max = 8): CardDraft[] {
+  const m = /\{[\s\S]*\}/.exec(text);
+  if (m) {
+    try {
+      const j = JSON.parse(m[0]) as { cards?: unknown; steps?: unknown };
+      const list = Array.isArray(j.cards) ? j.cards : Array.isArray(j.steps) ? j.steps : null;
+      if (list) {
+        const out: CardDraft[] = [];
+        for (const c of list) {
+          const o = typeof c === 'string' ? { title: c } : (c ?? {}) as Record<string, unknown>;
+          const title = String(o.title ?? o.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+          if (title.length < 3 || out.some((x) => x.title.toLowerCase() === title.toLowerCase())) continue;
+          const who = String(o.who ?? o.assignee ?? '').toLowerCase();
+          out.push({ title, details: String(o.details ?? o.description ?? '').trim().slice(0, 1200), who: who === 'me' || who === 'user' ? 'me' : who === 'lotus' || who === 'ai' ? 'lotus' : null });
+          if (out.length >= max) break;
+        }
+        if (out.length) return out;
+      }
+    } catch { /* fall through */ }
+  }
+  return parseSteps(text, max).map((t) => ({ title: t.slice(0, 140), details: '', who: null }));
+}
+
+const BREAKDOWN_PROMPT = (t: Task) => `Split this task from the user's task board into smaller cards, in the order they should be done.
+TASK: ${t.title}
+${t.description ? `DETAILS:\n${t.description.slice(0, 3000)}\n` : ''}${t.steps.length ? `STEPS ALREADY WRITTEN:\n${t.steps.map((x) => `- ${x.text}`).join('\n')}\n` : ''}
+Rules:
+- 2 to 8 cards. Each card is one piece of work someone can finish on its own, with a clear result.
+- Title: short and starts with a verb ("Draft the invite email"). Details: one or two sentences on what "done" looks like.
+- who: "lotus" when an AI on the user's computer can do it (research, writing, planning, files, calculations), "me" when the user must do it (calls, payments, signing, buying, meeting people).
+Reply with JSON only: {"cards":[{"title":"...","details":"...","who":"lotus"}]}`;
 
 const TASK_SYSTEM = (t: Task, skills: SkillRow[], deps: { title: string; result: string }[], tools: boolean) => `You are Lotus, an AI agent running on the user's own computer, working through a task from their task board.
 ${tools ? 'Use your tools for anything they can do (files, the task board, memory, images, the web when it is on). When a step needs an action no tool can take, write exactly what the user should do so they can do it in one go.' : 'You can only think and write: you cannot run programs, open files or browse. When a step needs an action you cannot take, write exactly what the user should do (commands, settings, text to paste) so they can do it in one go.'}
@@ -143,6 +177,38 @@ export class BoardService implements BoardAccess {
   restoreTask(r: RemovedTask) {
     if (!r?.task || typeof r.task.id !== 'string' || typeof r.task.title !== 'string') return 'Nothing to restore.';
     return this.mutate((all) => ({ tasks: restoreTask(all, { task: r.task, inbound: Array.isArray(r.inbound) ? r.inbound : [] }) }));
+  }
+  /**
+   * 0.33 "Break this down": the model splits a big task into cards in order. Each card blocks the next,
+   * and every card blocks the big task, so it waits for them (and, run by Lotus, sums up their results).
+   */
+  async breakDown(id: string, signal?: AbortSignal): Promise<{ ids: string[] } | { error: string }> {
+    const t = this.tasks().find((x) => x.id === id);
+    if (!t) return { error: 'Task not found.' };
+    const model = this.model();
+    if (!model) return { error: 'No model selected. Choose one in Chat or Settings → Models.' };
+    this.log(id, 'Breaking this down into cards');
+    let cards: CardDraft[];
+    try {
+      const r = await this.run({ model, source: 'task', ref: id, only: [], prompt: `Break down: ${t.title}`, messages: [{ role: 'user', content: BREAKDOWN_PROMPT(t) }], options: { temperature: 0.3, numPredict: 900 } }, signal ?? new AbortController().signal);
+      cards = parseCards(r.content);
+    } catch (e) {
+      const msg = isAbort(e) ? 'Stopped' : (e as Error)?.message || String(e);
+      this.log(id, `Couldn’t break it down: ${msg}`, 'error');
+      return { error: msg };
+    }
+    if (cards.length < 2) { this.log(id, 'The model didn’t return usable cards', 'error'); return { error: 'The model did not return usable cards. Try again, or try a larger model.' }; }
+    const status: Status = t.status === 'backlog' ? 'backlog' : 'todo';
+    const made = cards.map((c, i) => this.addTask({
+      title: c.title, description: `${c.details}${c.details ? '\n\n' : ''}Part ${i + 1} of ${cards.length} of “${t.title}”.`,
+      status, assignee: c.who ?? t.assignee, priority: t.priority, labels: t.labels, web: t.web, due: t.due,
+    }));
+    for (let i = 0; i < made.length; i++) {
+      if (i + 1 < made.length) this.linkTask(made[i].id, 'blocks', made[i + 1].id);
+      this.linkTask(made[i].id, 'blocks', id);
+    }
+    this.log(id, `Broken down into ${made.length} cards: ${made.map((m) => `“${m.title}”`).join(', ')}`, 'status');
+    return { ids: made.map((m) => m.id) };
   }
   stopTask(id: string) { this.cancel(`task:${id}`); }
   retryTask(id: string) { this.patch(id, (t) => ({ ...t, run: undefined })); return this.runTask(id, 0); }
@@ -313,6 +379,8 @@ export class BoardService implements BoardAccess {
       }
       this.routineRunning.delete(id);
       if (this.routines().some((x) => x.id === id)) addRoutineRun(this.o.db, id, run);
+      // 0.33: a one-off job switches off after its run (its result stays in the history).
+      if (onceAt(r.schedule) !== null && run.ok) this.patchRoutine(id, (x) => ({ ...x, enabled: false, nextRun: undefined }));
       this.changed('routines');
     } });
     return null;
@@ -392,6 +460,7 @@ export class BoardService implements BoardAccess {
 
 /** Board RPC methods (server.ts). */
 export function boardRpc(b: BoardService, method: string, a: Record<string, unknown>): { found: boolean; value?: unknown } {
+  if (method === 'task_breakdown') return { found: true, value: b.breakDown(typeof a.id === 'string' ? a.id : '') };
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const err = (e: string | null) => (e ? { error: e } : { ok: true });
   switch (method) {

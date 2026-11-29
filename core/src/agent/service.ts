@@ -37,6 +37,8 @@ import { BROWSER_TOOLS } from '../tools/browser';
 import { avatarCreate } from '../tools/avatar';
 import { VIDEO_TOOLS } from '../tools/video';
 import { artifactPng } from '../tools/svgpng';
+import { CODE_TOOLS } from '../tools/code';
+import { GIT_TOOLS } from '../tools/git';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -45,10 +47,12 @@ export const STOPPED_BY_YOU = 'You stopped this run.';
 /** A run whose engine request was cut off without Stop (engine restarted, model swapped, Lotus closing). */
 export const ENGINE_CUT_OFF = 'The chat engine stopped before this finished (it was restarted, switched models, or Lotus was closing). Steps already done and saved files are kept. Press Try again, or say "keep going".';
 
-export const ALL_TOOLS: Tool[] = [...FILE_TOOLS, ...TASK_TOOLS, ...ROUTINE_TOOLS, ...SOUL_TOOLS, imageGenerate, ...MEMORY_TOOLS, ...WEB_TOOLS, ...WORK_TOOLS, ...COMPUTER_TOOLS, ...BROWSER_TOOLS, avatarCreate, artifactPng, ...VIDEO_TOOLS];
+export const ALL_TOOLS: Tool[] = [...FILE_TOOLS, ...TASK_TOOLS, ...ROUTINE_TOOLS, ...SOUL_TOOLS, imageGenerate, ...MEMORY_TOOLS, ...WEB_TOOLS, ...WORK_TOOLS, ...COMPUTER_TOOLS, ...BROWSER_TOOLS, avatarCreate, artifactPng, ...VIDEO_TOOLS, ...CODE_TOOLS, ...GIT_TOOLS];
 
 /** Tools only Work mode gets (they need a work folder or are about long jobs). */
 const AVATAR_WORDS = /avatar|blob|face|mascot|character|persona|look like|icon/i;
+/** 0.33: the git tools go to Work, a chat with a folder, or a message about git. */
+const GIT_WORDS = /\b(git|commit|pull request|PR|branch|push|repo(sitory)?|github)\b/i;
 // 0.21: the video tools need a work folder for what they make, and keep chat's tool list short.
 const WORK_ONLY = new Set(['plan.set', 'plan.check', 'artifact.write', 'artifact.read', 'artifact.png', 'agent.delegate', 'agents.deploy', 'voice.list', 'video.inspect', 'video.voiceover', 'video.generate', 'video.make', 'video.subtitles', 'video.shorts', 'video.autoedit']);
 
@@ -210,7 +214,7 @@ export class AgentService {
     return [...new Set(all)];
   }
 
-  toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId'> & { prompt?: string }): Tool[] {
+  toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId' | 'folders'> & { prompt?: string }): Tool[] {
     const s = readAgentSettings(this.o.db);
     // 0.27: privacy mode leaves out tool servers you added (they may go online on their own).
     const mcp = s.privacy ? [] : this.mcp?.tools() ?? [];
@@ -228,6 +232,7 @@ export class AgentService {
       // 0.15.1: the face designer's long list of colours, shapes and expressions only goes to a chat that
       // talks about faces or avatars (it is mostly for Work's helpers); every token here slows the first reply.
       if (t.name === 'avatar.create' && !a.workId && !AVATAR_WORDS.test(a.prompt ?? '')) return false;
+      if (t.name.startsWith('git.') && !a.workId && !(a.folders?.length) && !GIT_WORDS.test(a.prompt ?? '')) return false;
       if (t.name.startsWith('computer.') && !s.computerUse) return false;
       if (t.name.startsWith('browser.') && !s.browserUse) return false;
       return true;

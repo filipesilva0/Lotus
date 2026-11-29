@@ -24,4 +24,4 @@ export function guardFetch(on: () => boolean, base: typeof fetch = fetch): typeo
 }
 
 /** Tool groups that need the internet; privacy mode leaves them out of every run. */
-export const ONLINE_TOOL = (name: string) => name.startsWith('web.') || name.startsWith('browser.');
+export const ONLINE_TOOL = (name: string) => name.startsWith('web.') || name.startsWith('browser.') || name === 'git.pr';

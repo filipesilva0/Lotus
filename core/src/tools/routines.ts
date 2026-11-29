@@ -4,7 +4,8 @@
 // like any other saved change (the core's scheduler runs them since phase 2).
 
 import type { Tool, ToolCtx } from '../agent/types';
-import { cronFromPreset, describeCron, nextRun, validateCron } from '../../../src/tasks/cron';
+import { cronFromPreset, describeCron, nextRun, onceSchedule, validateCron } from '../../../src/tasks/cron';
+import { parseWhen } from '../../../src/tasks/when';
 
 export const ROUTINES_KEY = 'lotus.routines.v1';
 const saveRoutines = (ctx: ToolCtx, list: SavedRoutine[]) => (ctx.board ? ctx.board.setRoutines(list as never) : ctx.kvSet(ROUTINES_KEY, JSON.stringify(list)));
@@ -102,4 +103,32 @@ export const routineRemove: Tool = {
   },
 };
 
-export const ROUTINE_TOOLS = [routineAdd, routineList, routineRemove];
+/** 0.33: one-off jobs from chat ("do this at 6 pm", "remind me tomorrow at 9"). */
+export const routineOnce: Tool = {
+  name: 'routine.once', label: 'Scheduling a job', risk: 'write',
+  description: 'Do something once, later, by yourself: "at 6 pm summarise my notes", "remind me tomorrow at 9 to call Ana", "in 2 hours check the price". Lotus runs it at that time (or as soon as it is open again). For repeating jobs use routine.add.',
+  parameters: { type: 'object', properties: {
+    name: { type: 'string', description: 'Short name, e.g. "Call Ana" or "Evening summary".' },
+    instructions: { type: 'string', description: 'What Lotus should do then, written as a request to Lotus. For a reminder: "Remind the user to …".' },
+    when: { type: 'string', description: 'When, in local time, as the user said it: "6 pm", "tomorrow at 9", "friday 10am", "in 30 minutes", "2026-12-01 14:30".' },
+    result: { type: 'string', description: '"card" (default: put the result on the board for the user to see), "keep" (only in the routine\'s history) or "task" (add a task Lotus works through).', enum: ['card', 'keep', 'task'] },
+    web: { type: 'boolean', description: 'Search the web first (news, prices, weather…).' },
+  }, required: ['instructions', 'when'] },
+  describe: (a) => `Do “${String(a.name || a.instructions).slice(0, 60)}” ${String(a.when)}`,
+  async run(a, ctx) {
+    const prompt = String(a.instructions ?? a.prompt ?? '').trim().slice(0, 4000);
+    const name = (String(a.name ?? '').trim() || prompt.replace(/^remind (the user|me) to /i, '').split(/[.\n]/)[0]).slice(0, 80);
+    if (!prompt) return { ok: false, text: 'A job needs instructions.', summary: 'Missing instructions' };
+    const w = parseWhen(String(a.when ?? ''));
+    if ('error' in w) return { ok: false, text: w.error, summary: 'Time not understood' };
+    const schedule = onceSchedule(w.at);
+    const action = a.result === 'keep' ? 'log' : a.result === 'task' ? 'task' : 'card';
+    // catchUp: if Lotus is closed at that time, the job runs when it opens again.
+    const r: SavedRoutine = { id: uid('rt'), name, prompt, schedule, enabled: true, action, web: a.web === true, catchUp: true, runs: [], created: Date.now(), nextRun: w.at.getTime() };
+    saveRoutines(ctx, [...readRoutines(ctx), r]);
+    const when = describeCron(schedule).replace(/^Once · /, '');
+    return { ok: true, text: `Scheduled “${name}” once, ${w.at.toString()} (routine ${r.id}). If Lotus is closed then, it runs when Lotus opens. It shows in Tasks → Routines.`, summary: `Scheduled “${name}” · ${when}`, data: { routineId: r.id, at: w.at.getTime() } };
+  },
+};
+
+export const ROUTINE_TOOLS = [routineAdd, routineOnce, routineList, routineRemove];
