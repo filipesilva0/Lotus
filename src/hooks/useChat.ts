@@ -261,7 +261,7 @@ export function useChat(settings: LotusSettings) {
       if (s.agentTools !== false) system += '\n\nYou can organise things for the user with your tools: task.add for a single to-do, todo.create for a to-do list or checklist, routine.add to schedule something you will do by yourself on a schedule (a cron job: daily summaries, weekly reviews), and routine.once for something to do or remind once at a later time ("at 6 pm…", "remind me tomorrow…"). To calculate, check code or work with data, run it with code.run instead of guessing. Use them when the user asks, then say what you added. Your soul (this system prompt\'s persona) can change too: when the user asks you to be different from now on (name, personality, tone, standing rules), use soul.update; for facts about the user use memory.save (layer "short" for things that matter only for now, "chat" for notes about this conversation).';
       system += pluginSystemBlock(o.query ?? '');
       system += recall.system;
-      system += contextPayload(session0.context, o.force, Math.max(2000, budget - system.length - sourceText.length));
+      system += contextPayload(session0.context, o.force, Math.max(2000, budget - system.length - sourceText.length), o.query ?? '');
       if (sourceText.trim()) {
         system += `\n\nSources found for this question${o.web ? ' (web results are current as of today; prefer them over your training data for recent facts)' : ''}. Cite them inline as [1], [2]… only when you use them:\n${sourceText}`;
       }

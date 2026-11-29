@@ -1,5 +1,5 @@
 import { RETHINK_CHOICES, canRethink } from '../../chat/rethink';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Code2, Copy, Download, FileText, Layers, FlaskConical, SlidersHorizontal, Trash2, X, ExternalLink, Dices, FolderOpen, RefreshCw, Sparkles, AlertTriangle } from 'lucide-react';
 import { DEFAULT_TEMPERATURE, temperatureWarning } from '../../chat/sampling';
 import type { ContextFile } from '../../context/discover';
@@ -17,6 +17,7 @@ import { RawExchange } from '../../hooks/useChat';
 import { count } from '../../lib/plural';
 import { offerUndo } from '../common/Alerts';
 import { copyText } from '../../lib/copyText';
+import { searchPassages } from '../../lib/docSearch';
 
 export type InspectorTab = 'artifacts' | 'context' | 'research' | 'params';
 
@@ -98,6 +99,12 @@ const ContextTab: React.FC<Pick<Props, 'session' | 'memory' | 'onMemory' | 'onCo
   // 0.22: other chats' notes are not this chat's business.
   const mine = memory.filter((m) => tierOf(m) !== 'chat' || m.chatId === session.id);
   const shown = filter ? mine.filter((m) => m.text.toLowerCase().includes(filter.toLowerCase())) : mine;
+  // 0.33: search inside the mounted files (with page numbers), and tick the parts to send.
+  const [inside, setInside] = useState('');
+  const insideHits = useMemo(() => (inside.trim() ? searchPassages(items.flatMap((it) => it.chunks.map((c) => ({ file: c.id, label: c.page ?? '', n: 0, text: c.text }))), inside, 12) : []), [inside, items]);
+  const nameOf = (chunkId: string) => items.find((it) => it.chunks.some((c) => c.id === chunkId))?.name ?? '';
+  const chunkOn = (chunkId: string) => items.some((it) => it.chunks.some((c) => c.id === chunkId && c.on));
+  const setChunk = (chunkId: string, on: boolean) => onContext((c) => c.map((x) => ({ ...x, chunks: x.chunks.map((k) => (k.id === chunkId ? { ...k, on } : k)) })));
   // 0.33: what this chat taught Lotus (any layer), newest first.
   const fromHere = memory.filter((m) => m.fromChat === session.id || (tierOf(m) === 'chat' && m.chatId === session.id)).sort((a, b) => (b.updated ?? b.ts) - (a.updated ?? a.ts));
   const pickFolder = async () => {
@@ -139,9 +146,31 @@ const ContextTab: React.FC<Pick<Props, 'session' | 'memory' | 'onMemory' | 'onCo
           </ul>
         </>)}
       </Section>
-      <Section title="Mounted files" hint="Only ticked chunks are sent with each message. Untick parts you don't want in the model's context."
+      <Section title="Mounted files" hint="Only ticked parts are sent with each message. When a big document doesn't fit, the parts that best match your message are sent, with their page numbers."
         action={<label className="text-[12px] font-medium text-[var(--color-accent-vibrant)] cursor-default"><input type="file" multiple className="sr-only" aria-label="Mount files" onChange={(e) => { if (e.target.files) onAddFiles(Array.from(e.target.files)); e.target.value = ''; }} />+ Add</label>}>
-        {!items.length && <p className="text-[13px] text-[var(--color-text-muted)]">No files mounted. Attach a text or code file in the composer, or add one here.</p>}
+        {!items.length && <p className="text-[13px] text-[var(--color-text-muted)]">No files mounted. Attach a document, text or code file in the composer, or add one here.</p>}
+        {items.length > 0 && (
+          <div className="mb-2">
+            <TextInput value={inside} onChange={(e) => setInside(e.target.value)} placeholder="Search inside these files" aria-label="Search inside the mounted files" />
+            {inside.trim() && (
+              <div className="mt-1.5 rounded-[8px] bg-[var(--hover)] p-2">
+                {!insideHits.length ? <p className="text-[12px] text-[var(--color-text-muted)]">Nothing about that in these files.</p> : (<>
+                  <ul className="space-y-1.5">
+                    {insideHits.map((h) => (
+                      <li key={h.file} className="text-[12px] leading-snug">
+                        <label className="flex items-start gap-1.5">
+                          <input type="checkbox" className="mt-0.5" checked={chunkOn(h.file)} onChange={(e) => setChunk(h.file, e.target.checked)} aria-label={`Send ${h.label || 'this part'}`} />
+                          <span><span className="font-semibold">{nameOf(h.file)}{h.label ? `, ${h.label}` : ''}</span> · {h.snippet}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                  <button type="button" className="mt-2 text-[12px] font-medium text-[var(--color-accent-vibrant)]" onClick={() => onContext((c) => c.map((x) => ({ ...x, chunks: x.chunks.map((k) => ({ ...k, on: insideHits.some((h) => h.file === k.id) })) })))}>Send only these {insideHits.length} parts</button>
+                </>)}
+              </div>
+            )}
+          </div>
+        )}
         <div className="space-y-2">
           {items.map((it) => {
             const on = it.chunks.filter((c) => c.on).length;
@@ -160,7 +189,7 @@ const ContextTab: React.FC<Pick<Props, 'session' | 'memory' | 'onMemory' | 'onCo
                     {it.chunks.map((k, i) => (
                       <label key={k.id} className={cx('flex items-start gap-2 p-1.5 rounded-[6px] text-[12px] leading-snug bg-[var(--color-bg-card)]', !k.on && 'opacity-50')}>
                         <input type="checkbox" className="mt-0.5" checked={k.on} onChange={(e) => onContext((c) => c.map((x) => (x.id === it.id ? { ...x, chunks: x.chunks.map((z) => (z.id === k.id ? { ...z, on: e.target.checked } : z)) } : x)))} />
-                        <span><span className="font-semibold">Chunk {i + 1}</span> · {k.text.slice(0, 140).replace(/\s+/g, ' ')}…</span>
+                        <span><span className="font-semibold">Chunk {i + 1}{k.page ? ` (${k.page})` : ''}</span> · {k.text.slice(0, 140).replace(/\s+/g, ' ')}…</span>
                       </label>
                     ))}
                   </div>

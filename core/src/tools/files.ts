@@ -139,7 +139,7 @@ export const filesRead: Tool = {
     if (st.isDirectory()) return { ok: false, text: `${r.path} is a folder. Use files.list.`, summary: 'That is a folder' };
     if (st.size > 20 * 1024 * 1024) return { ok: false, text: `${basename(r.path)} is ${fmtSize(st.size)}, too large to read.`, summary: 'File too large' };
     const buf = readFileSync(r.path);
-    if (!isText(buf)) return { ok: false, text: `${basename(r.path)} is not a text file (Lotus reads text and code files; PDFs and Office files not yet).`, summary: 'Not a text file' };
+    if (!isText(buf)) return { ok: false, text: `${basename(r.path)} is not a text file. For PDFs, Word, PowerPoint, Excel and EPUB use docs.read (pages) or docs.search.`, summary: 'Not a text file' };
     const all = buf.toString('utf8');
     const off = Math.max(0, Number(a.offset) || 0);
     const part = all.slice(off, off + MAX_READ);

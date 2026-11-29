@@ -129,7 +129,7 @@ export interface Personality { id: string; name: string; prompt: string; builtin
 /** 0.25: a saved prompt run with a slash, like /summarise. `{input}` is replaced by what follows the command. */
 export interface CommandTemplate { id: string; name: string; prompt: string; help: string; builtin?: boolean }
 
-export interface ContextChunk { id: string; text: string; on: boolean }
+export interface ContextChunk { id: string; text: string; on: boolean; /** 0.33: the page, slide or sheet it starts on ("page 12"). */ page?: string }
 export interface ContextItem { id: string; name: string; kind: 'file' | 'source'; url?: string; chunks: ContextChunk[] }
 export interface ChatFolder { id: string; name: string; /** 0.25: one of chat/folders.ts FOLDER_COLOURS. */ color?: string }
 export interface MemoryItem {

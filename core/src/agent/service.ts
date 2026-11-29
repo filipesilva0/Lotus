@@ -39,6 +39,7 @@ import { VIDEO_TOOLS } from '../tools/video';
 import { artifactPng } from '../tools/svgpng';
 import { CODE_TOOLS } from '../tools/code';
 import { GIT_TOOLS } from '../tools/git';
+import { DOC_TOOLS } from '../tools/docs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -47,7 +48,7 @@ export const STOPPED_BY_YOU = 'You stopped this run.';
 /** A run whose engine request was cut off without Stop (engine restarted, model swapped, Lotus closing). */
 export const ENGINE_CUT_OFF = 'The chat engine stopped before this finished (it was restarted, switched models, or Lotus was closing). Steps already done and saved files are kept. Press Try again, or say "keep going".';
 
-export const ALL_TOOLS: Tool[] = [...FILE_TOOLS, ...TASK_TOOLS, ...ROUTINE_TOOLS, ...SOUL_TOOLS, imageGenerate, ...MEMORY_TOOLS, ...WEB_TOOLS, ...WORK_TOOLS, ...COMPUTER_TOOLS, ...BROWSER_TOOLS, avatarCreate, artifactPng, ...VIDEO_TOOLS, ...CODE_TOOLS, ...GIT_TOOLS];
+export const ALL_TOOLS: Tool[] = [...FILE_TOOLS, ...TASK_TOOLS, ...ROUTINE_TOOLS, ...SOUL_TOOLS, imageGenerate, ...MEMORY_TOOLS, ...WEB_TOOLS, ...WORK_TOOLS, ...COMPUTER_TOOLS, ...BROWSER_TOOLS, avatarCreate, artifactPng, ...VIDEO_TOOLS, ...CODE_TOOLS, ...GIT_TOOLS, ...DOC_TOOLS];
 
 /** Tools only Work mode gets (they need a work folder or are about long jobs). */
 const AVATAR_WORDS = /avatar|blob|face|mascot|character|persona|look like|icon/i;
@@ -334,7 +335,7 @@ export class AgentService {
       // The user's attached folder (Chat's or Work's Choose Folder) comes first: open files there with the
       // tools as needed instead of expecting them in the conversation (0.9.1).
       const attached = (a.folders ?? []).map((f) => resolve(String(f))).find((f) => folders.includes(f));
-      const note = attached ? ` The user attached ${attached} to this conversation: when they mention "the folder", "my files" or files by name, they mean files there. Look with files.list and files.search, read with files.read, change part of a file with files.edit, and create or replace whole files with files.write.` : '';
+      const note = attached ? ` The user attached ${attached} to this conversation: when they mention "the folder", "my files" or files by name, they mean files there. Look with files.list and files.search, read with files.read, change part of a file with files.edit, and create or replace whole files with files.write. For PDFs, Word, PowerPoint and other documents, search inside them with docs.search and read pages with docs.read, and say which file and page an answer comes from.` : '';
       messages[0] = { ...messages[0], content: `${messages[0].content}\n\nFolders you can use with the file tools: ${folders.join(', ')} (the last one is the Lotus Studio folder; save new notes there unless the user names another place).${note}` };
     }
 
