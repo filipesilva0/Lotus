@@ -6,11 +6,12 @@
 //   FAKE_PNG=1      an older build: writes numbered PNG frames instead of an AVI
 //   FAKE_HANG=1     prints one line, then says nothing for a long time
 //   FAKE_OLD=1      a build from before video mode (its --help has no vid_gen)
+//   FAKE_REFS=1     (0.35) a build that takes reference pictures (--ref-image)
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 const a = process.argv.slice(2);
 if (a.includes('--help')) {
-  process.stdout.write(process.env.FAKE_OLD ? 'usage: sd-cli [options]\n  --offload-to-cpu\n' : 'usage: sd-cli [options]\n  -M, --mode [img_gen, vid_gen, convert]\n  --video-frames <int>\n  --max-vram <string>\n  --auto-fit on|off\n  --offload-to-cpu\n  --temporal-tiling\n  --diffusion-fa\n');
+  process.stdout.write(process.env.FAKE_OLD ? 'usage: sd-cli [options]\n  --offload-to-cpu\n' : `usage: sd-cli [options]\n  -M, --mode [img_gen, vid_gen, convert]\n  --video-frames <int>\n  --max-vram <string>\n  --auto-fit on|off\n  --offload-to-cpu\n  --temporal-tiling\n  --diffusion-fa\n${process.env.FAKE_REFS ? '  -r, --ref-image <string>\n' : ''}`);
   process.exit(0);
 }
 const val = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };

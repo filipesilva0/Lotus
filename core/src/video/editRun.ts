@@ -181,6 +181,8 @@ export interface ExportPlan {
   captions?: Cue[];
   captionStyle?: CaptionStyle;
   burn?: boolean;
+  /** (0.35) Captions this far up from the bottom (a fraction), to stay in a platform's safe area. */
+  lift?: number;
   filename: string;
 }
 
@@ -211,10 +213,10 @@ export async function exportTimeline(c: EditCtx, p: ExportPlan, media: Map<strin
       done += segs[i].seconds;
     }
     const vertical = height > width;
-    let captions: { file: string; burn: boolean; style: CaptionStyle; width: number; height: number } | undefined;
+    let captions: { file: string; burn: boolean; style: CaptionStyle; width: number; height: number; lift?: number } | undefined;
     if (p.captions?.length) {
       writeFileSync(join(tmp, 'captions.srt'), cuesToSrt(p.captions.filter((x) => x.start < total), p.captionStyle ?? 'clean', vertical));
-      captions = { file: 'captions.srt', burn: p.burn !== false, style: p.captionStyle ?? 'clean', width, height };
+      captions = { file: 'captions.srt', burn: p.burn !== false, style: p.captionStyle ?? 'clean', width, height, lift: p.lift };
     }
     const vo = p.voiceover ? join(c.dir, basename(p.voiceover)) : undefined;
     const mus = p.music ? join(c.dir, basename(p.music)) : undefined;

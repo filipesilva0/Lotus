@@ -22,11 +22,11 @@ import { tagWav } from '../../../src/lib/wavTag';
 import { entryById } from '../../../src/models/library';
 import { voiceOptions, type MyVoice, type VoiceModel } from '../../../src/voice/studio';
 import { chunkArgs, effectFilters, frameArgs, layoutLines, mixArgs, motionFor, sceneDurations, sheetArgs, sheetTimes, sizeFor, srt, wavSeconds, type Line, type Scene } from '../video/ffmpeg';
-import { probe, render, runProgram, type VideoTools } from '../video/run';
+import { encode, probe, render, runProgram, type VideoTools } from '../video/run';
 import { captionsFor, exportTimeline, freeName, readMedia, type EditCtx } from '../video/editRun';
 import { CAPTION_STYLES, cuesToSrt, type CaptionStyle } from '../video/edit';
 import { runOp } from '../video/editService';
-import { aboutTime, MAX_VIDEO_SECONDS, pickVideoModel, planVideo, VIDEO_FAMILIES, videoFamilyFor, videoFit, videoLadder, videoPrompt, type VideoAttempt } from '../../../src/models/videoModels';
+import { aboutTime, animatePrompt, characterPrompt, gifArgs, loopFilter, MAX_VIDEO_SECONDS, pickVideoModel, planVideo, VIDEO_FAMILIES, videoFamilyFor, videoFit, videoLadder, videoPrompt, type VideoAttempt, type VideoNeed } from '../../../src/models/videoModels';
 import { LIBRARY } from '../../../src/models/library';
 
 export const MINE_KEY = 'lotus.voice.mine.v1';
@@ -413,8 +413,8 @@ export const videoMake: Tool = {
 const FALLBACK = 'Fall back to pictures: make one picture per shot with image.generate and put them together with video.make (slow pans and zooms). Tell the user why in one sentence.';
 
 /** Words for why there is no AI video here, and what to get. */
-export function noVideoModel(installed: { family: keyof typeof VIDEO_FAMILIES; title: string }[], m: Parameters<typeof videoFamilyFor>[0]): string {
-  const best = videoFamilyFor(m);
+export function noVideoModel(installed: { family: keyof typeof VIDEO_FAMILIES; title: string }[], m: Parameters<typeof videoFamilyFor>[0], need: VideoNeed = 'words'): string {
+  const best = videoFamilyFor(m, need);
   if (!best) return `${(videoFit('wan21-1.3b', m) as { why: string }).why} ${FALLBACK}`;
   const tooBig = installed.filter((x) => !videoFit(x.family, m).ok);
   const entry = LIBRARY.find((e) => e.video?.family === best);
@@ -431,11 +431,16 @@ export const videoGenerate: Tool = {
     seconds: { type: 'number', description: `Total length to aim for (default: one clip per shot, 2–5 s each depending on the card; at most ${MAX_VIDEO_SECONDS}).` },
     style: { type: 'string', description: 'Style words added to every shot so they look like one film, e.g. "warm natural light, 35mm film look".' },
     picture: { type: 'string', description: 'Optional: a picture to bring to life as the first shot (only on cards that can; otherwise it is made from the words).' },
+    character: { type: 'array', items: { type: 'string' }, description: 'Optional: 1 to 3 pictures of a person, pet or mascot to keep the same in every shot (a clear picture, the face and clothes visible). Only pictures the user has the right to use.' },
+    who: { type: 'string', description: 'With character: a few words for who it is, e.g. "the orange fox mascot" or "the woman in the green coat".' },
+    quality: { type: 'string', enum: ['draft', 'final'], description: 'draft: a quick, smaller look (about a quarter of the time) to check the idea first; final: full quality (default). To make the final of a draft the user liked, pass the same shots and the seed the draft gave.' },
+    loop: { type: 'boolean', description: 'Make each clip loop smoothly with no jump (animated loops for a site, a sticker or a background).' },
+    gif: { type: 'boolean', description: 'Also save a small looping GIF next to the MP4.' },
     aspect: { type: 'string', enum: ['16:9', '9:16', '1:1'], description: 'Shape (default 16:9).' },
     filename: { type: 'string', description: 'File name, e.g. footage.mp4 (default ai-footage.mp4).' },
     seed: { type: 'number', description: 'Optional seed, to make the same footage again.' },
   }, required: ['shots'] },
-  describe: (a) => `Film ${Array.isArray(a.shots) ? a.shots.length : 0} AI shot${Array.isArray(a.shots) && a.shots.length === 1 ? '' : 's'} into ${outName(a.filename, 'ai-footage.mp4', ['.mp4'])}`,
+  describe: (a) => `${a.quality === 'draft' ? 'Draft' : 'Film'} ${Array.isArray(a.shots) ? a.shots.length : 0} AI shot${Array.isArray(a.shots) && a.shots.length === 1 ? '' : 's'} into ${outName(a.filename, 'ai-footage.mp4', ['.mp4'])}`,
   async run(a, ctx) {
     if (!ctx.workDir) return { ok: false, text: 'AI footage is made in Work mode.', summary: 'Not in Work mode' };
     const b = ctx.builtins;
@@ -445,22 +450,47 @@ export const videoGenerate: Tool = {
     if (!b.engineInfo('sd').installed) return { ok: false, text: `Lotus's image engine (stable-diffusion.cpp) isn't installed, and it makes the video. Tell the user to install it in Settings → Models → Video. ${FALLBACK}`, summary: 'Image engine not installed' };
     const shots = (Array.isArray(a.shots) ? a.shots : [a.shots]).map((x) => String(x ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 30);
     if (!shots.length) return { ok: false, text: 'Say what each shot shows, in shots.', summary: 'No shots' };
+    // The character's pictures (0.35): found before the model is picked, since it changes which one fits.
+    const charRaw = (Array.isArray(a.character) ? a.character : a.character ? [a.character] : []).slice(0, 3);
+    const character: string[] = [];
+    for (const c of charRaw) {
+      const f = findInput(ctx, c);
+      if (typeof f !== 'string') return { ok: false, text: f.error, summary: 'Character picture not found' };
+      character.push(f);
+    }
+    const need: VideoNeed = character.length ? 'character' : a.picture ? 'picture' : 'words';
+    const quality = a.quality === 'draft' ? 'draft' as const : 'final' as const;
     const m = await b.machine();
     const installed = b.videoModels();
-    const model = pickVideoModel(installed, m);
-    if (!model) return { ok: false, text: noVideoModel(installed, m), summary: 'No AI video on this computer' };
+    const model = pickVideoModel(installed, m, need);
+    if (!model) return { ok: false, text: noVideoModel(installed, m, need), summary: 'No AI video on this computer' };
     const spec = VIDEO_FAMILIES[model.family];
-    const plan = planVideo(model.family, m, { seconds: Number(a.seconds) || undefined, aspect: typeof a.aspect === 'string' ? a.aspect : undefined });
+    const plan = planVideo(model.family, m, { seconds: Number(a.seconds) || undefined, aspect: typeof a.aspect === 'string' ? a.aspect : undefined, quality });
+    // Keeping a character: VACE takes the pictures as references for every clip; a model that only
+    // starts from a picture starts each new shot from the first one; others can't (said in the reply).
+    const takesRefs = !!character.length && !!spec.refs && (await b.videoTakesRefs?.() ?? true);
+    const refs = takesRefs ? character : undefined;
+    const startFrom = character.length && !takesRefs && spec.fromPicture ? character[0] : undefined;
+    const who = typeof a.who === 'string' ? a.who : undefined;
+    let characterNote = '';
+    if (character.length && !takesRefs) {
+      const better = LIBRARY.find((e) => e.video?.family === 'wan21-vace-1.3b');
+      characterNote = startFrom
+        ? ` ${model.title} can't take a reference picture, so each new shot started from the character's picture instead (close, but it can drift). ${better && !installed.some((x) => x.family === 'wan21-vace-1.3b') ? `${better.title} keeps characters better (${better.diskGb} GB in Settings → Models → Video).` : ''}`
+        : ` ${model.title} can't keep a character from a picture, so the shots follow the words only. ${better ? `${better.title} can (${better.diskGb} GB in Settings → Models → Video${spec.refs ? '; update the image engine in Settings → Engines too' : ''}).` : ''}`;
+    }
     // One clip per shot; a length longer than the shots repeats the last shot with a new take.
     const count = Math.max(shots.length, Number(a.seconds) > 0 ? plan.clips : shots.length);
-    const prompts = Array.from({ length: Math.min(30, count) }, (_, i) => videoPrompt(shots[Math.min(i, shots.length - 1)], typeof a.style === 'string' ? a.style : undefined));
+    const style = typeof a.style === 'string' ? a.style : undefined;
+    const shotAt = (i: number) => shots[Math.min(i, shots.length - 1)];
+    const prompts = Array.from({ length: Math.min(30, count) }, (_, i) => (a.animate === true && i === 0 ? animatePrompt(shotAt(i), style) : videoPrompt(character.length ? characterPrompt(shotAt(i), who) : shotAt(i), style)));
     let picture: string | undefined;
     let pictureNote = '';
     if (a.picture) {
       const f = findInput(ctx, a.picture);
       if (typeof f !== 'string') return { ok: false, text: f.error, summary: 'Picture not found' };
       if (spec.fromPicture) picture = f;
-      else pictureNote = ` ${model.title} can't start from a picture, so the first shot was made from the words (picture-to-video needs Wan 2.2 5B and a 12 GB card).`;
+      else pictureNote = ` ${model.title} can't start from a picture, so the first shot was made from the words (picture-to-video needs Wan 2.1 VACE 1.3B on a 6 GB card, or Wan 2.2 5B on a 12 GB card).`;
     }
     const seed0 = Number.isFinite(Number(a.seed)) && a.seed !== undefined ? Math.floor(Number(a.seed)) : Math.floor(Math.random() * 2 ** 31);
     let ladder = videoLadder(model.family, plan);
@@ -469,17 +499,19 @@ export const videoGenerate: Tool = {
     let shrunk: VideoAttempt | null = null;
     const started = Date.now();
     try {
-      ctx.progress(`Filming ${prompts.length} clip${prompts.length === 1 ? '' : 's'} with ${model.title}, ${aboutTime(prompts.length * spec.minutesPerClip)}`);
+      const perClip = spec.minutesPerClip * (quality === 'draft' ? 0.25 : 1);
+      ctx.progress(`${quality === 'draft' ? 'Drafting' : 'Filming'} ${prompts.length} clip${prompts.length === 1 ? '' : 's'} with ${model.title}, ${aboutTime(prompts.length * perClip)}`);
       for (let i = 0; i < prompts.length; i++) {
         const done = Date.now() - started;
-        const left = i ? aboutTime(((done / i) * (prompts.length - i)) / 60_000) + ' left' : aboutTime((prompts.length - i) * spec.minutesPerClip) + ' left (a guess until the first clip is done)';
+        const left = i ? aboutTime(((done / i) * (prompts.length - i)) / 60_000) + ' left' : aboutTime((prompts.length - i) * perClip) + ' left (a guess until the first clip is done)';
+        const sameShot = i > 0 && shotAt(i) === shotAt(i - 1);
         // Picture-capable models carry on from the last frame of the shot before when it's the same shot.
-        let init = i === 0 ? picture : undefined;
-        if (i > 0 && spec.fromPicture && shots[Math.min(i, shots.length - 1)] === shots[Math.min(i - 1, shots.length - 1)]) {
+        let init = i === 0 ? picture ?? startFrom : sameShot ? undefined : startFrom;
+        if (sameShot && spec.fromPicture) {
           const last = join(tmp, `last${i}.png`);
           try { await runProgram(t.ffmpeg, ['-y', '-nostdin', '-v', 'error', '-sseof', '-0.2', '-i', clips[i - 1], '-frames:v', '1', '-update', '1', last], { signal: ctx.signal }); if (existsSync(last)) init = last; } catch { /* a fresh take instead */ }
         }
-        const r = await b.generateVideoClip(model, ladder, { prompt: prompts[i], seed: seed0 + i, init, lowVram: plan.lowVram }, {
+        const r = await b.generateVideoClip(model, ladder, { prompt: prompts[i], seed: seed0 + i, init, refs, quality, lowVram: plan.lowVram }, {
           signal: ctx.signal,
           onProgress: (step, total) => ctx.progress(`Filming clip ${i + 1} of ${prompts.length} · step ${step} of ${total} · ${left}`),
           onRetry: (why, next) => ctx.progress(`Clip ${i + 1}: the graphics card ${why}; trying again at ${next.width}×${next.height}, ${next.frames} frames`),
@@ -502,23 +534,108 @@ export const videoGenerate: Tool = {
       }
       ctx.progress('Joining the clips');
       const infos = await Promise.all(clips.map((c) => probe(t, c, ctx.signal)));
+      const fps = spec.fps === 24 ? 24 : 16;
+      // Loops (0.35): each clip is made to run on into its own start before the clips are joined.
+      if (a.loop === true) {
+        for (let i = 0; i < clips.length; i++) {
+          const d = infos[i].duration || (plan.frames - 1) / spec.fps;
+          const lf = loopFilter(d);
+          ctx.progress(`Making clip ${i + 1} loop`);
+          const r = await encode(t, ['-y', '-nostdin', '-v', 'error', '-i', clips[i], '-filter_complex', lf.filter, '-map', '[v]', '-an'], (c) => join(tmp, `loop${i}.${c}`), { signal: ctx.signal, quality: 'segment' });
+          clips[i] = r.file; infos[i] = { ...infos[i], duration: lf.length };
+        }
+      }
       const scenes: Scene[] = clips.map((file, i) => ({ file, kind: 'video', duration: Math.max(0.3, infos[i].duration || (plan.frames - 1) / spec.fps), from: 0, motion: 'none' }));
-      const name = outName(a.filename, 'ai-footage.mp4', ['.mp4', '.webm']);
-      const res = await render(t, { scenes, width: plan.width, height: plan.height, fps: spec.fps === 24 ? 24 : 16, fade: spec.fromPicture ? 0 : 0.25, out: (c) => join(ctx.workDir!, name.replace(/\.(mp4|webm)$/, `.${c}`)) }, { signal: ctx.signal });
+      const name = outName(a.filename, a.loop === true ? 'ai-loop.mp4' : 'ai-footage.mp4', ['.mp4', '.webm']);
+      const res = await render(t, { scenes, width: plan.width, height: plan.height, fps, fade: spec.fromPicture || a.loop === true ? 0 : 0.25, out: (c) => join(ctx.workDir!, name.replace(/\.(mp4|webm)$/, `.${c}`)) }, { signal: ctx.signal });
       const file = basename(res.file);
-      titleOf(ctx.workDir, file, `AI footage · ${file.replace(/\.[^.]+$/, '')}`);
+      titleOf(ctx.workDir, file, `${quality === 'draft' ? 'AI draft' : a.loop === true ? 'AI loop' : 'AI footage'} · ${file.replace(/\.[^.]+$/, '')}`);
+      let gif = '';
+      if (a.gif === true) {
+        try {
+          ctx.progress('Saving a GIF');
+          const g = res.file.replace(/\.(mp4|webm)$/, '.gif');
+          await runProgram(t.ffmpeg, gifArgs(res.file, g, { width: Math.min(480, plan.width), fps: 12 }), { signal: ctx.signal });
+          if (existsSync(g)) { gif = basename(g); titleOf(ctx.workDir, gif, `GIF · ${gif.replace(/\.[^.]+$/, '')}`); }
+        } catch (e) { if ((e as Error).name === 'AbortError') throw e; }
+      }
       const total = scenes.reduce((s, x) => s + x.duration, 0);
       const minutes = (Date.now() - started) / 60_000;
+      const draftNote = quality === 'draft' ? ` This is a quick draft (seed ${seed0}). If the user likes it, call video.generate again with the same shots, quality "final" and seed ${seed0} for the full-quality take (about ${aboutTime(prompts.length * spec.minutesPerClip).replace('about ', '')}).` : '';
       return {
         ok: true,
-        text: `Saved ${file}: ${total.toFixed(1)} s of new AI footage (${clips.length} clip${clips.length === 1 ? '' : 's'}, ${plan.width}×${plan.height}, no sound) made with ${model.title} in ${aboutTime(minutes).replace('about ', '')}.${shrunk ? ` The graphics card ran short of memory, so clips were made at ${shrunk.width}×${shrunk.height}, ${shrunk.frames} frames.` : ''}${pictureNote} Use it as a scene in video.make to add the voiceover, music and subtitles.`,
-        summary: `${file} · ${total.toFixed(1)} s · ${model.title}`, data: { file, seconds: total, model: model.id, clips: clips.length },
+        text: `Saved ${file}: ${total.toFixed(1)} s of new AI footage (${clips.length} clip${clips.length === 1 ? '' : 's'}, ${plan.width}×${plan.height}, no sound${a.loop === true ? ', loops smoothly' : ''}) made with ${model.title} in ${aboutTime(minutes).replace('about ', '')}.${gif ? ` Also saved ${gif}.` : ''}${refs ? ' The character from the reference picture was kept in every shot.' : ''}${shrunk ? ` The graphics card ran short of memory, so clips were made at ${shrunk.width}×${shrunk.height}, ${shrunk.frames} frames.` : ''}${pictureNote}${characterNote}${draftNote} Use it as a scene in video.make to add the voiceover, music and subtitles.`,
+        summary: `${file} · ${total.toFixed(1)} s · ${model.title}${quality === 'draft' ? ' · draft' : ''}`, data: { file, gif: gif || undefined, seconds: total, model: model.id, clips: clips.length, seed: seed0, quality },
       };
     } catch (e) {
       if ((e as Error).name === 'AbortError') throw e;
       const made = clips.length ? ` ${clips.length} of ${prompts.length} clips were done before it stopped.` : '';
       return { ok: false, text: `${(e as Error).message}${made} ${FALLBACK}`, summary: 'AI footage failed' };
     } finally { cleanTmp(tmp); }
+  },
+};
+
+// ── Bringing a picture to life (0.35) ─────────────────────────────────────
+
+export const videoAnimate: Tool = {
+  name: 'video.animate', label: 'Bringing a picture to life', risk: 'write',
+  description: 'Bring one picture to life: give the picture and the motion (hair moves in the wind, steam rises, the camera slowly pushes in) and Lotus makes a short clip that starts from it, on this computer. With loop it runs on smoothly with no jump (a moving picture for a site, a sticker, a background), and gif also saves a GIF. On computers whose graphics card can\'t, it makes the picture move with a slow zoom instead and says so. Slow with AI: minutes per clip.',
+  parameters: { type: 'object', properties: {
+    picture: { type: 'string', description: 'The picture (a file in this work, or in Lotus Studio).' },
+    motion: { type: 'string', description: 'What should move and how, e.g. "the leaves sway gently, light flickers through, camera still".' },
+    seconds: { type: 'number', description: 'Length (default one clip: 2–5 s depending on the card).' },
+    aspect: { type: 'string', enum: ['16:9', '9:16', '1:1'], description: 'Shape (default: the picture\'s own shape).' },
+    loop: { type: 'boolean', description: 'Make it loop smoothly.' },
+    gif: { type: 'boolean', description: 'Also save a small looping GIF.' },
+    quality: { type: 'string', enum: ['draft', 'final'], description: 'draft: a quick small look first; final (default).' },
+    style: { type: 'string', description: 'Optional style words.' },
+    filename: { type: 'string', description: 'File name (default animated.mp4).' },
+    seed: { type: 'number', description: 'Optional seed (pass a draft\'s seed to make its final).' },
+  }, required: ['picture'] },
+  describe: (a) => `Bring ${basename(String(a.picture ?? 'a picture'))} to life${a.loop ? ' as a loop' : ''}`,
+  async run(a, ctx) {
+    if (!ctx.workDir) return { ok: false, text: 'Pictures are brought to life in Work mode.', summary: 'Not in Work mode' };
+    const t = videoTools(ctx);
+    if ('error' in t) return { ok: false, text: t.error, summary: 'FFmpeg not installed' };
+    const pic = findInput(ctx, a.picture);
+    if (typeof pic !== 'string') return { ok: false, text: pic.error, summary: 'Picture not found' };
+    if (!/\.(png|jpe?g|webp|bmp)$/i.test(pic)) return { ok: false, text: `${basename(pic)} isn't a picture. Give a PNG, JPG or WebP.`, summary: 'Not a picture' };
+    const info = await probe(t, pic, ctx.signal).catch(() => null);
+    const aspect = typeof a.aspect === 'string' ? a.aspect : info?.width && info.height ? shapeOf(info.width, info.height) : '16:9';
+    const motion = String(a.motion ?? '').trim();
+    const b = ctx.builtins;
+    let why = '';
+    if (b && b.engineInfo('sd').installed) {
+      const m = await b.machine();
+      const installed = b.videoModels();
+      const model = pickVideoModel(installed, m, 'picture');
+      if (model && VIDEO_FAMILIES[model.family].fromPicture) {
+        const name = outName(a.filename, a.loop === true ? 'animated-loop.mp4' : 'animated.mp4', ['.mp4']);
+        return videoGenerate.run({ shots: [motion || 'gentle natural motion'], picture: a.picture, seconds: a.seconds, aspect, loop: a.loop, gif: a.gif, quality: a.quality, style: a.style, filename: name, seed: a.seed, animate: true }, ctx);
+      }
+      why = model ? `${model.title} can't start from a picture.` : noVideoModel(installed, m, 'picture').replace(` ${FALLBACK}`, '');
+    } else why = 'Lotus\'s image engine isn\'t installed, and it makes AI video.';
+    // No AI here: the picture moves with a slow zoom in and back out, which loops by itself.
+    const secs = Math.max(2, Math.min(30, Number(a.seconds) || 6));
+    const { width, height } = sizeFor(aspect);
+    const scenes: Scene[] = a.loop === true
+      ? [{ file: pic, kind: 'image', duration: secs / 2, motion: 'in' }, { file: pic, kind: 'image', duration: secs / 2, motion: 'out' }]
+      : [{ file: pic, kind: 'image', duration: secs, motion: 'in' }];
+    const name = outName(a.filename, 'animated.mp4', ['.mp4', '.webm']);
+    ctx.progress('Making the picture move');
+    const r = await render(t, { scenes, width, height, fps: 30, fade: 0, out: (c) => join(ctx.workDir!, name.replace(/\.(mp4|webm)$/, `.${c}`)) }, { signal: ctx.signal });
+    const file = basename(r.file);
+    titleOf(ctx.workDir, file, `Moving picture · ${file.replace(/\.[^.]+$/, '')}`);
+    let gif = '';
+    if (a.gif === true) {
+      const g = r.file.replace(/\.(mp4|webm)$/, '.gif');
+      try { await runProgram(t.ffmpeg, gifArgs(r.file, g, { width: 480, fps: 15 }), { signal: ctx.signal }); if (existsSync(g)) gif = basename(g); } catch (e) { if ((e as Error).name === 'AbortError') throw e; }
+    }
+    return {
+      ok: true,
+      text: `Saved ${file}: ${secs} s of the picture with a slow zoom${a.loop === true ? ' in and back out, so it loops' : ''}${gif ? `, and ${gif}` : ''}. It isn't real AI motion: ${why} Tell the user this in one sentence.`,
+      summary: `${file} · slow zoom (no AI video here)`, data: { file, gif: gif || undefined, seconds: secs, ai: false },
+    };
   },
 };
 
@@ -642,4 +759,4 @@ export const videoAutoEdit: Tool = {
   },
 };
 
-export const VIDEO_TOOLS: Tool[] = [voiceList, videoInspect, videoVoiceover, videoGenerate, videoMake, videoSubtitles, videoShorts, videoAutoEdit];
+export const VIDEO_TOOLS: Tool[] = [voiceList, videoInspect, videoVoiceover, videoGenerate, videoAnimate, videoMake, videoSubtitles, videoShorts, videoAutoEdit];

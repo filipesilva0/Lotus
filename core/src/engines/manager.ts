@@ -32,7 +32,7 @@ import { entryById, hfRepoOf, listQuants, parseCustomSource, pickGguf, profileFo
 export interface HfInspect { repo: string; quants: QuantOption[]; mmprojBytes: number; vision: boolean; licence?: string; suggested?: string; noGguf: boolean; safetensors: boolean }
 /** One Hugging Face search result (0.28, hf_search). */
 export interface HfHit { repo: string; downloads: number; likes: number; vision: boolean; code: boolean }
-import { sdcppHasVideo, sdcppVideoArgs, videoStepTotals, type VideoAttempt, type VideoFamily, type VideoFiles, type VideoRun } from '../../../src/models/videoModels';
+import { sdcppHasRefs, sdcppHasVideo, sdcppVideoArgs, videoStepTotals, type VideoAttempt, type VideoFamily, type VideoFiles, type VideoRun } from '../../../src/models/videoModels';
 import { freemem } from 'node:os';
 import { IMAGE_TOOL_IDS, IMAGE_TOOLS, imageToolPath, type ImageToolId } from '../../../src/images/tools';
 import { VOICE_TOOL_IDS, VOICE_TOOLS, type VoiceToolId } from '../../../src/voice/tools';
@@ -1070,6 +1070,11 @@ export class Builtins {
 
   // ── AI video (sd-cli -M vid_gen, 0.21) ───────────────────────────────
   /** Installed AI video models with their size and files. */
+  /** (0.35) Can the installed image engine keep a character from reference pictures in a clip? */
+  async videoTakesRefs(): Promise<boolean> {
+    try { return sdcppHasRefs(await this.sdcppHelp(this.exe('sd', 'sd-cli'))); } catch { return false; }
+  }
+
   videoModels(): { id: string; title: string; family: VideoFamily; files: VideoFiles }[] {
     const out: { id: string; title: string; family: VideoFamily; files: VideoFiles }[] = [];
     for (const m of this.installed()) {
@@ -1109,7 +1114,7 @@ export class Builtins {
     const m = await this.machine();
     if (this.chat.state !== 'stopped' && m.vramGb > 0 && (m.unified ? m.vramGb <= 48 : m.vramGb < 24)) await this.stopChatAndWait();
     const logPath = join(this.enginesDir, ENGINE_DIR.sd, 'last-video.log');
-    const totals = new Set(videoStepTotals(model.family));
+    const totals = new Set(videoStepTotals(model.family, run.quality));
     let log = '';
     try {
       for (let i = 0; i < attempts.length; i++) {

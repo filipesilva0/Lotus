@@ -65,7 +65,7 @@ describe('the timeline', () => {
 describe('presets', () => {
   test('the Video plugin\'s makers are presets, next to one-click recipes', () => {
     const ai = PRESETS.filter((p) => p.kind === 'ai');
-    expect(ai.map((p) => p.ai)).toEqual(['narrate', 'pictures', 'idea', 'film']);
+    expect(ai.map((p) => p.ai)).toEqual(['narrate', 'pictures', 'idea', 'film', 'animate']);
     const plugin = builtinPlugins().find((p) => p.id === 'builtin-video')!;
     for (const p of ai) expect(plugin.commands.some((c) => `/${c.name}` === p.command)).toBe(true);
     expect(PRESETS.filter((p) => p.kind === 'recipe').length).toBeGreaterThanOrEqual(5);

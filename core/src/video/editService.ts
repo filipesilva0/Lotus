@@ -259,6 +259,7 @@ export async function runOp(c: EditCtx, op: string, a: Record<string, unknown>, 
         aspect: str(p.aspect, '16:9'), fit: fitOf(p.fit, 'fit'), fade: Math.max(0, Math.min(1.5, num(p.fade, 0))),
         voiceover: str(p.voiceover) || undefined, voiceVolume: num(p.voiceVolume, 1), music: str(p.music) || undefined, musicVolume: typeof p.musicVolume === 'number' ? p.musicVolume : undefined,
         captions: cuesOf(p.captions), captionStyle: style(p.captionStyle), burn: p.burn !== false, filename: base,
+        lift: typeof p.lift === 'number' && p.lift > 0 ? Math.min(0.45, p.lift) : undefined,
       }, media);
     }
     default: throw new Error(`The video editor can't do "${op}".`);

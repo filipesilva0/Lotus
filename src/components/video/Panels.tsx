@@ -14,6 +14,7 @@ import {
   removeClip, moveClip, type Cue, type Media, type Project,
 } from '../../video/project';
 import { PRESETS, type Preset } from '../../video/presets';
+import { PLATFORMS, platformById, platformCheck, type PlatformId } from '../../video/platforms';
 import { Banner, Btn, Checkbox, Label, Select, Slider, TextArea, TextInput, cx } from '../common/ui';
 import { MediaArtifact } from '../workspaces/WorkWorkspace';
 
@@ -389,6 +390,14 @@ export const ExportPanel: React.FC<{ ed: Ed; onMade: (files: string[]) => void }
   useEffect(() => setName(p.title), [p.title]);
   useEffect(() => { void workArtifacts(ed.projectId).then(setInfos).catch(() => undefined); }, [ed.projectId, p.exports.join('|')]);
   const why = notReady(p, ed.media);
+  const pf = platformById(p.platform);
+  const warnings = platformCheck(p, totalSeconds(p));
+  const pickPlatform = (id: PlatformId) => ed.set((q) => {
+    const next = platformById(id);
+    // A tall platform also gets the Shorts look when the video was wide; captions move to a look that stays visible.
+    return { ...q, platform: id === 'any' ? undefined : id, aspect: next.aspect ?? q.aspect, fit: next.aspect && next.aspect !== q.aspect && q.fit === 'fit' ? 'blur' : q.fit,
+      captionStyle: next.safe && (q.captionStyle === 'clean' || q.captionStyle === 'boxed') ? 'bold' : q.captionStyle };
+  });
   const go = async () => {
     const r = await ed.run<{ file: string; seconds: number; captions: string }>('export', { plan: exportPlan(p, name || p.title), media: ed.media }, 'Exporting');
     if (r) { onMade([r.file]); setOpen(r.file); }
@@ -398,6 +407,13 @@ export const ExportPanel: React.FC<{ ed: Ed; onMade: (files: string[]) => void }
     <div className="space-y-4">
       <Section>
         <H hint="Makes the finished MP4 on this computer, using your graphics card when it can.">Export</H>
+        <div><Label>Made for</Label>
+          <Select value={pf.id} onChange={(e) => pickPlatform(e.target.value as PlatformId)} aria-label="Made for">
+            {PLATFORMS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </Select>
+          <p className="text-[11px] text-[var(--color-text-muted)] leading-snug mt-1">{pf.hint}</p></div>
+        {pf.safe && <Checkbox checked={p.guides !== false} onChange={(v) => ed.set((q) => ({ ...q, guides: v }))} label="Show where the app’s buttons cover the video" />}
+        {warnings.map((w) => <Banner key={w} tone="warn">{w}</Banner>)}
         <div><Label>File name</Label><TextInput value={name} onChange={(e) => setName(e.target.value)} aria-label="File name" /></div>
         <ul className="text-[12px] text-[var(--color-text-muted)] space-y-0.5">
           <li>{p.clips.length} clip{p.clips.length === 1 ? '' : 's'} · {clock(totalSeconds(p))} · {ASPECTS.find((a) => a.id === p.aspect)?.label}</li>

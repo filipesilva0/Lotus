@@ -5,6 +5,8 @@
 // A project lives in its own folder, Lotus Studio/Work/<project id>: the footage, what the editor
 // makes (exports, Shorts, voiceovers) and .edit/project.json with this state.
 
+import { captionLift, PLATFORMS, platformById, type PlatformId } from './platforms';
+
 export type Aspect = '16:9' | '9:16' | '1:1' | '4:5';
 export type Fit = 'fit' | 'fill' | 'blur';
 export type CaptionStyle = 'clean' | 'bold' | 'boxed' | 'big';
@@ -36,6 +38,10 @@ export interface Project {
   musicVolume: number;
   /** The script last typed in the Voiceover panel. */
   script: string;
+  /** (0.35) Where it is going (YouTube Shorts, TikTok…): sets the shape, checks the length, shows safe areas. */
+  platform?: PlatformId;
+  /** (0.35) Show the platform's safe areas over the preview (on unless turned off). */
+  guides?: boolean;
   /** Files this project exported or cut into Shorts, newest first. */
   exports: string[];
   updated: number;
@@ -76,6 +82,8 @@ export function loadProject(raw: unknown, id: string): Project {
   if (!ASPECTS.some((a) => a.id === p.aspect)) p.aspect = '16:9';
   if (!['fit', 'fill', 'blur'].includes(p.fit)) p.fit = 'fit';
   if (!CAPTION_LOOKS.some((c) => c.id === p.captionStyle)) p.captionStyle = 'clean';
+  if (!PLATFORMS.some((x) => x.id === p.platform)) delete p.platform;
+  if (typeof p.guides !== 'boolean') delete p.guides;
   return p;
 }
 
@@ -164,6 +172,8 @@ export function exportPlan(p: Project, filename: string) {
     aspect: p.aspect, fit: p.fit, fade: p.fade,
     voiceover: p.voice?.file, voiceVolume: p.voiceVolume, music: p.music, musicVolume: p.musicVolume,
     captions: p.cues, captionStyle: p.captionStyle, burn: p.burn, filename,
+    // Captions lifted into the platform's safe area (only for platforms that cover the bottom).
+    lift: platformById(p.platform).safe ? captionLift(p.captionStyle, p.aspect === '9:16' || p.aspect === '4:5', p.platform) : undefined,
   };
 }
 

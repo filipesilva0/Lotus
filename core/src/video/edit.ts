@@ -210,14 +210,16 @@ export const linesToCues = (lines: Line[]): Cue[] => lines.map((l) => ({ start: 
  * libass's look for each style. Sizes are in libass's 288-line canvas, so they scale with the video;
  * a tall video gets smaller letters so a line still fits across.
  */
-export function assStyle(style: CaptionStyle, width: number, height: number): string {
+export function assStyle(style: CaptionStyle, width: number, height: number, lift?: number): string {
   const tall = height > width;
+  // (0.35) A platform's safe area lifts the captions above the app's own buttons and caption.
+  const mv = (n: number) => (lift !== undefined && lift > 0 ? Math.round(Math.min(0.45, lift) * 288) : n);
   const k = tall ? 0.62 : 1;
   const base = ['FontName=Arial', 'Bold=1', 'Alignment=2', 'Shadow=0'];
   const s = {
-    clean: [...base.filter((x) => x !== 'Bold=1'), `FontSize=${Math.round(16 * k)}`, 'PrimaryColour=&H00FFFFFF', 'OutlineColour=&H00000000', 'BorderStyle=1', 'Outline=1.2', `MarginV=${tall ? 40 : 16}`],
-    bold: [...base, `FontSize=${Math.round(24 * k)}`, 'PrimaryColour=&H0000E5FF', 'OutlineColour=&H00000000', 'BorderStyle=1', 'Outline=2.4', `MarginV=${tall ? 70 : 30}`],
-    boxed: [...base.filter((x) => x !== 'Bold=1'), `FontSize=${Math.round(15 * k)}`, 'PrimaryColour=&H00FFFFFF', 'OutlineColour=&H80000000', 'BackColour=&H80000000', 'BorderStyle=3', 'Outline=4', `MarginV=${tall ? 40 : 16}`],
+    clean: [...base.filter((x) => x !== 'Bold=1'), `FontSize=${Math.round(16 * k)}`, 'PrimaryColour=&H00FFFFFF', 'OutlineColour=&H00000000', 'BorderStyle=1', 'Outline=1.2', `MarginV=${mv(tall ? 40 : 16)}`],
+    bold: [...base, `FontSize=${Math.round(24 * k)}`, 'PrimaryColour=&H0000E5FF', 'OutlineColour=&H00000000', 'BorderStyle=1', 'Outline=2.4', `MarginV=${mv(tall ? 70 : 30)}`],
+    boxed: [...base.filter((x) => x !== 'Bold=1'), `FontSize=${Math.round(15 * k)}`, 'PrimaryColour=&H00FFFFFF', 'OutlineColour=&H80000000', 'BackColour=&H80000000', 'BorderStyle=3', 'Outline=4', `MarginV=${mv(tall ? 40 : 16)}`],
     big: [...base.filter((x) => x !== 'Alignment=2'), 'Alignment=5', `FontSize=${Math.round(34 * k)}`, 'PrimaryColour=&H00FFFFFF', 'OutlineColour=&H00000000', 'BorderStyle=1', 'Outline=3'],
   }[style];
   return s.join(',');
@@ -446,7 +448,7 @@ export function segmentArgs(s: SegmentPlan): string[] {
  */
 export function joinArgs(p: {
   segments: { file: string; seconds: number }[]; fade: number; voiceover?: string; voiceVolume?: number; music?: string; musicVolume?: number;
-  duck?: boolean; captions?: { file: string; burn: boolean; style: CaptionStyle; width: number; height: number }; fps: number;
+  duck?: boolean; captions?: { file: string; burn: boolean; style: CaptionStyle; width: number; height: number; lift?: number }; fps: number;
 }): { args: string[]; total: number } {
   const segs = p.segments;
   if (!segs.length) throw new Error('The timeline is empty: add a clip first.');
@@ -484,7 +486,7 @@ export function joinArgs(p: {
   f.push(`${mix.join('')}${mix.length > 1 ? `amix=inputs=${mix.length}:normalize=0:duration=longest,` : ''}alimiter=limit=0.95,apad=whole_dur=${total.toFixed(3)},atrim=0:${total.toFixed(3)}[aout]`);
   const vEnd = segs.length > 1 ? last : '[0:v]';
   const c = p.captions;
-  if (c?.burn) f.push(`${vEnd}subtitles=filename=${c.file}:force_style='${assStyle(c.style, c.width, c.height)}'[vout]`);
+  if (c?.burn) f.push(`${vEnd}subtitles=filename=${c.file}:force_style='${assStyle(c.style, c.width, c.height, c.lift)}'[vout]`);
   else f.push(`${vEnd}null[vout]`);
   const soft = c && !c.burn ? idx : -1;
   if (soft >= 0) args.push('-i', c!.file);
