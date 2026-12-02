@@ -131,7 +131,7 @@ export function useChat(settings: LotusSettings) {
     const userTurns = turns.filter((t) => t.role === 'user').length;
     const lastUser = s.messages[i - 1]?.content ?? '';
     if (usedSkillIds.length) void recordUse(memoryStore.get().skills.filter((k) => usedSkillIds.includes(k.id)));
-    if (st.autoMemory && shouldReflect(userTurns, lastUser)) void reflect(turns, undefined, sid).catch(() => undefined);
+    if (st.autoMemory && shouldReflect(userTurns, lastUser)) void reflect(turns, undefined, sid, ref.current.find((x) => x.id === sid)?.folderId).catch(() => undefined);
     // Once a day: merge duplicates, let stale short-term notes fade, move what keeps coming up to long-term.
     maybeTidy(ref.current.map((x) => x.id));
     if (st.autoSkills && !usedSkillIds.length && isComplexExchange(turns, { thinking: !!o.think && o.think !== 'off' })) void considerSkill(turns).catch(() => undefined);
@@ -251,7 +251,7 @@ export function useChat(settings: LotusSettings) {
       //    install or picture help) goes with the newest message as notes, never in front of the conversation.
       const proj = projectRef.current.sid === sid ? projectRef.current.files : [];
       const recall = await buildRecall({
-        query: o.query ?? '', sessionId: sid, memoryOn: memOn, sessionRecall: s.sessionRecall,
+        query: o.query ?? '', sessionId: sid, folderId: session0.folderId, memoryOn: memOn, sessionRecall: s.sessionRecall,
         projectFiles: proj, projectOff: session0.folderOff, budgetChars: Math.floor(budget * 0.5), canSearch: s.agentTools !== false && agentAvailable(),
       });
       usedSkillIds = recall.usedSkills.map((k) => k.id);

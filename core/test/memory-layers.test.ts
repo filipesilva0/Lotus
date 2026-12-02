@@ -58,10 +58,10 @@ describe('recall sends only what fits the message', () => {
     expect(pickRecall(all, ['c1'], { chatId: 'chatB', maxChars: 1400 }).chat.map((m) => m.id)).toEqual(['c3']);
   });
 
-  test('short-term: matches first, then the two most recent', () => {
+  test('short-term: only what fits the message (0.37, critique #5)', () => {
     const p = pickRecall(all, ['s3'], { chatId: 'chatX', maxChars: 1400 });
-    expect(ids(p.short)).toEqual(['s3', 's1', 's2']);
-    expect(ids(pickRecall(all, [], { chatId: 'chatX', maxChars: 1400 }).short)).toEqual(['s1', 's2']);
+    expect(ids(p.short)).toEqual(['s3']);
+    expect(ids(pickRecall(all, [], { chatId: 'chatX', maxChars: 1400 }).short)).toEqual([]);
   });
 
   test('stays inside the budget', () => {

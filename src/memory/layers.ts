@@ -66,9 +66,9 @@ export interface RecallPick {
  *   * long-term facts only when they match the message, unless there are so few they cost almost nothing.
  * `matchIds` come from full-text search, best first. Everything stays inside `maxChars`.
  */
-export function pickRecall(all: MemoryItem[], matchIds: string[], o: { chatId: string; maxChars: number }): RecallPick {
+export function pickRecall(all: MemoryItem[], matchIds: string[], o: { chatId: string; maxChars: number; folderId?: string }): RecallPick {
   const out: RecallPick = { instructions: [], chat: [], short: [], long: [], matched: [], more: 0 };
-  const visible = all.filter((m) => tierOf(m) !== 'chat' || m.chatId === o.chatId);
+  const visible = all.filter((m) => tierOf(m) !== 'chat' || m.chatId === o.chatId || (!!o.folderId && m.folderId === o.folderId));
   const rank = new Map(matchIds.map((id, i) => [id, i]));
   const isMatch = (m: MemoryItem) => rank.has(m.id);
   const byMatch = (a: MemoryItem, b: MemoryItem) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9);
@@ -90,11 +90,15 @@ export function pickRecall(all: MemoryItem[], matchIds: string[], o: { chatId: s
   const instr = visible.filter((m) => m.kind === 'instruction');
   take([...instr.filter(isMine), ...instr.filter((m) => !isMine(m)).sort(byMatch)], out.instructions, o.maxChars * 0.35);
 
+  // This chat's notes; notes from the other chats of its folder (the same book or project) when they fit.
   const chat = visible.filter((m) => m.kind !== 'instruction' && tierOf(m) === 'chat');
-  take([...chat.filter(isMatch).sort(byMatch), ...chat.sort(byRecent)], out.chat, o.maxChars * 0.25);
+  const own = chat.filter((m) => m.chatId === o.chatId);
+  take([...chat.filter(isMatch).sort(byMatch), ...own.sort(byRecent)], out.chat, o.maxChars * 0.25);
 
+  // 0.37 (critique #5): short-term items only when they fit the message ("why is the sky blue" used to
+  // carry the two newest whatever they were).
   const short = visible.filter((m) => m.kind !== 'instruction' && tierOf(m) === 'short');
-  take([...short.filter(isMatch).sort(byMatch), ...short.sort(byRecent).slice(0, 2)], out.short, o.maxChars * 0.25);
+  take(short.filter(isMatch).sort(byMatch), out.short, o.maxChars * 0.25);
 
   const long = visible.filter((m) => m.kind !== 'instruction' && tierOf(m) === 'long');
   const tiny = long.reduce((n, m) => n + m.text.length + 4, 0) <= Math.min(500, o.maxChars * 0.3);
@@ -140,7 +144,7 @@ export interface TidyPlan {
  *   * near-duplicates go: the user's own copy, then the longer-lasting layer, then the newest one stays,
  *   * over the caps, the oldest learned short-term and chat items fade first.
  */
-export function planTidy(all: MemoryItem[], o: { now: number; liveChats?: Set<string> }): TidyPlan {
+export function planTidy(all: MemoryItem[], o: { now: number; liveChats?: Set<string>; liveFolders?: Set<string> }): TidyPlan {
   const plan: TidyPlan = { remove: [], move: [], counts: { merged: 0, promoted: 0, faded: 0 } };
   const gone = new Set<string>();
   const tier = new Map(all.map((m) => [m.id, tierOf(m)]));
@@ -160,7 +164,8 @@ export function planTidy(all: MemoryItem[], o: { now: number; liveChats?: Set<st
       if (uses >= PROMOTE_USES) promote(m);
       else if (idle > SHORT_TTL_DAYS) { if (uses >= 2 || isMine(m)) promote(m); else drop(m, 'faded'); }
     } else if (t === 'chat') {
-      const orphan = !!o.liveChats && (!m.chatId || !o.liveChats.has(m.chatId));
+      // 0.37: notes about a folder's work (a book's world) stay while the folder is used, not only their chat.
+      const orphan = !!o.liveChats && (!m.chatId || !o.liveChats.has(m.chatId)) && !(m.folderId && o.liveFolders?.has(m.folderId));
       if (orphan || idle > CHAT_TTL_DAYS) drop(m, 'faded');
     }
   }
@@ -194,7 +199,7 @@ export function planTidy(all: MemoryItem[], o: { now: number; liveChats?: Set<st
 }
 
 export interface TidyMerge { ids: string[]; text: string; tier: MemoryTier }
-export interface TidyAnswer { merge: TidyMerge[]; promote: string[] }
+export interface TidyAnswer { merge: TidyMerge[]; promote: string[]; /** 0.37: learned long/short items about a story or project, not the user (they move to their chat's notes). */ work: string[] }
 
 /**
  * Checks the model's tidy-up answer: it may merge learned items of the same kind into one shorter item and
@@ -202,7 +207,7 @@ export interface TidyAnswer { merge: TidyMerge[]; promote: string[] }
  * texts are refused. `sensitive` is learn.ts's looksSensitive (passed in to keep this file standalone).
  */
 export function parseTidy(raw: unknown, current: MemoryItem[], sensitive: (t: string) => boolean): TidyAnswer {
-  const out: TidyAnswer = { merge: [], promote: [] };
+  const out: TidyAnswer = { merge: [], promote: [], work: [] };
   if (!raw || typeof raw !== 'object') return out;
   const r = raw as Record<string, unknown>;
   const byId = new Map(current.filter((m) => !isMine(m)).map((m) => [m.id, m]));
@@ -225,6 +230,11 @@ export function parseTidy(raw: unknown, current: MemoryItem[], sensitive: (t: st
   for (const id of Array.isArray(r.promote) ? r.promote.slice(0, 20).map(String) : []) {
     const m = byId.get(id);
     if (m && tierOf(m) === 'short' && !used.has(id)) { out.promote.push(id); used.add(id); }
+  }
+  for (const id of Array.isArray(r.work) ? r.work.slice(0, 40).map(String) : []) {
+    const m = byId.get(id);
+    // Only learned facts that came from a chat can go back to it; instructions stay.
+    if (m && m.kind === 'memory' && tierOf(m) !== 'chat' && m.fromChat && !used.has(id)) { out.work.push(id); used.add(id); }
   }
   return out;
 }

@@ -17,6 +17,8 @@ import { ContextFile, contextBlock } from '../context/discover';
 export interface RecallInput {
   query: string;
   sessionId: string;
+  /** 0.37: the chat's sidebar folder: notes about its work (a book, a project) are shared by its chats. */
+  folderId?: string;
   memoryOn: boolean;
   sessionRecall: boolean;
   projectFiles: ContextFile[];
@@ -65,12 +67,12 @@ export async function buildRecall(i: RecallInput): Promise<RecallResult> {
   const st = memoryStore.get();
   const q = i.query.slice(0, 600);
   const [memIds, hits, skillIds] = await Promise.all([
-    st.memories.length && q.trim() ? memoryStore.searchMemories(q, 12, { chatId: i.sessionId }) : Promise.resolve([] as string[]),
+    st.memories.length && q.trim() ? memoryStore.searchMemories(q, 12, { chatId: i.sessionId, folderId: i.folderId }) : Promise.resolve([] as string[]),
     i.sessionRecall && q.trim() ? memoryStore.searchSessions(q, i.sessionId, 8) : Promise.resolve([] as SessionHit[]),
     st.skills.some((s) => s.enabled) && q.trim() ? memoryStore.searchSkills(q, 4) : Promise.resolve([] as string[]),
   ]);
 
-  const pick = pickRecall(st.memories, memIds, { chatId: i.sessionId, maxChars: Math.min(MEMORY_CHARS, Math.floor(i.budgetChars * 0.2)) });
+  const pick = pickRecall(st.memories, memIds, { chatId: i.sessionId, folderId: i.folderId, maxChars: Math.min(MEMORY_CHARS, Math.floor(i.budgetChars * 0.2)) });
   const list = (l: MemoryItem[]) => l.map((m) => `- ${m.text}`).join('\n');
   const facts = [
     pick.chat.length ? `About this chat:\n${list(pick.chat)}` : '',

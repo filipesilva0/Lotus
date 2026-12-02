@@ -81,16 +81,17 @@ interface Backend {
 }
 
 interface SkillRow { id: string; name: string; description: string; whenToUse: string; body: string; tags: string[]; version: number; uses: number; wins: number; enabled: boolean; origin: string; created: number; updated: number }
-interface MemRow { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier?: string; chatId?: string | null; lastUsed?: number | null; why?: string | null; fromChat?: string | null }
+interface MemRow { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier?: string; chatId?: string | null; lastUsed?: number | null; why?: string | null; fromChat?: string | null; about?: string | null; folderId?: string | null }
 /** Which memories a search may return: some layers only; chat notes only of `chatId`. */
-export interface MemoryFilter { tiers?: MemoryTier[]; chatId?: string }
+export interface MemoryFilter { tiers?: MemoryTier[]; chatId?: string; /** 0.37 */ folderId?: string }
 
 const fromRow = (r: MemRow): MemoryItem => ({
   id: r.id, kind: r.kind === 'instruction' ? 'instruction' : 'memory', text: r.text, source: r.source === 'auto' ? 'auto' : 'user', uses: r.uses, ts: r.ts, updated: r.updated,
   tier: tierOf({ tier: r.tier as MemoryTier }), ...(r.chatId ? { chatId: r.chatId } : {}), ...(r.lastUsed ? { lastUsed: r.lastUsed } : {}), ...(r.why ? { why: r.why } : {}), ...(r.fromChat ? { fromChat: r.fromChat } : {}),
+  ...(r.about === 'work' ? { about: 'work' as const } : {}), ...(r.folderId ? { folderId: r.folderId } : {}),
 });
-const toRow = (m: MemoryItem) => ({ id: m.id, kind: m.kind, text: m.text, source: m.source ?? 'user', uses: m.uses ?? 0, ts: m.ts, updated: m.updated ?? m.ts, tier: tierOf(m), chatId: tierOf(m) === 'chat' ? m.chatId ?? null : null, lastUsed: m.lastUsed ?? null, why: m.why ?? null, fromChat: m.fromChat ?? null });
-const passes = (m: MemoryItem, f: MemoryFilter = {}) => (!f.tiers?.length || f.tiers.includes(tierOf(m))) && (tierOf(m) !== 'chat' || (!!f.chatId && m.chatId === f.chatId));
+const toRow = (m: MemoryItem) => ({ id: m.id, kind: m.kind, text: m.text, source: m.source ?? 'user', uses: m.uses ?? 0, ts: m.ts, updated: m.updated ?? m.ts, tier: tierOf(m), chatId: tierOf(m) === 'chat' ? m.chatId ?? null : null, lastUsed: m.lastUsed ?? null, why: m.why ?? null, fromChat: m.fromChat ?? null, about: m.about ?? null, folderId: tierOf(m) === 'chat' ? m.folderId ?? null : null });
+const passes = (m: MemoryItem, f: MemoryFilter = {}) => (!f.tiers?.length || f.tiers.includes(tierOf(m))) && (tierOf(m) !== 'chat' || (!!f.chatId && m.chatId === f.chatId) || (!!f.folderId && m.folderId === f.folderId));
 
 const SKILL_META = 'lotus.skills.meta.v1'; // change history is UI-only metadata, kept beside the DB
 
@@ -103,7 +104,7 @@ const coreBackend: Backend = {
   listMemories: async () => ((await rpc<MemRow[]>('memories_list')) ?? []).map(fromRow),
   putMemories: async (items) => { await rpc('memories_put', { items: items.map(toRow) }); },
   deleteMemory: async (id) => { await rpc('memories_delete', { id }); },
-  searchMemories: async (query, limit, f = {}) => (await rpc<string[]>('memories_search', { query, limit, tiers: f.tiers, chatId: f.chatId })) ?? [],
+  searchMemories: async (query, limit, f = {}) => (await rpc<string[]>('memories_search', { query, limit, tiers: f.tiers, chatId: f.chatId, folderId: f.folderId })) ?? [],
   touchMemories: async (ids) => { await rpc('memories_touch', { ids }); },
   listSkills: async () => {
     const meta = readMeta();

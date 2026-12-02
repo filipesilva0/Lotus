@@ -10,7 +10,7 @@ import { skillFits } from '../../src/memory/skillMatch';
 
 export interface IndexedMsg { id: string; sessionId: string; title: string; role: string; content: string; ts: number }
 export interface Hit { id: string; sessionId: string; title: string; role: string; snippet: string; ts: number; score: number }
-export interface MemoryRow { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier?: string; chatId?: string | null; lastUsed?: number | null; /** 0.33 */ why?: string | null; fromChat?: string | null }
+export interface MemoryRow { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier?: string; chatId?: string | null; lastUsed?: number | null; /** 0.33 */ why?: string | null; fromChat?: string | null; /** 0.37 */ about?: string | null; folderId?: string | null }
 export interface SkillRow {
   id: string; name: string; description: string; whenToUse: string; body: string; tags: string[];
   version: number; uses: number; wins: number; enabled: boolean; origin: string; created: number; updated: number;
@@ -35,6 +35,22 @@ export function words(text: string): string[] {
     if (out.length === 12) break;
   }
   return out;
+}
+
+/**
+ * 0.37 (critique #5): a hit must share enough of the message's words, not just one: "why is the sky blue"
+ * used to bring past chats that said "blue". Past messages: both words of a two-word message, half of a longer one (at most 3).
+ */
+export function enoughWords(text: string, ws: string[], short = false): boolean {
+  if (!ws.length) return false;
+  // A remembered fact is one short sentence: one shared word of a short message is enough, two of a longer one.
+  const need = short ? (ws.length <= 3 ? 1 : 2) : ws.length <= 2 ? ws.length : Math.min(3, Math.ceil(ws.length / 2));
+  // Accents don't count, as in the search index (remove_diacritics): "acao" finds "ação".
+  const plain = (x: string) => x.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const have = [...new Set(plain(String(text).slice(0, 20_000)).split(/[^\p{L}\p{N}]+/u))];
+  let n = 0;
+  for (const w of ws.map(plain)) if (have.some((h) => h.startsWith(w))) n++;
+  return n >= need;
 }
 
 /** Free text → a safe FTS5 query: each word a quoted prefix term, joined with OR. */
@@ -106,11 +122,13 @@ export function searchMessages(db: Db, query: string, exclude = '', limit = 6): 
   if (db.fts) {
     const q = ftsQuery(query);
     if (!q) return [];
-    type R = { msg_id: string; session_id: string; title: string; role: string; snip: string; ts: number; r: number };
+    type R = { msg_id: string; session_id: string; title: string; role: string; snip: string; content: string; ts: number; r: number };
+    const ws = words(query);
     return db.sql.query<R, [string, string, number]>(
-      `SELECT msg_id, session_id, title, role, snippet(messages_fts, 4, '', '', '…', 24) AS snip, ts, bm25(messages_fts) AS r
+      `SELECT msg_id, session_id, title, role, snippet(messages_fts, 4, '', '', '…', 24) AS snip, content, ts, bm25(messages_fts) AS r
        FROM messages_fts WHERE messages_fts MATCH ? AND session_id != ? ORDER BY r LIMIT ?`,
-    ).all(q, exclude, limit).map((r) => ({ id: r.msg_id, sessionId: r.session_id, title: r.title, role: r.role, snippet: r.snip, ts: Number(r.ts), score: -r.r }));
+    ).all(q, exclude, Math.max(limit * 4, 24)).filter((r) => enoughWords(r.content, ws)).slice(0, limit)
+      .map((r) => ({ id: r.msg_id, sessionId: r.session_id, title: r.title, role: r.role, snippet: r.snip, ts: Number(r.ts), score: -r.r }));
   }
   const ws = words(query);
   if (!ws.length) return [];
@@ -119,7 +137,7 @@ export function searchMessages(db: Db, query: string, exclude = '', limit = 6): 
   for (const r of db.sql.query<R, [string]>('SELECT msg_id, session_id, title, role, content, ts FROM messages_fts WHERE session_id != ? ORDER BY ts DESC LIMIT 4000').all(exclude)) {
     const lower = r.content.toLowerCase();
     const score = ws.filter((w) => lower.includes(w)).length;
-    if (score > 0) out.push({ id: r.msg_id, sessionId: r.session_id, title: r.title, role: r.role, snippet: snippetOf(r.content, ws), ts: Number(r.ts), score });
+    if (score > 0 && enoughWords(r.content, ws)) out.push({ id: r.msg_id, sessionId: r.session_id, title: r.title, role: r.role, snippet: snippetOf(r.content, ws), ts: Number(r.ts), score });
   }
   return out.sort((a, b) => b.score - a.score).slice(0, Math.max(0, limit));
 }
@@ -129,15 +147,16 @@ export function searchMessages(db: Db, query: string, exclude = '', limit = 6): 
 const tierOf = (t: unknown) => (t === 'short' || t === 'chat' ? t : 'long');
 
 export function listMemories(db: Db): MemoryRow[] {
-  type R = { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier: string; chat_id: string | null; last_used: number | null; why: string | null; from_chat: string | null };
-  return db.sql.query<R, []>('SELECT id, kind, text, source, uses, ts, updated, tier, chat_id, last_used, why, from_chat FROM memories ORDER BY ts').all()
-    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, source: m.source, uses: Number(m.uses) || 0, ts: Number(m.ts) || 0, updated: Number(m.updated) || 0, tier: tierOf(m.tier), chatId: m.chat_id ?? null, lastUsed: m.last_used == null ? null : Number(m.last_used), why: m.why ?? null, fromChat: m.from_chat ?? null }));
+  type R = { id: string; kind: string; text: string; source: string; uses: number; ts: number; updated: number; tier: string; chat_id: string | null; last_used: number | null; why: string | null; from_chat: string | null; about: string | null; folder_id: string | null };
+  return db.sql.query<R, []>('SELECT id, kind, text, source, uses, ts, updated, tier, chat_id, last_used, why, from_chat, about, folder_id FROM memories ORDER BY ts').all()
+    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, source: m.source, uses: Number(m.uses) || 0, ts: Number(m.ts) || 0, updated: Number(m.updated) || 0, tier: tierOf(m.tier), chatId: m.chat_id ?? null, lastUsed: m.last_used == null ? null : Number(m.last_used), why: m.why ?? null, fromChat: m.from_chat ?? null, about: m.about ?? null, folderId: m.folder_id ?? null }));
 }
 
 export function putMemories(db: Db, items: MemoryRow[]): void {
-  const up = db.sql.query(`INSERT INTO memories(id, kind, text, source, uses, ts, updated, tier, chat_id, last_used, why, from_chat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const up = db.sql.query(`INSERT INTO memories(id, kind, text, source, uses, ts, updated, tier, chat_id, last_used, why, from_chat, about, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, text = excluded.text, source = excluded.source, uses = excluded.uses, updated = excluded.updated,
-      tier = excluded.tier, chat_id = excluded.chat_id, last_used = excluded.last_used, why = coalesce(excluded.why, memories.why), from_chat = coalesce(excluded.from_chat, memories.from_chat)`);
+      tier = excluded.tier, chat_id = excluded.chat_id, last_used = excluded.last_used, why = coalesce(excluded.why, memories.why), from_chat = coalesce(excluded.from_chat, memories.from_chat),
+      about = excluded.about, folder_id = excluded.folder_id`);
   const del = db.sql.query('DELETE FROM memories_fts WHERE id = ?');
   const ins = db.sql.query('INSERT INTO memories_fts(id, text) VALUES (?, ?)');
   db.sql.transaction(() => {
@@ -146,7 +165,8 @@ export function putMemories(db: Db, items: MemoryRow[]): void {
       const tier = tierOf(m.tier);
       up.run(id, String(m.kind ?? 'memory'), String(m.text ?? ''), String(m.source ?? 'user'), Number(m.uses) || 0, Number(m.ts) || 0, Number(m.updated ?? m.ts) || 0,
         tier, tier === 'chat' && m.chatId ? String(m.chatId) : null, m.lastUsed == null ? null : Number(m.lastUsed) || null,
-        m.why ? String(m.why).slice(0, 300) : null, m.fromChat ? String(m.fromChat).slice(0, 120) : (tier === 'chat' && m.chatId ? String(m.chatId) : null));
+        m.why ? String(m.why).slice(0, 300) : null, m.fromChat ? String(m.fromChat).slice(0, 120) : (tier === 'chat' && m.chatId ? String(m.chatId) : null),
+        m.about === 'work' ? 'work' : null, tier === 'chat' && m.folderId ? String(m.folderId).slice(0, 120) : null);
       del.run(id);
       ins.run(id, String(m.text ?? ''));
     }
@@ -177,23 +197,26 @@ export interface MemoryFilter {
   tiers?: string[];
   /** Chat notes are searched only for this chat; without it, none are. */
   chatId?: string;
+  /** 0.37: and the notes shared by the chats of this sidebar folder. */
+  folderId?: string;
 }
 
-const allowed = (m: { tier: string; chat_id: string | null }, f: MemoryFilter) =>
-  (!f.tiers?.length || f.tiers.includes(tierOf(m.tier))) && (tierOf(m.tier) !== 'chat' || (!!f.chatId && m.chat_id === f.chatId));
+const allowed = (m: { tier: string; chat_id: string | null; folder_id?: string | null }, f: MemoryFilter) =>
+  (!f.tiers?.length || f.tiers.includes(tierOf(m.tier))) && (tierOf(m.tier) !== 'chat' || (!!f.chatId && m.chat_id === f.chatId) || (!!f.folderId && m.folder_id === f.folderId));
 
 export function searchMemories(db: Db, query: string, limit = 8, f: MemoryFilter = {}): string[] {
-  type R = { id: string; tier: string; chat_id: string | null };
-  const meta = new Map(db.sql.query<R, []>('SELECT id, tier, chat_id FROM memories').all().map((r) => [r.id, r]));
+  type R = { id: string; tier: string; chat_id: string | null; folder_id: string | null };
+  const meta = new Map(db.sql.query<R, []>('SELECT id, tier, chat_id, folder_id FROM memories').all().map((r) => [r.id, r]));
   const ok = (id: string) => { const m = meta.get(id); return !!m && allowed(m, f); };
   if (db.fts) {
     const q = ftsQuery(query);
     if (!q) return [];
-    return db.sql.query<{ id: string }, [string, number]>('SELECT id FROM memories_fts WHERE memories_fts MATCH ? ORDER BY bm25(memories_fts) LIMIT ?').all(q, Math.max(limit * 4, 24))
-      .map((r) => r.id).filter(ok).slice(0, limit);
+    const ws = words(query);
+    return db.sql.query<{ id: string; text: string }, [string, number]>('SELECT id, text FROM memories_fts WHERE memories_fts MATCH ? ORDER BY bm25(memories_fts) LIMIT ?').all(q, Math.max(limit * 4, 24))
+      .filter((r) => ok(r.id) && enoughWords(r.text, ws, true)).map((r) => r.id).slice(0, limit);
   }
   const ws = words(query);
-  return listMemories(db).filter((m) => ok(m.id))
+  return listMemories(db).filter((m) => ok(m.id) && enoughWords(m.text, ws, true))
     .map((m) => [ws.filter((w) => m.text.toLowerCase().includes(w)).length, m.id] as const)
     .filter(([n]) => n > 0).sort((a, b) => b[0] - a[0]).slice(0, limit).map(([, id]) => id);
 }
