@@ -7,6 +7,9 @@
 //           sentence's audio is made while the current one plays (0.15.0)
 //   cut in  while Lotus thinks or speaks the mic stays open: talk over it and it stops, and what you
 //           said becomes your next turn (bargeIn.ts, 0.15.0). The Interrupt button still works.
+//   flow    0.40: Lotus lowers its voice as soon as you start talking (and carries on after an "mm-hm");
+//           at your first short pause it reads your words and gets the reply ready; how long it waits
+//           follows what you said (turnRules.ts endOfTurnMs); the mic stays open from its answer into your turn.
 //
 // The call keeps running when you switch pages. Calls are kept in `lotus.voice.calls.v1`; each turn is
 // indexed for recall and the memory learner runs every few turns and when the call ends, so what you
@@ -25,7 +28,10 @@ import { withNotes } from '../chat/promptCache';
 import { replyNotes } from '../chat/language';
 import { loadMemory, memoryStore } from '../memory/store';
 import { reflect, shouldReflect } from '../memory/learn';
-import { hush, listen, playSpeech, speak, synthesize, warmVoice } from './voice';
+import { builtinTranscribe, builtinVoicePrefs, hush, listen, playSpeech, speak, synthesize, transcribe, warmVoice } from './voice';
+import { duckPlayback } from './echo';
+import { endOfTurnMs } from './turnRules';
+import { warmAgent } from '../lib/agent';
 import { watchForBargeIn } from './bargeIn';
 import type { MicRecorder } from '../lib/audio';
 import { personaFor } from './studio2';
@@ -114,7 +120,8 @@ export function endCall() {
   if (!c) return;
   ctrl?.abort(); ctrl = null;
   speakGen++; hush();
-  pendingRec?.cancel(); pendingRec = null;
+  pendingRec?.cancel(); pendingRec = null; pendingFresh = false;
+  duckPlayback(false);
   const done: CallLog = { ...st.call!, ended: Date.now(), title: callTitle(st.call!.turns) };
   if (done.turns.length) {
     keepCall(done);
@@ -141,6 +148,11 @@ export function interrupt() {
 let replyCtrl: AbortController | null = null;
 /** The recording that heard you talk over Lotus; the next listen continues it. */
 let pendingRec: MicRecorder | null = null;
+/** 0.40: `pendingRec` is the mic that stayed open while Lotus spoke, and hasn't heard you yet. */
+let pendingFresh = false;
+
+/** Reads a recording with the voice engine in use (Whisper stays loaded on a call). */
+const readWav = (wav: Blob) => (builtinVoicePrefs().on ? builtinTranscribe(wav, undefined, { warm: true }) : transcribe(wav));
 
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((r) => { const t = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
 
@@ -155,10 +167,38 @@ async function run(c: CallLog, a: AbortController) {
     if (st.muted) { pendingRec?.cancel(); pendingRec = null; set({ phase: 'listening', level: 0 }); await sleep(250, a.signal); continue; }
     set({ phase: 'listening', partial: '' });
     let heard = '';
+    // 0.40: at your first short pause Lotus reads what you said and gets the reply ready (the engine reads
+    // the conversation up to your words). If you carry on talking, that is dropped; if the pause becomes
+    // the end of your turn, the words are already read and the reply starts at once. What you said also
+    // sets how long to wait: a finished question ends your turn sooner, "and…" waits longer.
+    let spec: { id: number; text: Promise<string | null>; cancelWarm?: () => void } | null = null;
+    let specId = 0;
+    let endMs = 700;
+    const dropSpec = () => { specId++; spec?.cancelWarm?.(); spec = null; endMs = 700; };
     try {
-      const resume = pendingRec ?? undefined; pendingRec = null;
+      const resume = pendingRec ?? undefined; const fresh = pendingFresh; pendingRec = null; pendingFresh = false;
       // A short pause ends your turn (900 ms before 0.15.0, 750 before 0.21.1); Whisper stays loaded between turns.
-      heard = await listen({ silenceMs: 700, maxSec: 45, waitSec: 30, signal: a.signal, resume, warm: true, onLevel: (l) => { if (Math.abs(l - st.level) > 0.03) set({ level: l }); } });
+      heard = await listen({
+        silenceMs: 700, endMs: () => endMs, maxSec: 45, waitSec: 30, signal: a.signal, resume, resumeFresh: fresh, warm: true,
+        onLevel: (l) => { if (Math.abs(l - st.level) > 0.03) set({ level: l }); },
+        onPause: (snapshot) => {
+          spec?.cancelWarm?.();
+          const id = ++specId;
+          const mine: { id: number; text: Promise<string | null>; cancelWarm?: () => void } = { id, text: Promise.resolve(null) };
+          mine.text = (async () => {
+            try {
+              const text = (await readWav(await snapshot())).trim();
+              if (id !== specId || !text) return null;
+              endMs = endOfTurnMs(text);
+              mine.cancelWarm = await warmReply(recent, text);
+              return text;
+            } catch { return null; }
+          })();
+          spec = mine;
+        },
+        onResume: dropSpec,
+        transcript: () => (spec && spec.id === specId ? spec.text : null),
+      });
     } catch (e) {
       if (a.signal.aborted) break;
       set({ error: (e as Error).message });
@@ -167,7 +207,7 @@ async function run(c: CallLog, a: AbortController) {
     }
     set({ level: 0 });
     if (a.signal.aborted) break;
-    if (!heard.trim() || st.muted) continue;
+    if (!heard.trim() || st.muted) { dropSpec(); continue; }
     const user: CallTurn = { role: 'user', text: heard.trim(), ts: Date.now() };
     patchCall((x) => ({ ...x, turns: [...x.turns, user], title: callTitle([...x.turns, user]) }));
     try { await reply(a, recent); }
@@ -185,14 +225,14 @@ function patchCall(fn: (c: CallLog) => CallLog) {
   if (next.turns.length) keepCall(next);
 }
 
-async function reply(a: AbortController, recent: CallTurn[]) {
+/**
+ * The request for a reply to `last` (the newest user turn), built the same way for the real reply and for
+ * getting it ready during a pause, so the engine finds everything up to your words already read.
+ */
+async function callRequest(call: CallLog, recent: CallTurn[], history: CallTurn[], last: CallTurn) {
   const s = settings();
-  const call = st.call!;
   // 0.21.6: calls can use their own model (Voice → Call); otherwise the chat model.
   const model = s?.callModel || s?.selectedModel || '';
-  if (!model) throw new Error('No chat model is picked. Pick one in Chat.');
-  set({ phase: 'thinking', partial: '', error: null });
-  const last = call.turns[call.turns.length - 1];
 
   // Memory: facts, instructions, matching parts of past chats and calls.
   // 0.36: standing instructions in the system prompt; what fits this turn goes with it (promptCache.ts),
@@ -210,8 +250,34 @@ async function reply(a: AbortController, recent: CallTurn[]) {
   const persona = personaFor({ personality: currentVoice()?.personality, persona: s?.systemPrompt });
   const system = callSystemPrompt({ persona, date: new Date(), recent }) + memoryBlock;
   // The last 16 to 24 turns, cut 8 at a time, so most turns start the same way as the one before.
-  const from = Math.max(0, Math.floor((call.turns.length - 16) / 8) * 8);
-  const turns = withNotes([{ role: 'system' as const, content: system }, ...call.turns.slice(from).map((t) => ({ role: t.role, content: t.text }))], notes);
+  const all = [...history, last];
+  const from = Math.max(0, Math.floor((all.length - 16) / 8) * 8);
+  const turns = withNotes([{ role: 'system' as const, content: system }, ...all.slice(from).map((t) => ({ role: t.role, content: t.text }))], notes);
+  return { model, turns, s };
+}
+
+/** 0.40: gets the engine ready for a reply to `text` (said so far) while you pause; returns how to cancel. */
+async function warmReply(recent: CallTurn[], text: string): Promise<(() => void) | undefined> {
+  const call = st.call;
+  const s = settings();
+  if (!call || !agentAvailable() || s?.agentTools === false) return undefined;
+  const { model, turns } = await callRequest(call, recent, call.turns, { role: 'user', text, ts: Date.now() });
+  if (!model || st.call?.id !== call.id) return undefined;
+  return warmAgent({ model, prompt: text.slice(0, 400), messages: agentMessages(turns), memoryOn: call.memory, source: 'call', options: { temperature: s?.temperature ?? 0.7, numCtx: effectiveNumCtx() } });
+}
+
+/** On a call the agent may use tools; the system prompt says how to talk about them. */
+function agentMessages(turns: { role: 'system' | 'user' | 'assistant'; content: string }[]) {
+  const sys = turns[0]?.role === 'system' ? `${turns[0].content}\n\nOn this call you can use your tools when the user asks for something they can do; say briefly what you did, in one or two spoken sentences.` : '';
+  return sys ? [{ role: 'system' as const, content: sys }, ...turns.slice(1)] : turns;
+}
+
+async function reply(a: AbortController, recent: CallTurn[]) {
+  const call = st.call!;
+  const last = call.turns[call.turns.length - 1];
+  set({ phase: 'thinking', partial: '', error: null });
+  const { model, turns, s } = await callRequest(call, recent, call.turns.slice(0, -1), last);
+  if (!model) throw new Error('No chat model is picked. Pick one in Chat.');
 
   const rc = new AbortController(); replyCtrl = rc;
   const stopReply = () => rc.abort();
@@ -242,7 +308,8 @@ async function reply(a: AbortController, recent: CallTurn[]) {
     });
   };
   // Talking over Lotus stops it; your words carry on into the next turn.
-  const watch = st.bargeIn && !st.muted ? watchForBargeIn((rec) => { pendingRec = rec; interrupt(); }) : null;
+  // 0.40: Lotus lowers its voice the moment you start talking, and stops if you keep going.
+  const watch = st.bargeIn && !st.muted ? watchForBargeIn((rec) => { pendingRec = rec; pendingFresh = false; interrupt(); }, duckPlayback) : null;
   let raw = '', spoken = 0, pending = '';
   /** The visible reply as far as it was taken for speaking. */
   let said0 = '';
@@ -283,7 +350,13 @@ async function reply(a: AbortController, recent: CallTurn[]) {
     afterTurn(last, ai);
   }
   set({ partial: '' });
-  try { await chain; } finally { watch?.stop(); }
+  try { await chain; } finally {
+    // 0.40: the mic that listened while Lotus spoke stays open for your next turn, so a word said just as
+    // Lotus finished isn't lost while a new microphone opens.
+    if (watch && !a.signal.aborted && !pendingRec && !st.muted) { const r = watch.handOff(); if (r) { pendingRec = r; pendingFresh = true; } }
+    else watch?.stop();
+    duckPlayback(false);
+  }
 }
 
 /** The reply without thinking, in any model's markers (studio.ts spokenPart; only <think> before 0.21.5). */
@@ -318,8 +391,7 @@ async function* replyStream(turns: { role: 'system' | 'user' | 'assistant'; cont
   let wake: (() => void) | null = null;
   let end = false, failed: unknown = null;
   const push = (x: string | { keep: number }) => { queue.push(x); wake?.(); };
-  const sys = turns[0]?.role === 'system' ? `${turns[0].content}\n\nOn this call you can use your tools when the user asks for something they can do; say briefly what you did, in one or two spoken sentences.` : '';
-  const msgs = sys ? [{ role: 'system' as const, content: sys }, ...turns.slice(1)] : turns;
+  const msgs = agentMessages(turns);
   void runAgent({ model: o.model, prompt: o.prompt.slice(0, 400), messages: msgs, memoryOn: o.memoryOn, source: 'call', options: { temperature: o.temperature, numCtx: o.numCtx } }, (e) => {
     if (e.kind === 'token') push(e.text);
     else if (e.kind === 'reset') push({ keep: e.keep });

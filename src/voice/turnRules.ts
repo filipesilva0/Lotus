@@ -42,3 +42,54 @@ export function turnStep(s: TurnState, level: number, t: number, silenceMs: numb
   const quietSince = s.quietSince < 0 ? t : s.quietSince;
   return { s: { heard: true, quietSince, noise }, done: (t - quietSince) * 1000 > silenceMs };
 }
+
+// ── 0.40: flowing calls ──────────────────────────────────────────────────────
+// Talking to Lotus felt like a walkie-talkie: talk, wait a fixed 0.7 s of quiet, wait for Whisper, wait
+// for the first word. Now Lotus reads what you said during your first short pause, and judges from those
+// words how long to wait: a finished question ends your turn sooner; "and…", "so…", "porque…" waits longer.
+
+/** A pause this long (ms) after talking: Lotus reads what you said so far and gets the reply ready. */
+export const PAUSE_MS = 280;
+
+const TRAILING = new RegExp(
+  '(^|[^\\p{L}])(' + [
+    // English
+    'and', 'but', 'so', 'because', 'or', 'um+', 'uh+', 'er+', 'like', 'the', 'a', 'an', 'to', 'of', 'with', 'if', 'when', 'then', 'that', 'my', 'your', 'is', 'are', 'was',
+    // Portuguese
+    'e', 'mas', 'porque', 'então', 'entao', 'tipo', 'ou', 'que', 'de', 'do', 'da', 'o', 'os', 'as', 'para', 'pra', 'com', 'hum+', 'hm+', 'se', 'quando', 'meu', 'minha', 'é',
+    // Spanish
+    'y', 'pero', 'entonces', 'pues', 'el', 'la', 'los', 'las', 'con', 'por', 'mi',
+    // French
+    'et', 'mais', 'parce', 'donc', 'ou', 'le', 'les', 'du', 'des', 'avec', 'euh+',
+    // German
+    'und', 'aber', 'weil', 'also', 'oder', 'dass', 'der', 'die', 'das', 'mit', 'äh+', 'ähm+',
+  ].join('|') + ')$', 'iu');
+
+/**
+ * How long a quiet must last (ms) before your turn ends, judged from what you said so far.
+ * A question or a finished sentence ends sooner; a sentence left hanging ("and…", a comma) waits longer.
+ */
+export function endOfTurnMs(text: string, base = 700): number {
+  const t = text.trim().replace(/["'”’»)\]]+$/u, '');
+  if (!t) return base;
+  if (/(\.\.\.|…|,|;|:|-)$/u.test(t)) return 1500;
+  if (TRAILING.test(t.replace(/[.!?]+$/u, '').trim()) && !/[?]$/u.test(t)) return 1400;
+  if (/[?¿]$/u.test(t)) return 420;
+  if (/[.!。！]$/u.test(t)) return 520;
+  return base;
+}
+
+/** The pause and talking moments a listener reports (pure, so the core's tests can check it). */
+export interface PauseState { inPause: boolean; reported: boolean }
+export const pauseStart = (): PauseState => ({ inPause: false, reported: false });
+/**
+ * From the turn state after one reading: `pause` once per quiet stretch that reaches PAUSE_MS after
+ * talking, `resumed` when talking starts again after a reported pause.
+ */
+export function pauseStep(p: PauseState, turn: TurnState, t: number): { p: PauseState; pause: boolean; resumed: boolean } {
+  if (!turn.heard) return { p, pause: false, resumed: false };
+  if (turn.quietSince < 0) return { p: pauseStart(), pause: false, resumed: p.reported };
+  const long = (t - turn.quietSince) * 1000 >= PAUSE_MS;
+  if (long && !p.reported) return { p: { inPause: true, reported: true }, pause: true, resumed: false };
+  return { p: { ...p, inPause: true }, pause: false, resumed: false };
+}

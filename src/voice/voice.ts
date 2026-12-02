@@ -20,7 +20,7 @@ import { builtinsNow, refreshBuiltins } from '../lib/builtins';
 import { playThroughLoop, stopPlayback } from './echo';
 import { GSV_ID, gsvSpeech } from './gptsovits';
 import { proUnlocked } from '../lib/pro';
-import { turnStart, turnStep } from './turnRules';
+import { pauseStart, pauseStep, turnStart, turnStep } from './turnRules';
 
 /** Settings → Engines → Voice, and the built-in voice and dictation models picked there. */
 export function builtinVoicePrefs(): { on: boolean; voice: string; speaker: number; dictation: string; language: string } {
@@ -218,7 +218,12 @@ export async function speak(text: string, profile = voicePrefs().profile): Promi
  */
 export async function listen(o: { maxSec?: number; silenceMs?: number; waitSec?: number; signal?: AbortSignal; /** Mic level 0…1 while listening (voice calls). */ onLevel?: (level: number) => void;
   /** A recording that already heard you start talking (a call interrupted by voice): keep it going. */ resume?: MicRecorder;
-  /** Keep Whisper loaded for the next turn (calls). */ warm?: boolean } = {}): Promise<string> {
+  /** Keep Whisper loaded for the next turn (calls). */ warm?: boolean;
+  /** 0.40: `resume` is an open mic that hasn't heard you yet (Lotus finished speaking): wait for you to start. */ resumeFresh?: boolean;
+  /** 0.40: how long the quiet must last right now (ms); read on every reading, so it can follow what you said. */ endMs?: () => number;
+  /** 0.40: a short pause after talking; `snapshot` gives what was said so far without stopping. */ onPause?: (snapshot: () => Promise<Blob>) => void;
+  /** 0.40: you started talking again after a pause. */ onResume?: () => void;
+  /** 0.40: the words, already read during the last pause (skips reading them again); null to read now. */ transcript?: () => Promise<string | null> | string | null } = {}): Promise<string> {
   const maxSec = o.maxSec ?? 30, silenceMs = o.silenceMs ?? 1300, waitSec = o.waitSec ?? 8;
   const builtin = builtinVoicePrefs();
   const useBuiltin = builtin.on && builtinReady('sherpa') && !!builtin.dictation;
@@ -226,13 +231,22 @@ export async function listen(o: { maxSec?: number; silenceMs?: number; waitSec?:
     throw new Error(builtin.on ? 'Spoken answers need a dictation model. Get Whisper in Settings → Models, or type your answer.' : 'Spoken answers need Voicebox running (it turns speech into text). Start it in Engines, or type your answer.');
   }
   // 0.21.1: the end of your turn is judged against how loud the room is (turnRules.ts), not a fixed level.
-  let turn = turnStart(!!o.resume);
+  let turn = turnStart(!!o.resume && !o.resumeFresh);
+  let pause = pauseStart();
   let resolveStop: () => void = () => undefined;
   const stopNow = new Promise<void>((r) => { resolveStop = r; });
-  const onLevel = (level: number, t: number) => {
+  // A handed-on mic has been open a while: its time limits count from now.
+  let t0 = -1;
+  const onLevel = (level: number, tRec: number) => {
+    if (t0 < 0) t0 = tRec;
+    const t = tRec - t0;
     o.onLevel?.(level);
-    const r = turnStep(turn, level, t, silenceMs);
+    const r = turnStep(turn, level, t, o.endMs?.() ?? silenceMs);
     turn = r.s;
+    const p = pauseStep(pause, turn, t);
+    pause = p.p;
+    if (p.resumed) o.onResume?.();
+    if (p.pause && o.onPause && !r.done) o.onPause(() => rec.snapshot());
     if (r.done || t > maxSec || (!turn.heard && t > waitSec)) resolveStop();
   };
   let rec: MicRecorder;
@@ -254,6 +268,9 @@ export async function listen(o: { maxSec?: number; silenceMs?: number; waitSec?:
   setState('transcribing');
   try {
     const r = await rec.stop();
+    // 0.40: read during the pause that ended the turn, and nothing was said after it.
+    const ready = await Promise.resolve(o.transcript?.()).catch(() => null);
+    if (ready != null && ready.trim()) return ready;
     return useBuiltin ? await builtinTranscribe(r.wav, undefined, { warm: o.warm }) : (await voicebox.transcribe(r.wav)).text.trim();
   } finally { setState('idle'); }
 }

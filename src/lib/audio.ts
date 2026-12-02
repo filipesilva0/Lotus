@@ -69,10 +69,16 @@ export function encodeWav(buf: AudioBuffer): Blob {
 }
 
 /** Any browser-decodable audio → WAV. WebView2's WebM output isn't reliably readable server-side. */
-export async function toWav(blob: Blob): Promise<Blob> {
+export async function toWav(blob: Blob, fromSec = 0): Promise<Blob> {
   const ctx = new AudioContext();
   try {
-    return encodeWav(await ctx.decodeAudioData(await blob.arrayBuffer()));
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    // 0.40: a call's microphone stays open while Lotus talks; what came before you spoke is left out.
+    const skip = Math.min(buf.length, Math.max(0, Math.floor(fromSec * buf.sampleRate)));
+    if (!skip) return encodeWav(buf);
+    const out = ctx.createBuffer(buf.numberOfChannels, Math.max(1, buf.length - skip), buf.sampleRate);
+    for (let c = 0; c < buf.numberOfChannels; c++) out.copyToChannel(buf.getChannelData(c).subarray(skip), c);
+    return encodeWav(out);
   } finally {
     void ctx.close();
   }
@@ -92,12 +98,28 @@ export class MicRecorder {
   private raf = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
+  /** 0.40: seconds into the recording where the part to keep starts (a call hands its open mic on). */
+  private keepFrom = 0;
 
   /** Can be swapped while recording (a call hands a recording that heard you interrupt over to listening). */
   constructor(public onLevel?: (level: number, elapsedSec: number) => void) {}
 
   get active() {
     return this.rec?.state === 'recording';
+  }
+
+  /** Seconds since recording started. */
+  get elapsed() { return this.startedAt ? (performance.now() - this.startedAt) / 1000 : 0; }
+
+  /** 0.40: keep only what is recorded from `sec` on (earlier sound, such as Lotus's own voice, is dropped). */
+  keepFromSec(sec: number) { this.keepFrom = Math.max(0, sec); }
+
+  /** 0.40: what was recorded so far, as WAV, without stopping (a call reads it during a short pause). */
+  async snapshot(): Promise<Blob> {
+    const rec = this.rec;
+    if (!rec || rec.state !== 'recording') throw new Error('Not recording');
+    await new Promise<void>((res) => { const t = setTimeout(res, 400); rec.addEventListener('dataavailable', () => { clearTimeout(t); res(); }, { once: true }); try { rec.requestData(); } catch { clearTimeout(t); res(); } });
+    return toWav(new Blob(this.chunks, { type: rec.mimeType || 'audio/webm' }), this.keepFrom);
   }
 
   async start(deviceId?: string) {
@@ -108,6 +130,7 @@ export class MicRecorder {
     this.rec.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
     this.rec.start(250);
     this.startedAt = performance.now();
+    this.keepFrom = 0;
 
     this.ctx = new AudioContext();
     const analyser = this.ctx.createAnalyser();
@@ -135,8 +158,8 @@ export class MicRecorder {
     await done;
     const durationSec = (performance.now() - this.startedAt) / 1000;
     this.cleanup();
-    const wav = await toWav(new Blob(this.chunks, { type: rec.mimeType || 'audio/webm' }));
-    return { wav, durationSec };
+    const wav = await toWav(new Blob(this.chunks, { type: rec.mimeType || 'audio/webm' }), this.keepFrom);
+    return { wav, durationSec: durationSec - this.keepFrom };
   }
 
   cancel() {

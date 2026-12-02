@@ -110,6 +110,15 @@ export const PhoneView: React.FC = () => {
         </Select>
         <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">The model that answers your bots. To see pictures you send, pick one that can see (marked Vision in Models). You can also switch from your phone: send <span className="font-mono">/model</span>.</p>
       </Section>
+      <Section title="Talking from your phone">
+        <Segmented<'auto' | 'always' | 'off'> label="Spoken replies" value={phone.voice ?? 'auto'} onChange={(v) => void store.set({ voice: v })}
+          options={[{ id: 'auto', label: 'When I send a voice note' }, { id: 'always', label: 'Always' }, { id: 'off', label: 'Never' }]} />
+        <p className="mt-2 text-[12px] text-[var(--color-text-muted)]">
+          {phone.voice === 'off' ? 'Lotus answers in writing only.'
+            : 'Lotus answers in writing and also sends a voice note in your Lotus voice, so you can talk back and forth like a call. On Discord it is a real voice message. Needs a Lotus voice and FFmpeg (Settings → Models).'}
+          {' '}Telegram bots can’t take live calls, so voice notes are how you talk to Lotus there.
+        </p>
+      </Section>
       <Section title="Other people">
         <div className="flex items-center gap-3">
           <p className="flex-1 text-[13px] leading-relaxed">Talk with other people too, like a person would: they can chat with your assistant, but it keeps your life private (no memories, tasks, files or commands for them).</p>

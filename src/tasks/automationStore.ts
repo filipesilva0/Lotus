@@ -63,7 +63,7 @@ export const automations = {
 };
 
 export const phone = {
-  async set(p: { telegram?: { on?: boolean; token?: string }; discord?: { on?: boolean; token?: string }; mode?: 'chat' | 'tools'; model?: string; guests?: boolean }) {
+  async set(p: { telegram?: { on?: boolean; token?: string }; discord?: { on?: boolean; token?: string }; mode?: 'chat' | 'tools'; model?: string; guests?: boolean; voice?: 'auto' | 'always' | 'off' }) {
     try { set({ phone: await rpc<PhoneStatus>('phone_set', p) }); return null; } catch (e) { return (e as Error).message; }
   },
   /** 0.35.1: the chat models the bots can use, and the Chat model. */

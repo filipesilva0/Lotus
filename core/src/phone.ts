@@ -41,12 +41,15 @@ import type { BoardService } from './scheduler';
 import type { AutomationService } from './automations';
 import { phoneText, splitMessage, type PhoneApp, type PhoneLink, type PhoneStatus } from '../../src/tasks/automations';
 import type { WireMsg } from './agent/llm';
+import type { VoiceNote } from './voiceNote';
 
 export const PHONE_KEY = 'lotus.phone.v1';
 
 interface TelegramSaved { on: boolean; token: string; chatId?: number; /** 0.35.1: the owner's user ID */ userId?: number; who?: string }
 interface DiscordSaved { on: boolean; token: string; userId?: string; channelId?: string; who?: string }
-export interface PhoneSaved { telegram: TelegramSaved; discord: DiscordSaved; code: string; mode: 'chat' | 'tools'; /** '' = the Chat model */ model: string; /** 0.35.1: also chat with other people (nothing private) */ guests: boolean }
+export interface PhoneSaved { telegram: TelegramSaved; discord: DiscordSaved; code: string; mode: 'chat' | 'tools'; /** '' = the Chat model */ model: string; /** 0.35.1: also chat with other people (nothing private) */ guests: boolean;
+  /** 0.40: spoken replies (voice notes): to your voice notes (auto), to everything you send (always), or never. */ voice: VoiceReplies }
+export type VoiceReplies = 'auto' | 'always' | 'off';
 
 /** Something sent with a message: a picture (base64) or a file saved in Lotus Studio/Phone. */
 export interface PhoneExtra { images?: string[]; files?: { name: string; path: string; text?: string; problem?: string }[]; notes?: string[]; publicPlace?: boolean }
@@ -84,6 +87,7 @@ export function readPhone(db: Db): PhoneSaved {
     mode: s.mode === 'tools' ? 'tools' : 'chat',
     model: typeof s.model === 'string' ? s.model : '',
     guests: s.guests !== false,
+    voice: s.voice === 'always' || s.voice === 'off' ? s.voice : 'auto',
   };
 }
 
@@ -146,6 +150,8 @@ export interface PhoneDeps {
   models?: () => Promise<string[]>;
   /** 0.35.1: can this model see pictures? null = not known. */
   sees?: (model: string) => boolean | null;
+  /** 0.40: speaks an answer as a voice note (null when there is no voice or FFmpeg). */
+  voiceNote?: (text: string, signal: AbortSignal) => Promise<VoiceNote | null>;
 }
 
 export class PhoneService {
@@ -175,7 +181,7 @@ export class PhoneService {
     if (!kvGet(this.o.db, PHONE_KEY)) this.write(s); // keep the first pairing code
     const link = (app: PhoneApp, saved: { on: boolean; token: string; who?: string }, paired: boolean, ownerId?: string): PhoneLink => ({ on: saved.on, hasToken: !!saved.token, paired, who: saved.who, state: this.links[app].state, error: this.links[app].error, ownerId: paired ? ownerId : undefined, blocked: this.blocked[app] });
     const tgOwner = s.telegram.userId ?? s.telegram.chatId;
-    return { telegram: link('telegram', s.telegram, s.telegram.chatId !== undefined, tgOwner !== undefined ? String(tgOwner) : undefined), discord: link('discord', s.discord, !!s.discord.userId, s.discord.userId), code: s.code, mode: s.mode, model: s.model, guests: s.guests };
+    return { telegram: link('telegram', s.telegram, s.telegram.chatId !== undefined, tgOwner !== undefined ? String(tgOwner) : undefined), discord: link('discord', s.discord, !!s.discord.userId, s.discord.userId), code: s.code, mode: s.mode, model: s.model, guests: s.guests, voice: s.voice };
   }
 
   private changed() { this.o.broadcast({ type: 'phone', status: this.status() }); }
@@ -187,7 +193,7 @@ export class PhoneService {
   }
 
   /** Changes settings ({ telegram: { on, token }, discord: {…}, mode }) and restarts what changed. */
-  set(p: { telegram?: Partial<Pick<TelegramSaved, 'on' | 'token'>>; discord?: Partial<Pick<DiscordSaved, 'on' | 'token'>>; mode?: 'chat' | 'tools'; model?: string; guests?: boolean }): PhoneStatus {
+  set(p: { telegram?: Partial<Pick<TelegramSaved, 'on' | 'token'>>; discord?: Partial<Pick<DiscordSaved, 'on' | 'token'>>; mode?: 'chat' | 'tools'; model?: string; guests?: boolean; voice?: VoiceReplies }): PhoneStatus {
     const s = readPhone(this.o.db);
     for (const app of ['telegram', 'discord'] as const) {
       const q = p[app];
@@ -201,8 +207,9 @@ export class PhoneService {
       if (typeof q.on === 'boolean') s[app].on = q.on;
     }
     if (p.mode === 'chat' || p.mode === 'tools') s.mode = p.mode;
-    const onlyModel = (p.model !== undefined || p.guests !== undefined) && !p.telegram && !p.discord && !p.mode;
+    const onlyModel = (p.model !== undefined || p.guests !== undefined || p.voice !== undefined) && !p.telegram && !p.discord && !p.mode;
     if (typeof p.guests === 'boolean') s.guests = p.guests;
+    if (p.voice === 'auto' || p.voice === 'always' || p.voice === 'off') s.voice = p.voice;
     if (typeof p.model === 'string') s.model = p.model.trim().slice(0, 300);
     this.write(s);
     if (onlyModel) { this.changed(); return this.status(); } // the bots keep running
@@ -619,6 +626,46 @@ export class PhoneService {
     void this.tgCall(token, 'sendChatAction', { chat_id: m.chat.id, action: 'typing' }).catch(() => undefined);
     const answer = await this.answer('telegram', text, signal, who, extra);
     if (answer) await reply(phoneText(answer));
+    // 0.40: you talked, so Lotus talks back (a voice note under the written answer).
+    if (answer && owner && this.speaks(!!voice)) {
+      void this.tgCall(token, 'sendChatAction', { chat_id: m.chat.id, action: 'record_voice' }).catch(() => undefined);
+      await this.spoken(answer, signal, (n) => this.tgVoiceNote(token, m.chat.id, n, isPrivate ? undefined : m.message_id));
+    }
+  }
+
+  /** 0.40: whether an answer to the owner is also spoken (`sentVoice`: they sent a voice note). */
+  private speaks(sentVoice: boolean): boolean {
+    const v = readPhone(this.o.db).voice;
+    return !!this.o.voiceNote && (v === 'always' || (v === 'auto' && sentVoice));
+  }
+
+  /** 0.40: speaks the answer and sends it; a failure is logged, never a second error message. */
+  private async spoken(answer: string, signal: AbortSignal, send: (n: VoiceNote) => Promise<void>) {
+    let note: VoiceNote | null = null;
+    try {
+      note = await this.o.voiceNote!(phoneText(answer), signal);
+      if (note) await send(note);
+    } catch (e) { if (!isAbort(e)) this.o.log?.(`phone: voice reply failed: ${msg(e)}`); }
+    finally { if (note) rmSync(note.file, { force: true }); }
+  }
+
+  private async tgVoiceNote(token: string, chatId: number, n: VoiceNote, replyTo?: number) {
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('voice', new Blob([readFileSync(n.file)], { type: 'audio/ogg' }), 'voice.ogg');
+    form.append('duration', String(Math.round(n.duration)));
+    if (replyTo) form.append('reply_parameters', JSON.stringify({ message_id: replyTo, allow_sending_without_reply: true }));
+    const r = await this.o.fetch(`${this.tg}/bot${token}/sendVoice`, { method: 'POST', body: form });
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    if (!j.ok) throw new Error(j.description || `Telegram said ${r.status}`);
+  }
+
+  /** 0.40: a real Discord voice message (play bubble with a waveform); it can't carry text, so it follows the answer. */
+  private async dcVoiceNote(token: string, channel: string, n: VoiceNote) {
+    const form = new FormData();
+    form.append('payload_json', JSON.stringify({ flags: 1 << 13, attachments: [{ id: '0', filename: 'voice-message.ogg', duration_secs: n.duration, waveform: n.waveform }] }));
+    form.append('files[0]', new Blob([readFileSync(n.file)], { type: 'audio/ogg' }), 'voice-message.ogg');
+    await this.dcCall(token, `/channels/${channel}/messages`, { method: 'POST', body: form });
   }
 
   private async tgVoice(token: string, fileId: string, signal: AbortSignal): Promise<string> {
@@ -748,6 +795,7 @@ export class PhoneService {
     if (!owner && !s.guests) { this.block('discord'); return; }
     const who: PhoneWho = owner ? { owner: true, name: s.discord.who ?? 'you', key: 'owner' } : { owner: false, name: d.member?.nick || d.author.global_name || d.author.username || 'someone', key: `dc:${d.author.id}` };
     const extra = { images: [] as string[], files: [] as NonNullable<PhoneExtra['files']>, notes: [] as string[], publicPlace: inServer };
+    let sentVoice = false;
     for (const a of (d.attachments ?? []).slice(0, 6)) {
       try {
         if ((a.size ?? 0) > MAX_FILE) { extra.notes.push(`${a.filename} is too big to open.`); continue; }
@@ -756,13 +804,14 @@ export class PhoneService {
         const isVoice = (a.content_type ?? '').startsWith('audio/') || AUDIO_EXT.test(a.filename);
         if (isVoice && !owner) { extra.notes.push('They sent a voice message; you can only read text from people other than your owner, so ask them to write it.'); continue; }
         const heard = await this.takeFile(a.filename, a.content_type ?? '', new Uint8Array(await r.arrayBuffer()), owner, extra, signal);
-        if (heard) { text = text ? `${text}\n${heard}` : heard; await reply(`🎙 “${heard.slice(0, 300)}”`); }
+        if (heard) { sentVoice = sentVoice || isVoice; text = text ? `${text}\n${heard}` : heard; await reply(`🎙 “${heard.slice(0, 300)}”`); }
       } catch (e) { extra.notes.push(`${a.filename} couldn’t be opened: ${msg(e)}.`); }
     }
     if (!text && !extra.images.length && !extra.files.length && !extra.notes.length) return;
     void this.dcCall(token, `/channels/${d.channel_id}/typing`, { method: 'POST' }).catch(() => undefined);
     const answer = await this.answer('discord', text, signal, who, extra);
     if (answer) await reply(phoneText(answer));
+    if (answer && owner && this.speaks(sentVoice)) await this.spoken(answer, signal, (n) => this.dcVoiceNote(token, d.channel_id, n));
   }
 }
 
