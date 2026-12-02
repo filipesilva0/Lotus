@@ -20,7 +20,7 @@ import { installEngine, installModel, jobFor, useBuiltins } from '../../lib/buil
 import { LIBRARY, entryById } from '../../models/library';
 import { aboutTime, canDo, pickVideoModel, planVideo, VIDEO_FAMILIES, videoFamilyFor, type VideoNeed } from '../../models/videoModels';
 import { useStudio } from '../../voice/useStudio';
-import { videoRequest, type VideoShape } from '../../work/videoBrief';
+import { videoRequest, videoSummary, type VideoShape } from '../../work/videoBrief';
 import { copyFiles } from '../../video/editorApi';
 import type { Media } from '../../video/project';
 import type { Preset } from '../../video/presets';
@@ -104,9 +104,9 @@ export const AiMaker: React.FC<{
       const charName = keep ? names[all.indexOf(keep)] : undefined;
       const files = keep && !picked.includes(keep) ? names.slice(0, picked.length) : names;
       const v = voice === 'auto' ? null : voices.find((o) => o.id === voice) ?? null;
-      const text = videoRequest({ mode, files, brief, voice: v ? { id: v.id, name: v.name } : null, shape, seconds: ai === 'animate' ? undefined : seconds, original, footage,
-        character: charName, who: charName ? who : undefined, quality: ai === 'film' || ai === 'animate' ? quality : undefined, loop: ai === 'animate' ? loop : undefined, gif: ai === 'animate' ? gif : undefined });
-      void work.send(text, id).catch((e) => setError((e as Error).message));
+      const b = { mode, files, brief, voice: v ? { id: v.id, name: v.name } : null, shape, seconds: ai === 'animate' ? undefined : seconds, original, footage,
+        character: charName, who: charName ? who : undefined, quality: ai === 'film' || ai === 'animate' ? quality : undefined, loop: ai === 'animate' ? loop : undefined, gif: ai === 'animate' ? gif : undefined } as const;
+      void work.send(videoRequest(b), id, [], undefined, videoSummary(b)).catch((e) => setError((e as Error).message));
       onOpenWork();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };

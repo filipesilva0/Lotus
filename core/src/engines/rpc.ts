@@ -98,7 +98,7 @@ function refBytes(studio: string, refs: ImageArgs['refs']): { body: Uint8Array; 
 }
 
 /** Runs one built-in image job and saves the images as media files. Shared with image.generate. */
-export async function builtinImage(b: Builtins, db: Db, studio: string, a: ImageArgs, o: { signal?: AbortSignal; onProgress?: (step: number, total: number) => void; onTool?: (id: string, done: number, total: number) => void } = {}) {
+export async function builtinImage(b: Builtins, db: Db, studio: string, a: ImageArgs, o: { signal?: AbortSignal; onProgress?: (step: number, total: number, preview?: string) => void; onTool?: (id: string, done: number, total: number) => void } = {}) {
   const p = a.profile;
   if (!p || !p.family || !p.files) throw new Error('Pick an image model first.');
   const s = settingsFor(p);
@@ -210,7 +210,7 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
       const ctrl = new AbortController();
       imageRuns.set(genId, ctrl);
       try {
-        const r = await builtinImage(b, db, studio, a as unknown as ImageArgs, { signal: ctrl.signal, onProgress: (step, total) => broadcast({ type: 'builtin-image', genId, step, total }), onTool: (id, done, total) => broadcast({ type: 'image-tool', id, genId, done, total }) });
+        const r = await builtinImage(b, db, studio, a as unknown as ImageArgs, { signal: ctrl.signal, onProgress: (step, total, preview) => broadcast({ type: 'builtin-image', genId, step, total, ...(preview ? { preview } : {}) }), onTool: (id, done, total) => broadcast({ type: 'image-tool', id, genId, done, total }) });
         return { found: true, value: r };
       } finally { imageRuns.delete(genId); }
     }

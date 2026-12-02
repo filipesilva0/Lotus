@@ -61,8 +61,8 @@ export function listArtifacts(dir: string): ArtifactInfo[] {
 
 export const planSet: Tool = {
   name: 'plan.set', label: 'Planning', risk: 'read',
-  description: 'Write down your plan as a short list of concrete steps before starting a bigger job (3–8 steps). The user sees it as a checklist. Call it again to change the plan.',
-  parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'string' }, description: 'The steps, in order, each a few words.' } }, required: ['steps'] },
+  description: 'Write down your plan as a short list of concrete steps before starting a bigger job (3–8 steps). The user sees it as a checklist, so name each step by what it makes or does for them, in plain words ("Write the script", "Record the voiceover", "Film shot 1 of 3"), never by tool names ("call voice.list"). Call it again to change the plan.',
+  parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'string' }, description: 'The steps, in order, each a few plain words the user understands (no tool names).' } }, required: ['steps'] },
   async run(a) {
     const steps = (Array.isArray(a.steps) ? a.steps : []).map((s) => String(s).trim()).filter(Boolean).slice(0, 12);
     if (!steps.length) return { ok: false, text: 'The plan needs at least one step.', summary: 'Empty plan' };
@@ -121,7 +121,7 @@ export const artifactWrite: Tool = {
   name: 'artifact.write', label: 'Writing an artifact', risk: 'write',
   description: 'Save a deliverable for the user as a real file they can open, preview and keep. Pick the type the user asked for: a Word document (.docx; write the content as Markdown: # title, ## sections, lists, | tables |), an Excel spreadsheet (.xlsx; write CSV, first row = column names, "## Sheet name" starts another sheet, cells starting with = are formulas such as =SUM(B2:B9)), a PowerPoint deck (.pptx; Markdown, a line with --- between slides, # slide title, short bullets, "Notes:" then the speaker notes), a web page or app (.html, one self-contained file), a Markdown document (.md), a table (.csv), an image (.svg) or code (.py, .js…). Use the same filename again to replace it with a new version. Put the whole content in; never a summary of it.',
   parameters: { type: 'object', properties: {
-    title: { type: 'string', description: 'A short human title, e.g. "Trip budget".' },
+    title: { type: 'string', description: 'A short human title in the language the user wrote in, e.g. "Trip budget" or "Orçamento da viagem".' },
     filename: { type: 'string', description: 'File name with extension, e.g. report.docx, budget.xlsx, pitch.pptx, landing.html, notes.md.' },
     content: { type: 'string', description: 'The full file content (Markdown for .docx and .pptx, CSV for .xlsx).' },
   }, required: ['title', 'filename', 'content'] },

@@ -22,6 +22,7 @@ import { agentAvailable, runAgent } from '../lib/agent';
 import { effectiveNumCtx } from '../hardware/monitor';
 import { buildRecall } from '../memory/recall';
 import { withNotes } from '../chat/promptCache';
+import { replyNotes } from '../chat/language';
 import { loadMemory, memoryStore } from '../memory/store';
 import { reflect, shouldReflect } from '../memory/learn';
 import { hush, listen, playSpeech, speak, synthesize, warmVoice } from './voice';
@@ -204,6 +205,7 @@ async function reply(a: AbortController, recent: CallTurn[]) {
       notes = r.system;
     } catch { /* recall is best effort */ }
   }
+  for (const n of replyNotes(last.text, typeof navigator !== 'undefined' ? navigator.language : '')) notes += `\n\n${n}`;
   // 0.32: the voice's personality (Voice → Voices) leads; your own instructions from Chat still apply.
   const persona = personaFor({ personality: currentVoice()?.personality, persona: s?.systemPrompt });
   const system = callSystemPrompt({ persona, date: new Date(), recent }) + memoryBlock;

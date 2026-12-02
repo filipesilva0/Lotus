@@ -50,7 +50,7 @@ export const routineAdd: Tool = {
   name: 'routine.add', label: 'Scheduling a routine', risk: 'write',
   description: 'Schedule a routine (a cron job): something Lotus does by itself on a schedule, e.g. a morning news summary, a weekly review, a daily reminder. Shown in Tasks → Routines.',
   parameters: { type: 'object', properties: {
-    name: { type: 'string', description: 'Short name, e.g. "Morning briefing".' },
+    name: { type: 'string', description: 'Short name in the language the user wrote in, e.g. "Morning briefing" or "Resumo da manhã".' },
     instructions: { type: 'string', description: 'What Lotus should do each time it runs, written as a request to Lotus.' },
     schedule: { type: 'string', description: 'A 5-field cron expression in local time ("30 8 * * 1-5") or words: "daily 08:30", "weekdays 9:00", "weekly monday 18:00", "monthly 10:00", "every 2 hours".' },
     result: { type: 'string', description: '"keep" (default: keep the answer in the routine\'s history), "card" (post it to the board for review) or "task" (add a task Lotus then works through).', enum: ['keep', 'card', 'task'] },
@@ -108,7 +108,7 @@ export const routineOnce: Tool = {
   name: 'routine.once', label: 'Scheduling a job', risk: 'write',
   description: 'Do something once, later, by yourself: "at 6 pm summarise my notes", "remind me tomorrow at 9 to call Ana", "in 2 hours check the price". Lotus runs it at that time (or as soon as it is open again). For repeating jobs use routine.add.',
   parameters: { type: 'object', properties: {
-    name: { type: 'string', description: 'Short name, e.g. "Call Ana" or "Evening summary".' },
+    name: { type: 'string', description: 'Short name in the language the user wrote in, e.g. "Call Ana" or "Ligar à Ana".' },
     instructions: { type: 'string', description: 'What Lotus should do then, written as a request to Lotus. For a reminder: "Remind the user to …".' },
     when: { type: 'string', description: 'When, in local time, as the user said it: "6 pm", "tomorrow at 9", "friday 10am", "in 30 minutes", "2026-12-01 14:30".' },
     result: { type: 'string', description: '"card" (default: put the result on the board for the user to see), "keep" (only in the routine\'s history) or "task" (add a task Lotus works through).', enum: ['card', 'keep', 'task'] },

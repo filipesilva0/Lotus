@@ -120,6 +120,17 @@ export function settingsFor(p: ImageProfile) {
   };
 }
 
+/**
+ * 0.38 (critique #8): video models (Wan, LTX, Hunyuan Video, CogVideo, Mochi…) share the
+ * diffusion_models folder with image models but can't make a picture, so they stay out of the image
+ * menus. The Video page uses them.
+ */
+export function isVideoModelFile(fileName: string | undefined): boolean {
+  if (!fileName) return false;
+  const n = fileName.toLowerCase();
+  return /\bwan[_.-]?2|wan2[._]|\bwan[_-]?(t2v|i2v|vace|fun)|ltx[_-]?video|\bltxv|hunyuan[_-]?video|cogvideo|mochi|skyreels|\b(t2v|i2v|ti2v)\b|[_-](t2v|i2v|ti2v)[_-]/.test(n);
+}
+
 /** A first guess at a model's family from its file name (the user can change it in the editor). */
 export function guessFamily(fileName: string, folder?: ImageFolder): ImageFamily {
   const n = fileName.toLowerCase();

@@ -34,7 +34,7 @@ import { documentPages } from './tools/docs';
 import { pickRecall, standingInstructions } from '../../src/memory/layers';
 import { findPersonality, personalityBlock } from '../../src/chat/personalities';
 import { docKind } from '../../src/lib/docParse';
-import { LANGUAGE_RULE } from '../../src/chat/language';
+import { LANGUAGE_RULE, replyNotes } from '../../src/chat/language';
 import type { MemoryItem, Personality } from '../../src/types/lotus';
 import { privacyOn } from './privacy';
 import type { BoardService } from './scheduler';
@@ -373,6 +373,8 @@ export class PhoneService {
           const fileText = files.map((f) => f.text !== undefined ? `\n\n[File “${f.name}”${who.owner ? `, saved at ${f.path}` : ''}]\n${f.text}` : `\n\n[File “${f.name}”${who.owner && f.path ? `, saved at ${f.path}` : ''}: ${f.problem ?? 'I can’t read this kind of file.'}]`).join('');
           let images = extra.images ?? [];
           const notes = [...(extra.notes ?? [])];
+          // 0.38: European vs Brazilian Portuguese, and "just the number".
+          notes.push(...replyNotes(text, Intl.DateTimeFormat().resolvedOptions().locale));
           if (images.length && this.o.sees?.(model) === false) {
             notes.push(`They sent ${images.length === 1 ? 'a picture' : `${images.length} pictures`}, but the model you run on (${model}) can't see pictures. Say so${who.owner ? ', and that they can pick a model that sees pictures with /model' : ''}.`);
             images = [];

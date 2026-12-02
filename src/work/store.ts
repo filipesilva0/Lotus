@@ -12,6 +12,8 @@ import { uid } from '../lib/persist';
 import type { LotusSettings } from '../types/lotus';
 import { speak, voicePrefs } from '../voice/voice';
 import { thinkLevelOf, type ThinkLevel } from '../chat/thinkLevel';
+import { replyNotes } from '../chat/language';
+import { NOTES_CLOSE, NOTES_OPEN } from '../chat/promptCache';
 
 export const WORK_KEY = 'lotus.work.v1';
 
@@ -26,6 +28,8 @@ export interface WorkMsg {
   files?: { name: string; kind: 'image' | 'text' }[];
   /** Text of attached text/code files, sent to the model with this message (kept for later turns). */
   attached?: string;
+  /** 0.38: what the person sees as their message when a form (Video page) wrote longer instructions for the model. */
+  shown?: string;
   /** 0.11.0: the model's reasoning before and between steps, how long it took, and its speed. */
   thinking?: string;
   thinkingMs?: number;
@@ -178,7 +182,7 @@ export function useWork(settings: LotusSettings) {
    * Sends a request. `from` (0.11.0, Edit and Try Again): the id of an earlier request to replace;
    * it and everything after it are dropped first, and its attached files are kept.
    */
-  const send = useCallback(async (text: string, workId = activeId, files: WorkAttachment[] = [], from?: string): Promise<string> => {
+  const send = useCallback(async (text: string, workId = activeId, files: WorkAttachment[] = [], from?: string, shown?: string): Promise<string> => {
     // 0.21: plugin slash commands (/logo …) work here too, and plugin skills that fit the request are added.
     const t = expandPluginSlash(text.trim()) || (files.length ? 'Look at the attached files.' : '');
     const item0 = ref.current.find((w) => w.id === workId);
@@ -192,13 +196,19 @@ export function useWork(settings: LotusSettings) {
     const images = files.filter((f) => f.kind === 'image').map((f) => f.data);
     const keptFiles = files.length ? files.map((f) => ({ name: f.name, kind: f.kind })) : old?.files;
     const user: WorkMsg = { id: uid('wm'), role: 'user', content: t, ts: Date.now(),
-      ...(keptFiles?.length ? { files: keptFiles } : {}), ...(attached ? { attached } : {}) };
+      ...(keptFiles?.length ? { files: keptFiles } : {}), ...(attached ? { attached } : {}), ...(shown?.trim() ? { shown: shown.trim() } : {}) };
     const reply: WorkMsg = { id: uid('wm'), role: 'assistant', content: '', steps: [], pending: true, ts: Date.now() };
-    patch(workId, (w) => ({ ...w, ts: Date.now(), title: w.messages.length && cut !== 0 ? w.title : t.slice(0, 48), messages: [...(cut >= 0 ? w.messages.slice(0, cut) : w.messages), user, reply] }));
+    patch(workId, (w) => ({ ...w, ts: Date.now(), title: w.messages.length && cut !== 0 ? w.title : (user.shown ?? t).split('\n')[0].slice(0, 48), messages: [...(cut >= 0 ? w.messages.slice(0, cut) : w.messages), user, reply] }));
     let thinkStart = 0;
     // A stopped or cut-off reply says what it had done, so "keep going" has something to continue.
     const history = [...item.messages, user].map((m) => ({ m, text: historyContent(m) })).filter((x) => x.text.trim()).slice(-16)
       .map(({ m, text }) => ({ role: m.role, content: m.attached ? `${text}\n\n${m.attached}` : text, ...(m === user && images.length ? { images } : {}) }));
+    // 0.38: European vs Brazilian Portuguese, and "just the number", ride with the newest message.
+    const said = replyNotes(t, typeof navigator !== 'undefined' ? navigator.language : '');
+    if (said.length && history.length) {
+      const k = history.length - 1;
+      history[k] = { ...history[k], content: `${NOTES_OPEN}\n${said.join('\n\n')}${NOTES_CLOSE}${history[k].content}` };
+    }
     const ctrl = new AbortController();
     const activity = `work-${workId}`;
     reportActivity({ id: activity, kind: 'build', label: 'Working' });
