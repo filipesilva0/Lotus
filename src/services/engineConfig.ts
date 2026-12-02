@@ -1,5 +1,6 @@
 import { kv } from '../lib/store';
 import type { EngineId } from './engineIds';
+import { builtinKeyFor } from './engineKeys';
 export type { EngineId };
 
 export const DEFAULT_URLS: Record<EngineId, string> = {
@@ -93,6 +94,9 @@ export function engineForUrl(url: string): EngineId | null {
  * anything else as a Bearer token. Keys only ever go to the engine they were entered for.
  */
 export function authHeaderFor(url: string): string | null {
+  // 0.39: Lotus's own chat engine wants the key the core gave with its address.
+  const own = builtinKeyFor(url);
+  if (own) return `Bearer ${own}`;
   const id = engineForUrl(url);
   return id ? authHeaderFromToken(engineToken(id)) : null;
 }

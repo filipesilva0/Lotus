@@ -494,7 +494,7 @@ export const WorkWorkspace: React.FC<Props> = ({ work, settings, onSettings, mod
   };
 
   const row = (w: WorkItem) => (
-    <div key={w.id} role="button" tabIndex={0} onClick={() => work.setActiveId(w.id)} aria-keyshortcuts="Delete"
+    <div key={w.id} role="button" tabIndex={0} onClick={() => work.setActiveId(w.id)} aria-keyshortcuts="Delete" aria-label={w.title || 'New work'} aria-current={w.id === work.activeId ? 'true' : undefined}
       onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter') work.setActiveId(w.id); else if (e.key === 'Delete') { e.preventDefault(); deleteWork(w.id); } }}
       className={cx('group relative flex items-center gap-2 px-2.5 h-9 rounded-[8px] cursor-default',
         w.id === work.activeId ? 'bg-[var(--pressed)] font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]')}>

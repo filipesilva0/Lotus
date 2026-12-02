@@ -59,7 +59,10 @@ export function mediaUploadName(raw: string): string | null {
   return n && (VIDEO_EXT.has(ext) || PICTURE_EXT.has(ext) || AUDIO_EXT.has(ext)) ? n : null;
 }
 
-export const VERSION = '0.3.1';
+// 0.39 (critique #14): the core said "0.3.1" inside a 0.35.2 app, which confused support logs. A release
+// build bakes in the app's own version (scripts/build.ts, from the release's VERSION); a dev run says "dev".
+declare const LOTUSD_APP_VERSION: string | undefined;
+export const VERSION: string = typeof LOTUSD_APP_VERSION === 'string' && LOTUSD_APP_VERSION ? LOTUSD_APP_VERSION : 'dev';
 
 export interface CoreOptions {
   db: Db;

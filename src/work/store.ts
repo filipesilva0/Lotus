@@ -211,7 +211,11 @@ export function useWork(settings: LotusSettings) {
     }
     const ctrl = new AbortController();
     const activity = `work-${workId}`;
-    reportActivity({ id: activity, kind: 'build', label: 'Working' });
+    // 0.39 (critique #14): the island said "Working" for a whole 3-minute film. It now says what is
+    // happening and how far along ("Filming clip 1 of 3 · step 12 of 30 · about 2 min left").
+    let lastLabel = '';
+    const say = (label: string) => { if (label !== lastLabel) { lastLabel = label; reportActivity({ id: activity, kind: 'build', label }); } };
+    say('Starting');
     let runId = '';
     try {
       setRunning((r) => ({ ...r, [workId]: { runId: '', ctrl } }));
@@ -230,8 +234,11 @@ export function useWork(settings: LotusSettings) {
           setRunning((r) => (r[workId] ? { ...r, [workId]: { ...r[workId], runId } } : r));
           patchMsg(workId, reply.id, (m) => ({ ...m, runId: rid }));
         }
-        if (e.kind === 'token') patchMsg(workId, reply.id, (m) => ({ ...m, content: m.content + e.text, ...(thinkStart && m.thinkingMs === undefined ? { thinkingMs: Date.now() - thinkStart } : {}) }));
-        else if (e.kind === 'thinking') {
+        if (e.kind === 'token') {
+          say('Writing the answer');
+          patchMsg(workId, reply.id, (m) => ({ ...m, content: m.content + e.text, ...(thinkStart && m.thinkingMs === undefined ? { thinkingMs: Date.now() - thinkStart } : {}) }));
+        } else if (e.kind === 'thinking') {
+          say('Thinking');
           if (!thinkStart) thinkStart = Date.now();
           // Thinking again after a step (a later turn): keep the first duration, add the text.
           patchMsg(workId, reply.id, (m) => ({ ...m, thinking: (m.thinking ?? '') + e.text }));
@@ -253,10 +260,10 @@ export function useWork(settings: LotusSettings) {
             return { ...m, steps: i < 0 ? [...list, e.step] : list.map((x, k) => (k === i ? e.step : x)) };
           });
           if (e.step.status === 'done' && e.step.tool === 'artifact.write') void refreshArtifacts(workId);
-          reportActivity({ id: activity, kind: 'build', label: e.step.status === 'waiting' ? 'Needs you' : e.step.label });
+          say(e.step.status === 'waiting' ? 'Needs you' : workActivityLabel(e.step));
         } else if (e.kind === 'ask') {
           setAsks((a) => [...a, { workId, runId: rid ?? runId, askId: e.askId, question: e.question, options: e.options }]);
-          reportActivity({ id: activity, kind: 'build', label: 'Asking you' });
+          say('Asking you');
         } else if (e.kind === 'answered') setAsks((a) => a.filter((x) => x.askId !== e.askId || x.runId !== (rid ?? runId)));
       }, ctrl.signal);
       patchMsg(workId, reply.id, (m) => ({ ...m, content: done.content || m.content, unverified: done.unverified.length ? done.unverified : undefined,
@@ -303,3 +310,11 @@ export function useWork(settings: LotusSettings) {
 }
 
 export type Work = ReturnType<typeof useWork>;
+
+/** What the island says for a Work step: the step, plus how far along it is while it runs. */
+export function workActivityLabel(step: Pick<AgentStep, 'label' | 'detail' | 'status'>): string {
+  const d = step.detail?.trim();
+  if (step.status !== 'running' || !d) return step.label;
+  // Progress that already names the step ("Filming clip 1 of 3 · …") stands alone.
+  return d.toLowerCase().startsWith(step.label.toLowerCase().split(' ')[0]) ? d : `${step.label} · ${d}`;
+}

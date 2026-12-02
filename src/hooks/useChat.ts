@@ -768,7 +768,8 @@ export function useChat(settings: LotusSettings) {
   // ── Threads, folders, context ────────────────────────────────────────────
   const newChat = useCallback((extra: Partial<ChatSession> = {}) => {
     const d = setRef.current.defaultPersonality;
-    const s = newSession(setRef.current.selectedModel, { ...(d ? { personalityId: d } : {}), ...extra });
+    // 0.39 (critique #14): Web was still on in the next new chat. A new chat starts with Web off, whatever came before.
+    const s = newSession(setRef.current.selectedModel, { ...(d ? { personalityId: d } : {}), webSearch: false, ...extra });
     mutate((p) => [s, ...p]); setActiveId(s.id); return s;
   }, [mutate]);
 

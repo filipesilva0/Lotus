@@ -8,6 +8,7 @@ import { kv } from './store';
 import { hasLiveSettings, liveSettings } from './liveSettings';
 import type { ImageFolder, ImageProfile } from '../models/imageProfiles';
 import type { ModelKind } from '../models/library';
+import { rememberEngineKey } from '../services/engineKeys';
 
 export type BuiltinId = 'llama' | 'sd' | 'sherpa' | 'ffmpeg';
 export interface Machine { os: 'windows' | 'macos' | 'linux'; arch: 'x64' | 'arm64'; gpu: 'nvidia' | 'amd' | 'intel' | 'apple' | 'none'; gpuName: string; vramGb: number; unified: boolean; ramGb: number }
@@ -88,7 +89,8 @@ function autoContext(): boolean {
   try { return (hasLiveSettings() ? liveSettings().autoScale : JSON.parse(kv.getItem('lotus.settings.v1') || '{}').autoScale) !== false; } catch { return true; }
 }
 /** Starts (or reuses) the built-in chat engine. `ctx` only counts when auto-scaling is off. */
-export const ensureChat = (model: string, ctx?: number) => rpc<{ url: string }>('chat_ensure', autoContext() ? { model, auto: true } : { model, ctx }).then((r) => r.url);
+export const ensureChat = (model: string, ctx?: number) => rpc<{ url: string; key?: string }>('chat_ensure', autoContext() ? { model, auto: true } : { model, ctx })
+  .then((r) => { rememberEngineKey(r.url, r.key); return r.url; });
 /** The context Auto would give this model right now, and why. */
 export const chatFit = (model: string) => rpc<ChatFit>('chat_fit', { model });
 export const stopChat = () => rpc('chat_stop');

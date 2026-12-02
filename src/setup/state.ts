@@ -17,6 +17,12 @@ export interface SetupState {
   /** Session 17: Lotus's own engines (true) or Ollama / ComfyUI / Voicebox (false). */
   own?: boolean;
   at?: number;
+  /** 0.39: the language picked on the welcome screen (BCP 47, e.g. 'pt-PT'). */
+  language?: string;
+  /** 0.39: the island switched on (or left off) on the last screen. */
+  island?: boolean;
+  /** 0.39: the voice picked (Lotus's own engines), used as the reading voice. */
+  voice?: string;
 }
 
 export function loadSetup(): SetupState {

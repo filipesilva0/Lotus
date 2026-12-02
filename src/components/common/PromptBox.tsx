@@ -59,7 +59,7 @@ const focusRing = 'focus:outline-none focus-visible:outline-[3px] focus-visible:
 
 /** Labelled on/off control inside the box (Think, Web, Research, Plan first…). */
 export const ModeButton: React.FC<{ on: boolean; onClick: () => void; icon: React.ReactNode; label: string; title: string; disabled?: boolean }> = ({ on, onClick, icon, label, title, disabled }) => (
-  <button type="button" aria-pressed={on} onClick={onClick} data-tip={title} data-tip-wrap="" aria-description={title} disabled={disabled}
+  <button type="button" aria-pressed={on} aria-label={label} onClick={onClick} data-tip={title} data-tip-wrap="" aria-description={title} disabled={disabled}
     className={cx('tip h-8 inline-flex items-center gap-1.5 px-2.5 rounded-full text-[13px] transition-colors duration-100 disabled:opacity-40', focusRing,
       on ? 'is-selected font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]')}>
     {icon}<span>{label}</span>
@@ -77,7 +77,7 @@ export const RoundIcon: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> &
 
 /** Text action in the tray (Choose folder, Library, Styles…). */
 export const TrayButton: React.FC<{ onClick: () => void; icon: React.ReactNode; label: string; title: string; disabled?: boolean }> = ({ onClick, icon, label, title, disabled }) => (
-  <button type="button" onClick={onClick} data-tip={title} data-tip-wrap="" aria-description={title} disabled={disabled}
+  <button type="button" aria-label={label} onClick={onClick} data-tip={title} data-tip-wrap="" aria-description={title} disabled={disabled}
     className={cx('tip h-7 inline-flex items-center gap-1.5 px-2 rounded-[8px] text-[13px] text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)] disabled:opacity-40', focusRing)}>
     {icon}<span>{label}</span>
   </button>

@@ -10,6 +10,7 @@ import { cloudKey } from '../services/cloud';
 import { ensureChat } from '../lib/builtins';
 import { rpc } from '../lib/core';
 import { answerCtx, howItRuns, pairCandidate, runPlan, thinkFor, type CompareAnswer, type CompareTarget } from './compare';
+import { rememberEngineKey } from '../services/engineKeys';
 
 const trim = (u: string) => u.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
 
@@ -61,7 +62,8 @@ export async function runAnswers(targets: CompareTarget[], turnsFor: (t: Compare
   if (cand) {
     hooks.patch(cand[0], { status: 'loading', note: 'Checking whether two models fit on your graphics card' });
     try {
-      const r = await rpc<{ urls: [string, string] | null }>('chat_pair', { a: targets[cand[0]].model, b: targets[cand[1]].model, ctx: numCtx });
+      const r = await rpc<{ urls: [string, string] | null; key?: string }>('chat_pair', { a: targets[cand[0]].model, b: targets[cand[1]].model, ctx: numCtx });
+      for (const u of r.urls ?? []) rememberEngineKey(u, r.key);
       if (r.urls) { pair = cand; urls.set(cand[0], r.urls[0]); urls.set(cand[1], r.urls[1]); }
     } catch { /* runs one after another */ }
     hooks.patch(cand[0], { note: undefined });
