@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import { Credibility, Phase, RepoId } from '../../research/types';
+import { Credibility, Phase, RepoId, Stance, StudyType } from '../../research/types';
 import { REPO_INFO } from '../../research/repos';
+import { STANCE_LABEL, STUDY_HINT, STUDY_LABEL } from '../../research/evidence';
 import { cx } from '../common/ui';
 
 const CRED: Record<Credibility, { label: string; cls: string; tip: string }> = {
@@ -13,6 +14,29 @@ const CRED: Record<Credibility, { label: string; cls: string; tip: string }> = {
 
 export const CredBadge: React.FC<{ c: Credibility }> = ({ c }) => (
   <span title={CRED[c].tip} className={cx('inline-flex items-center h-[18px] px-1.5 rounded-[6px] text-xs font-semibold', CRED[c].cls)}>{CRED[c].label}</span>
+);
+
+// 0.37: the kind of study, coloured by how strong that kind of evidence is.
+const STUDY_CLS: Record<StudyType, string> = {
+  'meta-analysis': 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  'systematic-review': 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  rct: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
+  observational: 'bg-black/5 dark:bg-white/10 text-[var(--color-text-main)]',
+  review: 'bg-black/5 dark:bg-white/10 text-[var(--color-text-main)]',
+  other: 'bg-black/5 dark:bg-white/10 text-[var(--color-text-muted)]',
+  'case-report': 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  animal: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  lab: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+};
+export const StudyBadge: React.FC<{ t: StudyType }> = ({ t }) => (
+  <span title={STUDY_HINT[t]} className={cx('inline-flex items-center h-[18px] px-1.5 rounded-[6px] text-xs font-semibold', STUDY_CLS[t])}>{STUDY_LABEL[t]}<span className="sr-only">: {STUDY_HINT[t]}</span></span>
+);
+
+export const STANCE_COLOR: Record<Stance, string> = { yes: 'var(--c-green)', possibly: 'color-mix(in srgb, var(--c-green) 50%, var(--c-orange))', mixed: 'var(--c-orange)', no: 'var(--c-red)' };
+export const StanceBadge: React.FC<{ s: Stance }> = ({ s }) => (
+  <span className="inline-flex items-center gap-1 h-[18px] px-1.5 rounded-[6px] text-xs font-semibold bg-black/5 dark:bg-white/10 text-[var(--color-text-main)]" title="How this paper answers the question">
+    <span className="w-2 h-2 rounded-full" style={{ background: STANCE_COLOR[s] }} aria-hidden="true" />{STANCE_LABEL[s]}<span className="sr-only"> (its answer to the question)</span>
+  </span>
 );
 
 export const RepoTag: React.FC<{ repo: RepoId }> = ({ repo }) => (

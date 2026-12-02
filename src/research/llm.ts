@@ -2,7 +2,8 @@
 
 import { ChatTurn } from '../services/ollamaService';
 import { llm } from '../services/llm';
-import { Clarification, Persona, SubTopic, Source } from './types';
+import { Clarification, Persona, SubTopic, Source, Stance } from './types';
+import { numberInText, STUDY_LABEL } from './evidence';
 
 export interface LlmCtx {
   model: string;
@@ -97,34 +98,76 @@ export async function proposeQueries(ctx: LlmCtx, a: { topic: SubTopic; question
   return out ?? { queries: [a.iteration === 1 ? `${a.topic.title} ${a.question}`.slice(0, 80) : a.topic.title], done: false };
 }
 
+export interface Extracted { finding: string; relevance: number; stance?: Stance; sampleSize?: number; population?: string; caveat?: string }
+
+const STANCE_OK = new Set(['yes', 'possibly', 'mixed', 'no']);
+const ANSWER_RULE = 'For "answer", say how this paper answers the research question: "yes", "possibly" (leans yes, weak or partial), "mixed" (some yes, some no), "no", or "n/a" when it doesn\'t answer it.';
+
+/** One extracted item, checked: numbers must be written in the text the model read. */
+function checked(it: any, text: string, yesNo: boolean): Extracted {
+  const n = Math.round(Number(String(it.people ?? '').replace(/[,\s]/g, '')));
+  const answer = String(it.answer ?? '').toLowerCase().trim();
+  return {
+    finding: String(it.finding ?? '').trim(),
+    relevance: Math.max(1, Math.min(5, Math.round(Number(it.relevance) || 3))),
+    stance: yesNo && STANCE_OK.has(answer) ? (answer as Stance) : undefined,
+    sampleSize: n >= 2 && numberInText(n, text) ? n : undefined,
+    population: it.who ? String(it.who).trim().slice(0, 60) || undefined : undefined,
+    caveat: it.caveat ? String(it.caveat).trim().slice(0, 120) || undefined : undefined,
+  };
+}
+
 /** Reads a few abstracts at a time and extracts the finding that matters for the sub-topic. */
-export async function extractFindings(ctx: LlmCtx, topic: SubTopic, batch: Source[]): Promise<Record<string, { finding: string; relevance: number }>> {
-  const list = batch.map((s, i) => `[${i + 1}] ${s.title} (${s.year ?? 'n.d.'})\n${s.abstract.slice(0, 1200)}`).join('\n\n');
+export async function extractFindings(ctx: LlmCtx, topic: SubTopic, batch: Source[], q: { question: string; yesNo: boolean } = { question: '', yesNo: false }): Promise<Record<string, Extracted>> {
+  const list = batch.map((s, i) => `[${i + 1}] ${s.title} (${s.year ?? 'n.d.'}${s.studyType && s.studyType !== 'other' ? `, ${STUDY_LABEL[s.studyType].toLowerCase()}` : ''})\n${s.abstract.slice(0, 1400)}`).join('\n\n');
   const out = await askJson(ctx,
-    'You read paper abstracts for a literature review. For each numbered abstract give ONE finding in under 45 words using only what the abstract states, and rate its relevance to the sub-topic from 1 (off topic) to 5 (directly answers it). Never add facts that are not in the abstract.',
-    `Sub-topic: ${topic.title} - ${topic.objective}\nSub-questions: ${topic.questions.join(' | ')}\n\n${list}\n\nJSON shape: {"items":[{"n":1,"finding":"...","relevance":4}]}`,
+    'You read paper abstracts for a literature review. For each numbered abstract give ONE finding in under 45 words using only what the abstract states (keep its numbers: effect sizes, percentages, risk ratios), and rate its relevance to the sub-topic from 1 (off topic) to 5 (directly answers it). '
+    + '"who": who or what was studied in under 8 words ("adults over 60 with insomnia", "mice", "image classifiers"). "people": how many people or samples, only if the abstract writes the number, else null. "caveat": one weakness a careful reader should know (small sample, no control group, short follow-up, industry funded), or null. '
+    + (q.yesNo ? ANSWER_RULE : '') + ' Never add facts that are not in the abstract.',
+    `${q.question ? `Research question: ${q.question}\n` : ''}Sub-topic: ${topic.title} - ${topic.objective}\nSub-questions: ${topic.questions.join(' | ')}\n\n${list}\n\nJSON shape: {"items":[{"n":1,"finding":"...","relevance":4,"who":"...","people":120,"caveat":null${q.yesNo ? ',"answer":"yes"' : ''}}]}`,
     (j) => (Array.isArray(j?.items) ? j.items : null));
-  const map: Record<string, { finding: string; relevance: number }> = {};
+  const map: Record<string, Extracted> = {};
   (out ?? []).forEach((it: any) => {
     const s = batch[Number(it.n) - 1];
-    if (s) map[s.id] = { finding: String(it.finding ?? '').trim(), relevance: Math.max(1, Math.min(5, Math.round(Number(it.relevance) || 3))) };
+    if (s) map[s.id] = checked(it, s.abstract, q.yesNo);
   });
   return map;
 }
 
-export function buildSynthesisPrompt(p: { question: string; clarifications: Clarification[]; plan: SubTopic[]; personas: Persona[]; refs: Source[]; sourcesByTopic: Record<string, number[]> }): ChatTurn[] {
+/** 0.37: reads one paper's results, discussion and conclusions (the full text) and replaces its finding. */
+export async function readPaper(ctx: LlmCtx, topic: SubTopic, s: Source, text: string, q: { question: string; yesNo: boolean }): Promise<Extracted | null> {
+  const out = await askJson(ctx,
+    'You read the key sections of one scientific paper for a literature review. Give its main finding for the sub-topic in under 60 words, with the numbers the paper reports (effect sizes, confidence intervals, percentages, accuracy). Rate relevance from 1 to 5. '
+    + '"who": who or what was studied in under 8 words. "people": how many people or samples were studied, only if the text writes the number, else null. "caveat": the most important limitation, preferring one the authors admit, or null. '
+    + (q.yesNo ? ANSWER_RULE : '') + ' Use only the text given.',
+    `${q.question ? `Research question: ${q.question}\n` : ''}Sub-topic: ${topic.title} - ${topic.objective}\n\nPaper: ${s.title} (${s.year ?? 'n.d.'})\nAbstract: ${s.abstract.slice(0, 1200)}\n\n${text}\n\nJSON shape: {"finding":"...","relevance":4,"who":"...","people":120,"caveat":"..."${q.yesNo ? ',"answer":"yes"' : ''}}`,
+    (j) => (j && typeof j.finding === 'string' && j.finding.trim() ? j : null));
+  return out ? checked(out, `${s.abstract}\n${text}`, q.yesNo) : null;
+}
+
+const facts = (s: Source) => [
+  s.studyType && s.studyType !== 'other' ? STUDY_LABEL[s.studyType].toLowerCase() : '',
+  s.sampleSize ? `n=${s.sampleSize}` : '', s.studies ? `${s.studies} studies pooled` : '',
+  s.citations ? `cited ${s.citations}x` : '', s.credibility === 'preprint' ? 'preprint, not peer reviewed' : '',
+  s.fullText === 'read' ? 'full text read' : '', s.stance ? `answer: ${s.stance}` : '',
+].filter(Boolean).join('; ');
+
+export function buildSynthesisPrompt(p: { question: string; clarifications: Clarification[]; plan: SubTopic[]; personas: Persona[]; refs: Source[]; sourcesByTopic: Record<string, number[]>; verdict?: string }): ChatTurn[] {
   const scoped = p.clarifications.filter((c) => c.answer.trim()).map((c) => `- ${c.question} ${c.answer}`).join('\n');
-  const notes = p.plan.map((t) => `### ${t.title}\nObjective: ${t.objective}\n${(p.sourcesByTopic[t.id] ?? []).map((n) => `[${n}] ${p.refs[n - 1].title} (${p.refs[n - 1].year ?? 'n.d.'}): ${p.refs[n - 1].finding || p.refs[n - 1].abstract.slice(0, 220)}`).join('\n') || '(no sources found)'}`).join('\n\n');
+  const line = (n: number) => { const r = p.refs[n - 1]; const f = facts(r); return `[${n}] ${r.title} (${r.year ?? 'n.d.'}${f ? `; ${f}` : ''}): ${r.finding || r.abstract.slice(0, 220)}${r.caveat ? ` Caveat: ${r.caveat}` : ''}`; };
+  const notes = p.plan.map((t) => `### ${t.title}\nObjective: ${t.objective}\n${(p.sourcesByTopic[t.id] ?? []).map(line).join('\n') || '(no sources found)'}`).join('\n\n');
   return [
-    { role: 'system', content: 'You write a careful literature-review report in Markdown. Use ONLY the numbered evidence provided. Cite with bracketed numbers like [3] right after each claim. If the evidence is thin or conflicting, say so plainly. Never invent sources, numbers or quotes. Do not write a reference list; it is added automatically.' },
+    { role: 'system', content: 'You write a careful literature-review report in Markdown. Use ONLY the numbered evidence provided. Cite with bracketed numbers like [3] right after each claim. '
+      + 'Weigh the evidence like a scientist: meta-analyses and systematic reviews count most, then randomised trials, then observational studies; animal, lab and single-case studies are early clues, not proof for people; say so when a claim rests on them. Prefer larger and more cited studies, and name the kind of study when it matters ("a meta-analysis of 23 trials found..."). '
+      + 'If the evidence is thin or conflicting, say so plainly. Never invent sources, numbers or quotes. Do not write a reference list or an evidence table; both are added automatically.' },
     { role: 'user', content:
 `Research question: ${p.question}
-${scoped ? `Scope:\n${scoped}\n` : ''}
+${scoped ? `Scope:\n${scoped}\n` : ''}${p.verdict ? `What the papers say when weighed by study strength (computed by Lotus): ${p.verdict}\n` : ''}
 Expert panel to channel in a final "Critical review" section: ${p.personas.map((x) => `${x.name} (${x.focus})`).join('; ')}
 
 Evidence by sub-topic:
 ${notes}
 
-Write: a title (#), an Executive summary, one section per sub-topic, a Critical review (one short paragraph per expert), Limitations, and Open questions.` },
+Write: a title (#), an Executive summary that opens with a direct answer to the research question in one or two sentences, one section per sub-topic, a Critical review (one short paragraph per expert), Limitations, and Open questions.` },
   ];
 }

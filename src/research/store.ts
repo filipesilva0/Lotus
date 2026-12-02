@@ -12,16 +12,20 @@ const KEY = 'lotus.research.v1';
 const LIMITS_KEY = 'lotus.research.limits.v1';
 
 const loadLimits = (): ResearchLimits => {
-  try { return { ...DEFAULT_LIMITS, ...JSON.parse(kv.getItem(LIMITS_KEY) || '{}') }; } catch { return DEFAULT_LIMITS; }
+  try { const l = JSON.parse(kv.getItem(LIMITS_KEY) || '{}'); return { ...DEFAULT_LIMITS, ...l, repos: { ...DEFAULT_LIMITS.repos, ...l.repos } }; } catch { return DEFAULT_LIMITS; }
 };
 
 function loadProjects(): Project[] {
   try {
     const list: Project[] = JSON.parse(kv.getItem(KEY) || '[]');
     // A run cannot survive closing the app; keep what it collected and say so.
-    return list.map((p) => (p.phase === 'running' || p.phase === 'synthesizing'
-      ? { ...p, phase: 'stopped' as Phase, paused: false, error: 'Lotus was closed during this run. Partial results are kept; you can write the report from them.' }
-      : p));
+    return list.map((p0) => {
+      // 0.37: projects from before Semantic Scholar, Europe PMC and full-text reading get the new settings.
+      const p = { ...p0, limits: { ...DEFAULT_LIMITS, ...p0.limits, repos: { ...DEFAULT_LIMITS.repos, ...p0.limits?.repos } } };
+      return p.phase === 'running' || p.phase === 'synthesizing'
+        ? { ...p, phase: 'stopped' as Phase, paused: false, error: 'Lotus was closed during this run. Partial results are kept; you can write the report from them.' }
+        : p;
+    });
   } catch { return []; }
 }
 

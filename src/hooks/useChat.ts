@@ -6,6 +6,7 @@ import { ChatTurn, fileToBase64 } from '../services/ollamaService';
 import { llm } from '../services/llm';
 import { searchRepo } from '../research/repos';
 import { RepoId } from '../research/types';
+import { STUDY_LABEL, weightOf } from '../research/evidence';
 import { reportActivity } from '../lib/bus';
 import { uid, usePersisted } from '../lib/persist';
 import { addBranch, switchBranch } from '../chat/branching';
@@ -182,7 +183,8 @@ export function useChat(settings: LotusSettings) {
 
       // 1a. Optional academic source search (keywords go to the repositories).
       if (o.search && o.query) {
-        const repos: RepoId[] = ['openalex', 'arxiv', 'pubmed'];
+        // 0.37: Semantic Scholar and Europe PMC bring citation counts and study types; the strongest papers go first.
+        const repos: RepoId[] = ['semanticscholar', 'europepmc', 'openalex', 'arxiv'];
         const ids = repos.map((r) => tool(`Searching ${r}`, o.query));
         const results = await Promise.all(repos.map(async (r, i) => {
           const res = await searchRepo(r, o.query!, { limit: 3, signal: ctrl.signal });
@@ -190,12 +192,13 @@ export function useChat(settings: LotusSettings) {
           return res.sources;
         }));
         const seen = new Set<string>();
-        results.flat().forEach((src) => {
-          const key = src.title.toLowerCase();
+        results.flat().filter((src) => src.abstract.length > 60).sort((a, b) => weightOf(b) - weightOf(a)).forEach((src) => {
+          const key = src.doi?.toLowerCase() || src.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
           if (seen.has(key) || sources.length >= 6) return;
           seen.add(key);
           sources.push({ n: sources.length + 1, title: src.title, url: src.url, repo: src.repo, year: src.year });
-          sourceText += `[${sources.length}] ${src.title}${src.year ? ` (${src.year})` : ''}: ${(src.abstract ?? '').slice(0, 500)}\n`;
+          const facts = [src.year, src.studyType && src.studyType !== 'other' ? STUDY_LABEL[src.studyType].toLowerCase() : '', src.sampleSize ? `n=${src.sampleSize}` : '', src.citations ? `cited ${src.citations}x` : ''].filter(Boolean).join(', ');
+          sourceText += `[${sources.length}] ${src.title}${facts ? ` (${facts})` : ''}: ${(src.abstract ?? '').slice(0, 500)}\n`;
         });
       }
 

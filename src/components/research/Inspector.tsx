@@ -6,7 +6,7 @@ import { REPO_INFO } from '../../research/repos';
 import { openExternal } from '../../lib/open';
 import { Segmented, Slider, Select, Label, Card, Banner, cx } from '../common/ui';
 import { Toggle } from '../common/Toggle';
-import { ChipInput, CredBadge, RepoTag, fmtNum } from './bits';
+import { ChipInput, CredBadge, RepoTag, StudyBadge, StanceBadge, fmtNum } from './bits';
 
 type TabA = 'repos' | 'depth' | 'filters';
 type TabB = 'sources' | 'graph' | 'context';
@@ -53,10 +53,16 @@ export const Repos: React.FC<{ r: ResearchApi; p: Project }> = ({ r, p }) => {
             <p className="text-xs text-[var(--color-text-muted)] leading-snug mt-0.5">{REPO_INFO[id].blurb}</p>
             <p className="text-xs font-mono text-[var(--color-text-muted)] mt-1">{REPO_INFO[id].host}</p>
           </div>
-          <Toggle checked={p.limits.repos[id]} disabled={locked} onChange={(v) => set({ repos: { ...p.limits.repos, [id]: v } })} ariaLabel={`Search ${REPO_INFO[id].name}`} />
+          <Toggle checked={!!p.limits.repos[id]} disabled={locked} onChange={(v) => set({ repos: { ...p.limits.repos, [id]: v } })} ariaLabel={`Search ${REPO_INFO[id].name}`} />
         </Card>
       ))}
-      <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">Agents read titles and abstracts only. Full-text and PDF reading aren't supported yet.</p>
+      <Card className="p-3 flex items-start gap-3">
+        <div className="flex-1 min-w-0">
+          <p className="text-xs font-semibold text-[var(--color-text-main)]">Read whole papers when free</p>
+          <p className="text-xs text-[var(--color-text-muted)] leading-snug mt-0.5">The most relevant papers in PubMed Central and arXiv are read in full (methods, results, discussion), not only their abstracts. Slower, more accurate.</p>
+        </div>
+        <Toggle checked={p.limits.readFullText !== false} disabled={locked} onChange={(v) => set({ readFullText: v })} ariaLabel="Read whole papers when they are free to read" />
+      </Card>
     </div>
   );
 };
@@ -114,7 +120,12 @@ export const LiveSources: React.FC<{ r: ResearchApi; p: Project }> = ({ r, p }) 
               <button onClick={() => void openExternal(s.url)} title="Open in browser" className="text-left text-xs font-semibold text-[var(--color-text-main)] line-clamp-2 hover:text-[var(--color-accent-vibrant)] leading-snug">{s.title}<ExternalLink className="inline w-2.5 h-2.5 ml-1 opacity-50" /></button>
               <div className="flex flex-wrap items-center gap-1.5"><RepoTag repo={s.repo} /><CredBadge c={s.credibility} />{s.year && <span className="text-xs text-[var(--color-text-muted)] tabular-nums">{s.year}</span>}
                 {s.relevance && <span className="text-xs text-[var(--color-text-muted)] tabular-nums" title="Relevance to the sub-topic">{'●'.repeat(s.relevance)}{'○'.repeat(5 - s.relevance)}</span>}</div>
+              <div className="flex flex-wrap items-center gap-1.5">{s.studyType && <StudyBadge t={s.studyType} />}{s.stance && <StanceBadge s={s.stance} />}
+                {s.sampleSize && <span className="text-xs text-[var(--color-text-muted)] tabular-nums" title="People or samples studied">n = {fmtNum(s.sampleSize)}</span>}
+                {!!s.citations && <span className="text-xs text-[var(--color-text-muted)] tabular-nums" title="Times other papers cited it">cited {fmtNum(s.citations)}×</span>}
+                {s.fullText === 'read' && <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300" title="Lotus read the whole paper, not only its abstract">Full text read</span>}</div>
               {s.finding && <p className="text-xs text-[var(--color-text-muted)] leading-snug line-clamp-3">{s.finding}</p>}
+              {s.caveat && <p className="text-xs text-amber-700 dark:text-amber-300 leading-snug line-clamp-2">Caveat: {s.caveat}</p>}
               <p className="text-xs text-[var(--color-text-muted)] font-mono truncate">{s.domain}</p>
             </div>
           </li>

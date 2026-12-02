@@ -9,8 +9,10 @@ import { join } from 'node:path';
 import { openDb } from '../src/db';
 import * as mem from '../src/memory';
 import { parseTidy, pickRecall, planTidy } from '../../src/memory/layers';
-import { parseMemoryOps } from '../../src/memory/learn';
 import type { MemoryItem } from '../../src/types/lotus';
+// learn.ts reaches the chat engine through browser code the core's type check leaves out, so it loads at run time.
+const WIN = { learn: '../../src/memory/learn' };
+const { parseMemoryOps } = (await import(WIN.learn)) as { parseMemoryOps: (raw: unknown, cur: MemoryItem[], chat?: string) => { add: { text: string; tier?: string; work?: boolean }[] } };
 
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => { try { rmSync(d, { recursive: true, force: true }); } catch { /* Windows */ } }));
