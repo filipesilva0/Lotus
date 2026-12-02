@@ -56,6 +56,8 @@ export const ModelLibrary: React.FC<{
 }> = ({ kind, q, settings, ollamaUp, voiceboxUp, pullOllama, pulling }) => {
   const b = useBuiltins();
   const [onlyFits, setOnlyFits] = useState(true);
+  // 0.37: models whose licence forbids work use (FLUX.2 Klein 9B) stay out of the list until asked for.
+  const [personal, setPersonal] = useState(false);
   // 0.28: what the model is good at (catalog tags), and the size picker for any Hugging Face model.
   const [filters, setFilters] = useState<ModelFilter[]>([]);
   const [picker, setPicker] = useState<{ source: string; title?: string; installed?: string[] } | null>(null);
@@ -118,10 +120,11 @@ export const ModelLibrary: React.FC<{
     if (!availableOn(e, engineFor(e.kind, settings))) return false;
     if (needle && !`${e.title} ${e.maker} ${e.tags.join(' ')} ${KIND_LABEL[e.kind]}`.toLowerCase().includes(needle)) return false;
     if (onlyFits && b.machine && fitOf(e, vram, unified, ram) === 'too-big') return false;
+    if (!personal && licenceUse(e.licence) === 'non-commercial') return false;
     if (filters.length && !filters.every((f) => entryMatches(e, f))) return false;
     return true;
   }).map((e, i) => ({ e, i })).sort((a, z) => rankOf(a.e) - rankOf(z.e) || a.i - z.i).map((x) => x.e),
-  [kind, settings.llmBackend, settings.imageEngine, settings.voiceEngine, needle, onlyFits, filters, b.machine]); // eslint-disable-line react-hooks/exhaustive-deps
+  [kind, settings.llmBackend, settings.imageEngine, settings.voiceEngine, needle, onlyFits, personal, filters, b.machine]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const installed = b.models.filter((m) => (kind === 'all' || m.kind === kind) && (!needle || m.title.toLowerCase().includes(needle)));
   const running = b.jobs.filter((j) => j.state === 'running');
@@ -174,6 +177,7 @@ export const ModelLibrary: React.FC<{
           {(kind === 'all' || kind === 'chat') && (Object.keys(MODEL_FILTER_LABEL) as ModelFilter[]).map((f) => (
             <Chip key={f} on={filters.includes(f)} onClick={() => setFilters((l) => (l.includes(f) ? l.filter((x) => x !== f) : [...l, f]))}>{MODEL_FILTER_LABEL[f]}</Chip>
           ))}
+          {(kind === 'all' || kind === 'image') && <Chip on={personal} onClick={() => setPersonal(!personal)}>Include personal-use-only</Chip>}
         </div>
         {!entries.length && <p className="text-[13px] text-[var(--color-text-muted)]">{filters.length ? 'No model in the list matches all of these. Turn one off, or search Hugging Face below.' : onlyFits ? 'Nothing here fits this computer. Turn off "Fits my PC" to see everything.' : 'Nothing matches.'}</p>}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
