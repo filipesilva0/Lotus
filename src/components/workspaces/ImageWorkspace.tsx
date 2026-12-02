@@ -257,7 +257,10 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
             <div className="relative group flex-1 min-h-0 w-full flex items-center justify-center">
               {cur && <img src={cur.url} alt={cur.prompt} draggable={false} onClick={() => { if (!busyHere) setViewing(true); }} style={cur.kind === 'nobg' ? CHECKER : undefined}
                 className={cx('max-w-full max-h-full object-contain rounded-[12px] shadow-[0_0_0_0.5px_var(--sep),var(--shadow-1)]', busyHere ? 'opacity-40 blur-[1px]' : 'cursor-zoom-in')} />}
-              {!cur && <div className="rounded-[12px] bg-[var(--hover)] shadow-[inset_0_0_0_0.5px_var(--sep)]" style={{ aspectRatio: `${dims.width}/${dims.height}`, height: '60%', maxWidth: '100%' }} />}
+              {!cur && !(busyHere && g.step?.preview) && <div className="rounded-[12px] bg-[var(--hover)] shadow-[inset_0_0_0_0.5px_var(--sep)]" style={{ aspectRatio: `${dims.width}/${dims.height}`, height: '60%', maxWidth: '100%' }} />}
+              {/* 0.38: the picture as it forms, like ComfyUI and Forge (Lotus's engine sends a rough preview every few steps). */}
+              {busyHere && g.step?.preview && <img src={g.step.preview} alt="Preview of the picture being made" draggable={false}
+                className="absolute inset-0 m-auto max-w-full max-h-full object-contain rounded-[12px] shadow-[0_0_0_0.5px_var(--sep),var(--shadow-1)]" style={{ aspectRatio: `${dims.width}/${dims.height}`, height: '100%' }} />}
 
               {busyHere && (
                 <div role="status" className="absolute inset-x-6 bottom-6 mx-auto max-w-[420px] p-3.5 rounded-[12px] material-overlay">
@@ -488,7 +491,9 @@ export const ImageWorkspace: React.FC<Props> = ({ g, comfyUp, checkpoints, onOpe
               <Section title="Sampling">
                 {recipeFor(params.checkpoint) && <p className="mb-2 text-[12px] text-[var(--color-text-muted)] leading-snug">This model uses fixed settings ({recipeFor(params.checkpoint)!.steps} steps, guidance {recipeFor(params.checkpoint)!.cfg}). Steps, guidance, sampler and scheduler below apply to other models.</p>}
                 <SliderField label="Guidance scale (CFG)" value={params.cfg} min={1} max={20} step={0.5} onChange={(v) => set({ cfg: v })} format={(v) => v.toFixed(1)} hint="How closely the image follows the prompt. FLUX models usually want 1–4." />
-                <SliderField label="Steps" value={params.steps} min={4} max={80} step={1} onChange={(v) => set({ steps: v })} hint={`More steps add detail but take longer; ${sampleDefaults.steps} suits this model.`} />
+                <SliderField label="Steps" value={params.steps} min={4} max={80} step={1} onChange={(v) => set({ steps: v })} hint={params.steps > 40 && params.steps > sampleDefaults.steps * 1.5
+                  ? `${params.steps} steps is slow and rarely better: most pictures stop improving around ${Math.max(sampleDefaults.steps, 20)}–${Math.max(sampleDefaults.steps, 30)}. ${sampleDefaults.steps} suits this model.`
+                  : `More steps add detail but take longer; ${sampleDefaults.steps} suits this model.`} />
                 {/* Reference strength only matters with a reference image, so it appears once there is one. */}
                 {refs.length > 0 && <SliderField label="Reference strength" value={params.denoise} min={0.1} max={1} step={0.05} onChange={(v) => set({ denoise: v })} format={(v) => `${Math.round(v * 100)}%`} hint="Higher changes more of the reference image." />}
                 {(params.steps !== sampleDefaults.steps || params.cfg !== sampleDefaults.cfg) && (

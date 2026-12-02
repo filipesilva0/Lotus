@@ -66,7 +66,7 @@ import { chromeOs } from './components/common/TitleBar';
 import { kv } from './lib/store';
 import { engineReady, hasImageFile, useBuiltins, useProfiles } from './lib/builtins';
 import { entryById, LIBRARY, preferredChatModel } from './models/library';
-import { missingFor } from './models/imageProfiles';
+import { isVideoModelFile, missingFor } from './models/imageProfiles';
 import { linkComfyModels } from './services/engineControl';
 
 import { DEFAULT_DENY } from './agents/toolDefaults';
@@ -286,7 +286,8 @@ export default function App() {
     return () => { stop = true; clearInterval(t); };
   }, [serverChat, settings.llamacppUrl]);
   const ollamaUp = builtinChat ? (builtins.loaded ? engineReady(builtins, 'llama') && builtinChatModels.length > 0 : null) : serverChat ? serverUp : eng.engines.ollama.up;
-  const readyProfiles = profiles.filter((p) => !missingFor(p, hasImageFile(builtins.imageFiles)).length);
+  // 0.38: a video model set up by mistake as an image model can't make pictures, so it stays out of the menu.
+  const readyProfiles = profiles.filter((p) => !isVideoModelFile(p.files.model) && !missingFor(p, hasImageFile(builtins.imageFiles)).length);
   const comfyUp = builtinImages ? (builtins.loaded ? engineReady(builtins, 'sd') && readyProfiles.length > 0 : null) : eng.engines.comfyui.up;
 
   // Code outside React (agent pool, VRAM monitor, scheduler, learning) reads the current settings from here.

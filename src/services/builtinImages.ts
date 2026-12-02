@@ -30,10 +30,10 @@ const asRef = async (r: Blob | string) => (typeof r === 'string' ? r : { data: a
 
 export type BuiltinBatch = ComfyBatch & { items: { blob: Blob; url: string; file: string }[]; dir?: string };
 
-export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInput, o: { signal: AbortSignal; onStep?: (step: number, total: number) => void; onNote?: (text: string) => void }): Promise<BuiltinBatch> {
+export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInput, o: { signal: AbortSignal; onStep?: (step: number, total: number, preview?: string) => void; onNote?: (text: string) => void }): Promise<BuiltinBatch> {
   const genId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const off = onCoreEvent((e) => {
-    if (e.type === 'builtin-image' && e.genId === genId) o.onStep?.(e.step, e.total);
+    if (e.type === 'builtin-image' && e.genId === genId) o.onStep?.(e.step, e.total, e.preview);
     // 0.31: a guide model is downloaded the first time it is used.
     if (e.type === 'image-tool' && e.genId === genId && e.total) {
       const what = isImageTool(String(e.id)) ? IMAGE_TOOLS[e.id as keyof typeof IMAGE_TOOLS].purpose : 'a helper model';

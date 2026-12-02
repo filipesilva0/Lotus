@@ -17,7 +17,7 @@ export type CoreEvent =
   | { type: 'memory' }
   /** Built-in engines (session 17): download jobs and the chat server; image progress. */
   | { type: 'builtin'; jobs: unknown[]; chat: unknown }
-  | { type: 'builtin-image'; genId: string; step: number; total: number }
+  | { type: 'builtin-image'; genId: string; step: number; total: number; /** 0.38: the picture as it forms (data: URL). */ preview?: string }
   /** 0.30: a helper model (AI upscaler, background remover) downloading the first time it is needed. */
   | { type: 'image-tool'; id: string; genId: string; done: number; total: number }
   /** 0.32: a speaker helper model downloading (who said what). */

@@ -120,7 +120,7 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
   const [label, setLabel] = useState('');
   const [elapsed, setElapsed] = useState(0);
   /** Sampling progress, when the engine reports it (Lotus's own engine does; ComfyUI over HTTP doesn't). */
-  const [step, setStep] = useState<{ step: number; total: number } | null>(null);
+  const [step, setStep] = useState<{ step: number; total: number; preview?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<{ width: number; height: number; checkpoint: string; steps: number; sampler: string } | null>(null);
   const ctrl = useRef<AbortController | null>(null);
@@ -240,7 +240,7 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
   const removeVersion = useCallback((id: string, vid: string) => patch(id, (s) => { const versions = s.versions.filter((v) => v.id !== vid); return { ...s, versions, index: Math.min(s.index, Math.max(0, versions.length - 1)) }; }), [patch]);
 
   /** Runs one ComfyUI job and files the results into the active session as new versions. */
-  const run = useCallback(async (what: GeneratedImage['kind'], title: string, meta: Omit<GeneratedImage, 'id' | 'url' | 'blob' | 'seed' | 'generationTimeSec' | 'timestamp' | 'kind'>, job: (onTick: (ms: number, q: boolean) => void, signal: AbortSignal, onStep: (step: number, total: number) => void, note: (text: string) => void) => Promise<PassResult>) => {
+  const run = useCallback(async (what: GeneratedImage['kind'], title: string, meta: Omit<GeneratedImage, 'id' | 'url' | 'blob' | 'seed' | 'generationTimeSec' | 'timestamp' | 'kind'>, job: (onTick: (ms: number, q: boolean) => void, signal: AbortSignal, onStep: (step: number, total: number, preview?: string) => void, note: (text: string) => void) => Promise<PassResult>) => {
     const sid = activeRef.current;
     const c = new AbortController(); ctrl.current = c;
     setBusy(true); setBusyId(sid); setError(null); setLabel(title); setStep(null);
@@ -248,10 +248,10 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
     reportActivity({ id, kind: 'image', label: 'Image' });
     try {
       const r = await job((ms, q) => reportActivity({ id, kind: 'image', label: q ? 'Queued' : `${Math.floor(ms / 1000)}s` }), c.signal,
-        (step, total) => {
+        (step, total, preview) => {
           // sd-cli also draws bars while it loads the model (hundreds of tensors); only sampling steps count.
           if (total > 200) return;
-          setStep({ step, total }); reportActivity({ id, kind: 'image', label: `${step}/${total}`, progress: step / total }); },
+          setStep((o) => ({ step, total, preview: preview ?? (o && step >= o.step ? o.preview : undefined) })); reportActivity({ id, kind: 'image', label: `${step}/${total}`, progress: step / total }); },
         (text) => { setLabel(text); setStep(null); });
       // Images from the built-in engine are already files in Lotus Studio/Images (`file`), so they are not saved twice.
       const made: GeneratedImage[] = r.items.map((it, k) => ({ ...meta, id: `${id}-${k}`, url: it.url, blob: it.blob, file: it.file, seed: r.seed, generationTimeSec: r.generationTimeSec, timestamp: stamp(), kind: what, ...it.meta }));
@@ -300,7 +300,7 @@ export function useGallery(comfyUp: boolean | null, engine: 'builtin' | 'comfyui
    * grids) work the same on Lotus's engine and on ComfyUI. `dir` keeps every pass of one job in the
    * same generation folder.
    */
-  const pass = async (prompt: string, p: ImageParams, o: PassOpts, signal: AbortSignal, onStep: (step: number, total: number) => void): Promise<PassResult> => {
+  const pass = async (prompt: string, p: ImageParams, o: PassOpts, signal: AbortSignal, onStep: (step: number, total: number, preview?: string) => void): Promise<PassResult> => {
     const r = runSettings(p, o);
     setInfo({ width: r.width, height: r.height, checkpoint: r.model, steps: r.steps, sampler: r.sampler });
     const seed = o.seed === undefined ? p.seed ?? undefined : o.seed ?? undefined;
