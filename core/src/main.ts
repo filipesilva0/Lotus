@@ -14,6 +14,7 @@ import { openDb } from './db';
 import { startServer, VERSION } from './server';
 import { moveLegacyData } from './legacyData';
 import { stopGptSovits } from './engines/rpc';
+import { installEngineKey } from './engines/engineKey';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -58,6 +59,8 @@ try {
 }
 
 const origins = (process.env.LOTUSD_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+// 0.39: the core's requests to its own engines carry the key they require.
+installEngineKey();
 const server = startServer({ db, studio, token, port: Number(arg('port') ?? 0), origins, log });
 
 let stopping = false;

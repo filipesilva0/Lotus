@@ -73,12 +73,16 @@ function pump() {
   publish();
 }
 
+/** The models that are installed right now (App keeps it up to date); null until the list is known. */
+let knownModels: Set<string> | null = null;
+export function setKnownModels(ids: string[] | null): void { knownModels = ids && ids.length ? new Set(ids) : null; }
+
 function start(e: Entry<unknown>) {
   e.info.status = 'running';
   e.info.startedAt = Date.now();
   running.set(e.info.id, e);
   const s = hasLiveSettings() ? liveSettings() : null;
-  const model = modelForJob(e.info.kind, s, hardware.get().agentModel, builtinLoadedModel());
+  const model = modelForJob(e.info.kind, s, hardware.get().agentModel, builtinLoadedModel(), (id) => !knownModels || knownModels.has(id));
   if (e.info.priority < 2) reportActivity({ id: `agent-${e.info.id}`, kind: 'chat', label: e.info.label });
   e.fn({ signal: e.ctrl.signal, model, numCtx: effectiveNumCtx() })
     .then((v) => e.resolve(v), (err) => e.reject(err))

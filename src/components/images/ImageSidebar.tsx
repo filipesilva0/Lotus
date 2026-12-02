@@ -49,7 +49,7 @@ export const ImageSidebar: React.FC<Props> = ({ sessions, activeId, folders, onF
     const on = s.id === activeId;
     const thumb = s.versions[s.index]?.url;
     return (
-      <div key={s.id} role="button" tabIndex={0} onClick={() => onSelect(s.id)} onKeyDown={(e) => { if (e.key === 'Enter' && renaming !== s.id) onSelect(s.id); }}
+      <div key={s.id} role="button" tabIndex={0} aria-label={s.title || 'New picture'} aria-current={on ? 'true' : undefined} onClick={() => onSelect(s.id)} onKeyDown={(e) => { if (e.key === 'Enter' && renaming !== s.id) onSelect(s.id); }}
         className={cx('group relative flex items-center gap-2 p-1.5 rounded-[8px] cursor-default', on ? 'bg-[var(--pressed)] [--row-bg:var(--pressed)]' : 'hover:bg-[var(--hover)] [--row-bg:var(--hover)]')}>
         <span className="relative w-9 h-9 rounded-[6px] overflow-hidden bg-[var(--hover)] shrink-0 shadow-[0_0_0_0.5px_var(--sep)]">
           {thumb && <img src={thumb} alt="" className={cx('w-full h-full object-cover', s.id === busyId && 'opacity-50')} />}
@@ -114,7 +114,7 @@ export const ImageSidebar: React.FC<Props> = ({ sessions, activeId, folders, onF
                 </div>
               )}
               {folders.map((f) => (
-                <div key={f.id} role="button" tabIndex={0} aria-pressed={folder === f.id} onClick={() => setFolder(folder === f.id ? null : f.id)} onKeyDown={(e) => { if (e.key === 'Enter') setFolder(folder === f.id ? null : f.id); }}
+                <div key={f.id} role="button" tabIndex={0} aria-pressed={folder === f.id} aria-label={`Folder ${f.name}`} onClick={() => setFolder(folder === f.id ? null : f.id)} onKeyDown={(e) => { if (e.key === 'Enter') setFolder(folder === f.id ? null : f.id); }}
                   className={cx('group flex items-center gap-2 px-2.5 h-8 rounded-[8px] text-[13px] cursor-default', folder === f.id ? 'bg-[var(--pressed)] font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)]')}>
                   <Folder className="w-3.5 h-3.5" /><span className="flex-1 truncate">{f.name}</span>
                   <IconBtn label={`Delete project ${f.name}`} className="!w-5 !h-5 hidden group-hover:inline-flex group-focus-within:inline-flex" onClick={(e) => { e.stopPropagation(); removeFolder(f); }}><X className="w-3 h-3" /></IconBtn>

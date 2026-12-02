@@ -24,6 +24,7 @@ import { readMachine, type Machine } from './machine';
 import { fitChatCtx, MB, memoryMb, planMoe, type ChatFit } from './chatFit';
 import { readGgufInfo } from './gguf';
 import { gpuMemory } from '../hardware';
+import { ENGINE_KEY, guardEngine, releaseEngine } from './engineKey';
 import { SttServers } from './sttServer';
 import { GSV_KEY, installGsv, type GsvInstallDeps, type GsvSaved } from './gsvInstall';
 import { entryById, hfRepoOf, listQuants, parseCustomSource, pickGguf, profileForEntry, quantFolder, suggestQuant, type LibEntry, type ModelKind, type QuantOption } from '../../../src/models/library';
@@ -743,7 +744,7 @@ export class Builtins {
     // Video memory this server holds (what the next model may take over when this one stops).
     const memMb = moe ? moe.gpuMb : memoryMb(info, weightsMb, hasVision, ctx);
     const port = await freePort();
-    const args = ['-m', join(this.modelsDir, gguf), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-np', '1', '--alias', modelId, '--no-webui', '--jinja'];
+    const args = ['-m', join(this.modelsDir, gguf), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-np', '1', '--alias', modelId, '--no-webui', '--jinja', '--api-key', ENGINE_KEY];
     if (m.mmproj) args.push('--mmproj', join(this.modelsDir, m.mmproj));
     // 0.14.2: llama-server separates thinking from the answer (<think>…</think> → reasoning_content) even
     // for templates it doesn't recognise; before, a model's thinking streamed into Chat's answer.
@@ -758,6 +759,7 @@ export class Builtins {
     const proc = Bun.spawn([exe, ...args], { cwd: dirname(exe), stdout: Bun.file(logPath), stderr: Bun.file(logPath), stdin: 'ignore', windowsHide: true });
     this.chatProc = proc;
     const url = `http://127.0.0.1:${port}`;
+    guardEngine(url);
     const f = this.d.fetch ?? fetch;
     const t0 = now();
     while (now() - t0 < 300_000) {
@@ -781,6 +783,7 @@ export class Builtins {
     const p = this.chatProc;
     this.chatProc = null;
     if (p && p.exitCode === null) { try { p.kill(); } catch { /* gone */ } }
+    if (this.chat.url) releaseEngine(this.chat.url);
     this.chat = { state: 'stopped' };
     if (emit) this.emit();
     return true;
@@ -839,7 +842,7 @@ export class Builtins {
     const exe = this.exe('llama', 'llama-server');
     const help = await this.sdcppHelp(exe);
     const port = await freePort();
-    const args = ['-m', join(this.modelsDir, gguf), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-np', '1', '--alias', modelId, '--no-webui', '--jinja'];
+    const args = ['-m', join(this.modelsDir, gguf), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-np', '1', '--alias', modelId, '--no-webui', '--jinja', '--api-key', ENGINE_KEY];
     if (m.mmproj) args.push('--mmproj', join(this.modelsDir, m.mmproj));
     if (help.includes('--reasoning-format')) args.push('--reasoning-format', 'deepseek');
     const logPath = join(this.enginesDir, ENGINE_DIR.llama, 'server-2.log');
@@ -847,6 +850,7 @@ export class Builtins {
     this.d.log?.(`llama-server (second, for Compare): ${gguf} on ${port}, context ${ctx} (about ${memMb} MB)`);
     const proc = Bun.spawn([exe, ...args], { cwd: dirname(exe), stdout: Bun.file(logPath), stderr: Bun.file(logPath), stdin: 'ignore', windowsHide: true });
     const url = `http://127.0.0.1:${port}`;
+    guardEngine(url);
     this.side = { model: modelId, url, ctx, memMb, proc };
     const f = this.d.fetch ?? fetch;
     const t0 = now();
@@ -867,6 +871,7 @@ export class Builtins {
     const s = this.side;
     this.side = null;
     if (s && s.proc.exitCode === null) { try { s.proc.kill(); } catch { /* gone */ } }
+    if (s) releaseEngine(s.url);
     return true;
   }
   sideStatus() { return this.side ? { model: this.side.model, url: this.side.url, ctx: this.side.ctx, memMb: this.side.memMb } : null; }

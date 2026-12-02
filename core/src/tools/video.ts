@@ -561,7 +561,7 @@ export const videoGenerate: Tool = {
       }
       const total = scenes.reduce((s, x) => s + x.duration, 0);
       const minutes = (Date.now() - started) / 60_000;
-      const draftNote = quality === 'draft' ? ` This is a quick draft (seed ${seed0}). If the user likes it, call video.generate again with the same shots, quality "final" and seed ${seed0} for the full-quality take (about ${aboutTime(prompts.length * spec.minutesPerClip).replace('about ', '')}).` : '';
+      const draftNote = quality === 'draft' ? ` This is a quick draft (seed ${seed0}): tell the user so in plain words, and that small details they asked for (rain, reflections, small objects) often only appear in the full-quality take. If the user likes it, call video.generate again with the same shots, quality "final" and seed ${seed0} for the full-quality take (about ${aboutTime(prompts.length * spec.minutesPerClip).replace('about ', '')}).` : '';
       return {
         ok: true,
         text: `Saved ${file}: ${total.toFixed(1)} s of new AI footage (${clips.length} clip${clips.length === 1 ? '' : 's'}, ${plan.width}×${plan.height}, no sound${a.loop === true ? ', loops smoothly' : ''}) made with ${model.title} in ${aboutTime(minutes).replace('about ', '')}.${gif ? ` Also saved ${gif}.` : ''}${refs ? ' The character from the reference picture was kept in every shot.' : ''}${shrunk ? ` The graphics card ran short of memory, so clips were made at ${shrunk.width}×${shrunk.height}, ${shrunk.frames} frames.` : ''}${pictureNote}${characterNote}${draftNote} Use it as a scene in video.make to add the voiceover, music and subtitles.`,

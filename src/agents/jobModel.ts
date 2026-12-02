@@ -14,10 +14,13 @@ export const BACKGROUND_KINDS: JobKind[] = ['memory', 'skill', 'rename'];
  * reply, and the next message waited for it to load again (6.8 GB for Gemma 4 12B on an 8 GB card).
  * Housekeeping now uses the loaded model; the background model is used only when nothing is loaded.
  */
-export function modelForJob(kind: JobKind, s: { backgroundModel?: string; selectedModel?: string } | null, agentModel: string, builtinLoaded?: string | null): string {
+export function modelForJob(kind: JobKind, s: { backgroundModel?: string; selectedModel?: string } | null, agentModel: string, builtinLoaded?: string | null,
+  installed?: (id: string) => boolean): string {
   if (BACKGROUND_KINDS.includes(kind)) {
     if (builtinLoaded) return builtinLoaded;
-    if (s?.backgroundModel) return s.backgroundModel;
+    // 0.39 (critique #12): a background model that was deleted (or never downloaded) made every memory,
+    // skill and title job fail without a word. It is skipped now; Settings says it is missing.
+    if (s?.backgroundModel && (!installed || installed(s.backgroundModel))) return s.backgroundModel;
   }
   return agentModel || s?.selectedModel || '';
 }

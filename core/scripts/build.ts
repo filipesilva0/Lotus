@@ -36,7 +36,10 @@ function compile(triple: string): string {
   const target = BUN_TARGET[triple];
   if (!target) throw new Error(`No Bun target for ${triple}. Known: ${Object.keys(BUN_TARGET).join(', ')}`);
   const out = join(outDir, `lotusd-${triple}${triple.includes('windows') ? '.exe' : ''}`);
-  run(['bun', 'build', 'src/main.ts', '--compile', '--minify', '--sourcemap=none', `--target=${target}`, '--outfile', out]);
+  // 0.39: the app's version (the release workflow's VERSION) is baked in, so the core reports the same one.
+  const v = process.env.VERSION ?? '';
+  const define = /^\d+\.\d+\.\d+/.test(v) ? ['--define', `LOTUSD_APP_VERSION=${JSON.stringify(v)}`] : [];
+  run(['bun', 'build', 'src/main.ts', '--compile', '--minify', '--sourcemap=none', `--target=${target}`, ...define, '--outfile', out]);
   return out;
 }
 

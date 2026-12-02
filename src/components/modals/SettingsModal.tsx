@@ -150,7 +150,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {models.map((m) => <option key={m.id} value={m.id}>{m.name}{m.tag ? ` · ${m.tag}` : ''}</option>)}
                       {settings.backgroundModel && !models.some((m) => m.id === settings.backgroundModel) && <option value={settings.backgroundModel}>{settings.backgroundModel} (not installed)</option>}
                     </Select>
-                    {settings.backgroundModel && !models.some((m) => m.id === settings.backgroundModel) && models.length > 0 && <p className="text-[12px] text-[var(--c-red)]">This model is not installed, so background tasks will fail. Pick another or download it in Models.</p>}
+                    {settings.backgroundModel && !models.some((m) => m.id === settings.backgroundModel) && models.length > 0 && <p className="text-[12px] text-[var(--c-red)]">This model is not installed, so background tasks use your chat model for now. Pick another or download it in Models.</p>}
                     {!models.length && <p className="text-[12px] text-[var(--color-text-muted)]">No chat models found yet. Get one in Engines &amp; Models → Models.</p>}
                   </div>
                   <Row title="Auto-rename chats" hint="After the first reply, give the chat a short title. Titles you type yourself are never changed.">

@@ -172,7 +172,8 @@ jobs:
           B: ${{ matrix.bundle }}
         run: |
           set -euo pipefail
-          want=$(cd core && bun -e "import { VERSION } from './src/server'; console.log(VERSION)")
+          # 0.39: the core reports the app's version (scripts/build.ts bakes it in).
+          want="$VERSION"
           app=$(ls "$B"/appimage/*.AppImage | head -1)
           chmod +x "$app"
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$app" --appimage-extract usr/share/lotus/lotusd >/dev/null)

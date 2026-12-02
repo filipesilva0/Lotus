@@ -181,7 +181,7 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
       className={cx('w-full h-9 px-2.5 flex items-center gap-2.5 rounded-[8px] text-[13px] text-left', mode === m ? 'bg-[var(--pressed)] font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]')}>{icon}{label}{extra}</button>
   );
   const row = (id: string, title: string, on: boolean, onClick: () => void, sub?: string, del?: () => void) => (
-    <div key={id} role="button" tabIndex={0} onClick={onClick} aria-keyshortcuts={del ? 'Delete' : undefined}
+    <div key={id} role="button" tabIndex={0} onClick={onClick} aria-keyshortcuts={del ? 'Delete' : undefined} aria-label={sub ? `${title}, ${sub}` : title} aria-current={on ? 'true' : undefined}
       onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter') onClick(); else if (e.key === 'Delete' && del) { e.preventDefault(); del(); } }}
       className={cx('group flex items-center gap-2 px-2.5 rounded-[8px] cursor-default', sub ? 'py-1.5' : 'h-9', on ? 'bg-[var(--pressed)] font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]')}>
       <span className="flex-1 min-w-0"><span className="block truncate text-[13px]">{title}</span>{sub && <span className="block truncate text-[12px] font-normal text-[var(--color-text-muted)]">{sub}</span>}</span>

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import lotusPetals from '../../assets/lotus-petals.png';
-import { Btn, Progress, cx } from '../common/ui';
+import { Btn, Progress, Select, cx } from '../common/ui';
+import { guessLanguage, SETUP_LANGUAGES, type SetupLanguage } from '../../setup/language';
 import { Toggle } from '../common/Toggle';
 import { invokeNative, onEvent } from '../../lib/bus';
 import { http, isTauri, timeoutSignal } from '../../lib/http';
@@ -69,6 +70,9 @@ export interface WelcomeSetupProps {
 
 export const WelcomeSetup: React.FC<WelcomeSetupProps> = ({ eng, onClose }) => {
   const [info, setInfo] = useState<SetupInfo | null>(null);
+  // 0.39 (critique #13): your language picks the voice and dictation; the island is offered on the last screen.
+  const [lang, setLang] = useState<SetupLanguage>(() => guessLanguage(typeof navigator !== 'undefined' ? navigator.language : ''));
+  const [islandOn, setIslandOn] = useState(true);
   const [studioDir, setStudioDir] = useState('');
   const [want, setWant] = useState<Record<EngineId, boolean>>({ ollama: true, comfyui: false, voicebox: false });
   // Session 17: Lotus's own engines are the default (nothing else to install); Ollama, ComfyUI and
@@ -129,8 +133,10 @@ export const WelcomeSetup: React.FC<WelcomeSetupProps> = ({ eng, onClose }) => {
     ownPicked.current = true;
     const m = own.machine;
     const g = (k: ModelKind) => suggest(k, m.vramGb, m.unified, 'builtin', m.ramGb)?.id ?? null;
-    setOwnPick({ chat: g('chat'), image: m.gpu === 'none' ? null : g('image'), voice: g('voice'), dictation: g('dictation') });
-  }, [own.machine]);
+    setOwnPick({ chat: g('chat'), image: m.gpu === 'none' ? null : g('image'), voice: entryById(lang.voice) ? lang.voice : g('voice'), dictation: g('dictation') });
+  }, [own.machine]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A different language picks its voice (the voice screen can still change it).
+  useEffect(() => { if (ownPicked.current && entryById(lang.voice)) setOwnPick((p) => (p.voice === null ? p : { ...p, voice: lang.voice })); }, [lang]);
   const picked = useRef(false);
   useEffect(() => {
     if (picked.current || !hw.done) return;
@@ -242,7 +248,8 @@ export const WelcomeSetup: React.FC<WelcomeSetupProps> = ({ eng, onClose }) => {
 
   // ── Navigation ─────────────────────────────────────────────────────────
   const finish = (outcome: 'finished' | 'skipped') => {
-    const s: SetupState = { done: true, outcome, studioDir, engines: want, remote: remoteOn, own: outcome === 'skipped' ? own.available : ownMode, at: Date.now() };
+    const s: SetupState = { done: true, outcome, studioDir, engines: want, remote: remoteOn, own: outcome === 'skipped' ? own.available : ownMode, at: Date.now(),
+      language: lang.id, ...(outcome === 'finished' ? { island: islandOn, voice: ownMode ? ownPick.voice ?? undefined : undefined } : {}) };
     saveSetup(s);
     onClose(s);
   };
@@ -290,8 +297,18 @@ export const WelcomeSetup: React.FC<WelcomeSetupProps> = ({ eng, onClose }) => {
             <Screen
               lead={<img src={lotusPetals} alt="" className="w-14 h-14 object-contain mb-8" />}
               title="Welcome to Lotus"
-              body={`Chat, images and voice, running on your own ${machine}. Let's set up the engines and pick a few models. It takes a couple of minutes.`}
-            />
+              body={`Chat, pictures and voice, all on your own ${machine} and private. Pick your language and a few models; it takes a couple of minutes.`}
+            >
+              <label className="setup-row">
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[14px] font-semibold">Your language</span>
+                  <span className="block mt-0.5 text-[12px] leading-snug text-[var(--color-text-muted)]">For Lotus's voice and for typing by voice. Lotus always replies in the language you write in.</span>
+                </span>
+                <Select aria-label="Your language" value={lang.id} onChange={(e) => setLang(SETUP_LANGUAGES.find((l) => l.id === e.target.value) ?? lang)} className="w-auto max-w-[210px]">
+                  {SETUP_LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </Select>
+              </label>
+            </Screen>
           )}
 
           {stepId === 'folder' && (
@@ -305,17 +322,17 @@ export const WelcomeSetup: React.FC<WelcomeSetupProps> = ({ eng, onClose }) => {
           )}
 
           {stepId === 'engines' && own.available && (
-            <Screen title="How should Lotus run your models?" body="Lotus can run everything itself, with its engines and models kept in your Lotus Studio folder. If you already use Ollama, ComfyUI or Voicebox, Lotus can use them instead. You can change this later in Settings → Engines.">
+            <Screen title="How should Lotus run?" body="Most people let Lotus do everything. If you already run other AI apps on this computer, Lotus can use those instead. You can change this later in Settings.">
               <div className="setup-list" role="radiogroup" aria-label="How Lotus runs models">
                 <button type="button" role="radio" aria-checked={useOwn} onClick={() => setUseOwn(true)} className={cx('setup-row setup-choice w-full text-left', useOwn && 'is-on')}>
                   <span className="setup-radio" aria-hidden="true" />
                   <span className="flex-1 min-w-0"><span className="block text-[14px] font-semibold">Lotus does it all <span className="font-normal text-[var(--color-text-muted)]">· Recommended</span></span>
-                    <span className="block mt-0.5 text-[12px] leading-snug text-[var(--color-text-muted)]">Nothing else to install. Lotus downloads its engines (llama.cpp, stable-diffusion.cpp, sherpa-onnx) with the models you pick next.</span></span>
+                    <span className="block mt-0.5 text-[12px] leading-snug text-[var(--color-text-muted)]">Nothing else to install. Lotus downloads what it needs together with the models you pick next.</span></span>
                 </button>
                 <button type="button" role="radio" aria-checked={!useOwn} onClick={() => setUseOwn(false)} className={cx('setup-row setup-choice w-full text-left', !useOwn && 'is-on')}>
                   <span className="setup-radio" aria-hidden="true" />
-                  <span className="flex-1 min-w-0"><span className="block text-[14px] font-semibold">Use Ollama, ComfyUI and Voicebox</span>
-                    <span className="block mt-0.5 text-[12px] leading-snug text-[var(--color-text-muted)]">For people who already run them, or want ComfyUI workflows and voice cloning.</span></span>
+                  <span className="flex-1 min-w-0"><span className="block text-[14px] font-semibold">Use AI apps I already have</span>
+                    <span className="block mt-0.5 text-[12px] leading-snug text-[var(--color-text-muted)]">For people who already run Ollama, ComfyUI or Voicebox.</span></span>
                 </button>
               </div>
             </Screen>
@@ -380,7 +397,7 @@ export const WelcomeSetup: React.FC<WelcomeSetupProps> = ({ eng, onClose }) => {
           )}
 
           {modelStep && ownMode && (
-            <OwnModelScreen step={modelStep} machine={own.machine} pick={ownPick} onPick={(k, id) => setOwnPick((p) => ({ ...p, [k]: id }))} />
+            <OwnModelScreen step={modelStep} machine={own.machine} pick={ownPick} onPick={(k, id) => setOwnPick((p) => ({ ...p, [k]: id }))} langVoice={lang.voice} />
           )}
 
           {modelStep && !ownMode && (
@@ -388,7 +405,7 @@ export const WelcomeSetup: React.FC<WelcomeSetupProps> = ({ eng, onClose }) => {
               dictation={dictation} onDictation={setDictation} modelsDir={modelsDir} onModelsDir={setModelsDir} />
           )}
 
-          {stepId === 'done' && <DoneScreen os={os} total={ownMode ? downloadGb(ownChosen) : selectionGb(chosen)} />}
+          {stepId === 'done' && <DoneScreen os={os} total={ownMode ? downloadGb(ownChosen) : selectionGb(chosen)} island={islandOn} onIsland={setIslandOn} />}
 
           {error && <p role="alert" className="mt-4 text-[12px] text-[var(--c-red)]">{error}</p>}
         </div>
@@ -551,13 +568,20 @@ const ModelScreen: React.FC<{
   );
 };
 
-const DoneScreen: React.FC<{ os: DesktopOs; total: number }> = ({ os, total }) => {
+const DoneScreen: React.FC<{ os: DesktopOs; total: number; island: boolean; onIsland: (v: boolean) => void }> = ({ os, total, island, onIsland }) => {
   const setupJobs = useSetupJobs();
   const b = useBuiltins();
   const jobs: Job[] = [...setupJobs, ...b.jobs.map((j): Job => ({ id: j.id, engine: 'ollama', label: j.label, status: j.state === 'running' ? 'running' : j.state === 'done' ? 'done' : 'error', detail: j.state === 'error' ? j.error ?? 'Failed' : j.state === 'stopped' ? 'Stopped' : j.step, progress: j.total ? j.done / j.total : undefined }))];
   const keys = os === 'macos' ? '⌃⌥Space' : 'Ctrl+Alt+Space';
   return (
-    <Screen title="You're ready" body={`${total > 0 ? 'Your models download in the background, so you can start now. ' : ''}The floating island is off; press ${keys} anywhere to open it for a quick chat.`}>
+    <Screen title="You're ready" body={total > 0 ? 'Your models download in the background, so you can start now.' : 'Everything is set.'}>
+      <div className="setup-row mb-6">
+        <span className="flex-1 min-w-0">
+          <span className="block text-[14px] font-semibold">The island</span>
+          <span className="block mt-0.5 text-[12px] leading-snug text-[var(--color-text-muted)]">A small bar at the top of your screen: ask Lotus anything from any app, and see what it's working on. Press {keys} to open it any time.</span>
+        </span>
+        <Toggle checked={island} onChange={onIsland} ariaLabel="Turn on the island" />
+      </div>
       {jobs.length > 0 && <div className="setup-list">{jobs.map((j) => <JobRow key={j.id} job={j} />)}</div>}
     </Screen>
   );
@@ -583,10 +607,14 @@ const OWN_COPY: Record<ModelStep, { title: string; body: string }> = {
 const OwnModelScreen: React.FC<{
   step: ModelStep; machine: { gpuName: string; vramGb: number; unified: boolean; gpu: string; ramGb?: number } | null;
   pick: Record<'chat' | 'image' | 'voice' | 'dictation', string | null>; onPick: (k: 'chat' | 'image' | 'voice' | 'dictation', id: string | null) => void;
-}> = ({ step, machine, pick, onPick }) => {
+  /** 0.39: the voice for the language picked on the welcome screen, listed first. */
+  langVoice?: string;
+}> = ({ step, machine, pick, onPick, langVoice }) => {
   const kind: 'chat' | 'image' | 'voice' = step === 'images' ? 'image' : step;
-  // Chat and images: the three picks for this kind of computer (T71); voice: the catalog's tiers.
-  const list = kind === 'voice' ? LIBRARY.filter((e) => e.kind === kind && e.builtin && e.tier) : picksFor(kind, machine).filter((e) => e.builtin);
+  // Chat and images: the three picks for this kind of computer (T71); voice: your language's voice, then the catalog's tiers.
+  const tiered = LIBRARY.filter((e) => e.kind === 'voice' && e.builtin && e.tier);
+  const mine = langVoice ? entryById(langVoice) : undefined;
+  const list = kind === 'voice' ? (mine && !tiered.includes(mine) ? [mine, ...tiered] : tiered) : picksFor(kind, machine).filter((e) => e.builtin);
   const c = OWN_COPY[step];
   const dict = LIBRARY.filter((e) => e.kind === 'dictation' && e.builtin && e.tier);
   return (
@@ -599,7 +627,7 @@ const OwnModelScreen: React.FC<{
             <button key={e.id} type="button" role="radio" aria-checked={on} onClick={() => onPick(kind, e.id)} className={cx('setup-row setup-choice w-full text-left', on && 'is-on')}>
               <span className="setup-radio" aria-hidden="true" />
               <span className="flex-1 min-w-0">
-                <span className="block text-[14px] font-semibold">{e.title} <span className="font-normal text-[var(--color-text-muted)]">· {TIERS.find((t) => t.id === e.tier)!.label}</span></span>
+                <span className="block text-[14px] font-semibold">{e.title} <span className="font-normal text-[var(--color-text-muted)]">· {e === mine ? 'Your language' : TIERS.find((t) => t.id === e.tier)?.label ?? ''}</span></span>
                 <span className="block mt-0.5 text-[12px] leading-snug text-[var(--color-text-muted)]">{e.blurb}</span>
               </span>
               <span className="text-right shrink-0">

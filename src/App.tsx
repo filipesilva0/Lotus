@@ -73,6 +73,9 @@ import { DEFAULT_DENY } from './agents/toolDefaults';
 import { prettyModelName } from './models/names';
 import { setSoul } from './lib/identity';
 import { fixSavedTemperature } from './chat/sampling';
+import { setKnownModels } from './agents/pool';
+import { SETUP_LANGUAGES } from './setup/language';
+import { saveIsland } from './island/state';
 
 const SETTINGS_KEY = 'lotus.settings.v1';
 const SESSIONS_KEY = 'lotus.sessions.v1';
@@ -380,6 +383,8 @@ export default function App() {
   // ── Models & checkpoints follow engine availability ────────────────────────
   // A chat model finishing its download (from the guide or a chat install card) refreshes the list too.
   const chatModelsDone = useSetupJobs().filter((j) => j.engine === 'ollama' && j.status === 'done').length;
+  // 0.39: background jobs skip a background model that isn't installed (agents/pool.ts).
+  useEffect(() => { setKnownModels(models.map((m) => m.id)); }, [models]);
   const imageFilesDone = useSetupJobs().filter((j) => j.engine === 'comfyui' && j.status === 'done').length;
   useEffect(() => {
     if (!builtinChat) return;
@@ -588,6 +593,10 @@ export default function App() {
           // The guide's choice between Lotus's own engines and Ollama / ComfyUI / Voicebox (session 17).
           if (st.own === true) setSettings((x) => ({ ...x, llmBackend: 'builtin', imageEngine: 'builtin', voiceEngine: 'builtin' }));
           else if (st.own === false) setSettings((x) => ({ ...x, llmBackend: 'ollama', imageEngine: 'comfyui', voiceEngine: 'voicebox' }));
+          // 0.39: the language from the welcome screen sets dictation and the reading voice; the island as chosen.
+          const lang = st.language ? SETUP_LANGUAGES.find((l) => l.id === st.language) : undefined;
+          if (lang) setSettings((x) => ({ ...x, whisperLanguage: lang.whisper, ...(st.voice ? { builtinVoice: st.voice } : {}) }));
+          if (st.island !== undefined) saveIsland({ enabled: st.island, ...(lang && !/^en/.test(lang.id) ? { translateTo: lang.whisper } : {}) });
         }} />
         <div className="absolute inset-x-0 top-0">
           <TitleBar bare canGoBack={false} canGoForward={false} onBack={goBack} onForward={goForward}

@@ -66,7 +66,9 @@ export const ChatSidebar: React.FC<Props> = ({ sessions, activeId, folders, onFo
   const row = (s: ChatSession) => {
     const on = s.id === activeId && !research?.openId;
     return (
+      // 0.39 (critique #14): screen readers said only "button" for every chat; the row has a name now.
       <div key={s.id} role="button" tabIndex={0} aria-selected={pickedNow.includes(s.id) || undefined}
+        aria-label={`${s.title || 'New conversation'}${s.pinned ? ', pinned' : ''}${s.incognito ? ', incognito' : ''}`} aria-current={on ? 'true' : undefined}
         draggable={renaming !== s.id}
         onDragStart={(e) => { const ids = pickedNow.includes(s.id) ? pickedNow : [s.id]; e.dataTransfer.setData('application/x-lotus-chats', JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'move'; }}
         onClick={(e) => {
@@ -159,7 +161,7 @@ export const ChatSidebar: React.FC<Props> = ({ sessions, activeId, folders, onFo
               )}
               {folders.map((f) => (<React.Fragment key={f.id}>
                 <div {...dropProps(f.id, f.id)} className={cx('group flex items-center gap-2 px-2.5 h-8 rounded-[8px] text-[13px] cursor-default', dropOn === f.id ? 'bg-[var(--color-accent-pastel)] shadow-[inset_0_0_0_1.5px_var(--color-accent-vibrant)]' : folder === f.id ? 'bg-[var(--pressed)] font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)]')}
-                  onClick={() => setFolder(folder === f.id ? null : f.id)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setFolder(folder === f.id ? null : f.id); }} aria-pressed={folder === f.id}>
+                  onClick={() => setFolder(folder === f.id ? null : f.id)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setFolder(folder === f.id ? null : f.id); }} aria-pressed={folder === f.id} aria-label={`Project ${f.name}`}>
                   <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: folderColour(f), fill: f.color ? folderColour(f) : 'none', fillOpacity: 0.25 }} />
                   <span className="flex-1 truncate">{f.name}</span>
                   <span className="text-[12px] tabular-nums group-hover:hidden group-focus-within:hidden">{sessions.filter((s) => s.folderId === f.id).length}</span>
@@ -206,6 +208,7 @@ export const ChatSidebar: React.FC<Props> = ({ sessions, activeId, folders, onFo
                   const on = x.id === research.openId;
                   return (
                     <div key={x.id} onClick={() => research.onOpen(x.id)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') research.onOpen(x.id); }}
+                      aria-label={`Research: ${x.question ? x.title : 'New research task'}`}
                       aria-current={on ? 'true' : undefined}
                       className={cx('group relative flex flex-col gap-1 px-2.5 py-1.5 rounded-[8px] cursor-default', on ? 'bg-[var(--pressed)]' : 'hover:bg-[var(--hover)]')}>
                       <span className={cx('text-[13px] truncate pr-6', on ? 'font-medium text-[var(--color-text-main)]' : 'text-[var(--color-text-muted)]')}>{x.question ? x.title : 'New research task'}</span>
