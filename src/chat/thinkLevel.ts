@@ -1,24 +1,19 @@
 // 0.24: Thinking level (Off, Low, Medium, High, Max) replaces the on/off Think button in Chat and Work.
 // DOM-free so the core's tests can import it (core/test/v024-think-levels.test.ts).
 //
-// What each level does is decided in one place, the core's `thinkPlan` (core/src/agent/think.ts). In short:
-//   Off     answers right away.
-//   Low     thinks briefly before it acts.
-//   Medium  thinks it through before it acts.
-//   High    thinks it through, then checks its answer before showing it (the old Think on).
-//   Max     thinks longest, and checks its answer up to twice.
-// The tool turns themselves never reason at any level, so a small model on a small graphics card can't
-// spend minutes thinking before a tool call (see core/src/agent/loop.ts). Higher levels only add
-// thinking and checking turns, so they cost time, not extra video memory.
+// What each level does is decided in one place, the core's `thinkPlan` (core/src/agent/think.ts).
+// 0.36: a model that thinks by itself (Gemma 4, Qwen 3, gpt-oss, DeepSeek R1…) uses its own thinking, and
+// the level sets how long it thinks (Max also checks the answer once). Models that can't think get Lotus's
+// own rounds: Low/Medium think first, High checks the answer, Max checks it up to twice.
 
 export type ThinkLevel = 'off' | 'low' | 'medium' | 'high' | 'max';
 
 export const THINK_LEVELS: { id: ThinkLevel; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'Answers right away. Fastest.' },
-  { id: 'low', label: 'Low', hint: 'Thinks briefly before answering.' },
-  { id: 'medium', label: 'Medium', hint: 'Thinks it through before answering.' },
-  { id: 'high', label: 'High', hint: 'Thinks it through, then checks its answer before showing it. Slower, usually better.' },
-  { id: 'max', label: 'Max', hint: 'Thinks the longest and checks its answer up to twice. Slowest, for hard questions.' },
+  { id: 'low', label: 'Low', hint: 'Thinks briefly. Quick, good for everyday questions.' },
+  { id: 'medium', label: 'Medium', hint: 'Thinks it through before answering. Good for maths, logic and plans.' },
+  { id: 'high', label: 'High', hint: 'Thinks longer and checks its work. Slower, for tricky questions.' },
+  { id: 'max', label: 'Max', hint: 'Thinks the longest, then checks the answer once more. Slowest, for hard problems.' },
 ];
 
 const IDS = new Set<string>(THINK_LEVELS.map((l) => l.id));

@@ -83,6 +83,19 @@ export async function runAgent(a: AgentStart, on: (e: AgentEvent) => void, signa
   } finally { off(); }
 }
 
+/**
+ * 0.36: reads a chat into the engine's memory without replying (Chat calls it while the user types), so the
+ * reply starts at once. Returns a function that cancels it (sending the message does).
+ */
+export function warmAgent(a: AgentStart): () => void {
+  let runId = '';
+  let cancelled = false;
+  void rpc<{ runId: string }>('agent_start', { ...(a as unknown as Record<string, unknown>), warm: true })
+    .then((r) => { runId = r.runId; if (cancelled) void rpc('agent_stop', { runId }).catch(() => undefined); })
+    .catch(() => undefined);
+  return () => { cancelled = true; if (runId) void rpc('agent_stop', { runId }).catch(() => undefined); };
+}
+
 /** Stops a run in the core (false when the core isn't running it). */
 export const stopRun = (runId: string) => rpc<boolean>('agent_stop', { runId });
 

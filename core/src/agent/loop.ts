@@ -7,14 +7,14 @@
 // Native tool calling when Ollama says the model has the `tools` capability; otherwise tool tags
 // (agent/tags.ts) that any model can follow.
 
-import { chatTurn, ChatOpts, ollamaCapabilities, ToolsUnsupported, WireMsg } from './llm';
+import { chatTurn, ChatOpts, llamaThinks, ollamaCapabilities, ToolsUnsupported, WireMsg } from './llm';
 import { checkArgs, fromWire, Registry, toWire, wireTools } from './registry';
 import { alwaysRuleFor, decide, Rule } from './policy';
 import { claimText, unbackedClaims } from './claims';
 import { checkReferences, claimsSources, cleanReferences, refusalText, SeenSources, urlsIn } from './sources';
 import { parseTags, TagFilter, tagInstructions } from './tags';
 import { callsInText } from './textCalls';
-import { analysePrompt, isNoIssues, reviewPrompt, reviewFix, stepsDigest, thinkPlan, type ThinkLevel } from './think';
+import { analysePrompt, isNoIssues, reviewPrompt, reviewFix, stepsDigest, templateThinks, thinkLevel, thinkPlan, type ThinkLevel } from './think';
 import type { AgentEvent, ApprovalMode, Step, Tool, ToolCtx, ToolResult } from './types';
 
 export interface AgentRequest {
@@ -39,6 +39,10 @@ export interface AgentRequest {
   planFirst?: boolean;
   /** 0.27: the user approved the plan with "Go ahead without asking": later steps don't ask (destructive ones still do). */
   trusted?: () => boolean;
+  /** 0.36: whether the model thinks by itself, when the caller knows (tests); otherwise asked of the engine. */
+  canThink?: boolean;
+  /** 0.36: only read the conversation into the engine's memory (no reply): Chat does this while the user types. */
+  warm?: boolean;
 }
 
 export interface AgentDeps {
@@ -126,26 +130,47 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   }
 
   const messages: WireMsg[] = req.messages.map((m) => ({ ...m }));
-  // Think mode reasons in its analysis and review turns (native reasoning when the model has it); tool turns stay as above.
-  const plan = thinkPlan(req.think);
+  // 0.36 (critique #3): a model that thinks by itself does its own thinking at the chosen level; Lotus's own
+  // analysis and review rounds are only for models that can't.
+  const wantsThinking = thinkLevel(req.think) !== 'off';
+  let canThink = req.canThink;
+  if (canThink === undefined && wantsThinking) {
+    if (d.llm.backend === 'ollama') {
+      if (!caps.length) caps = req.capabilities ?? (await ollamaCapabilities({ ...d.llm, model: req.model, signal: d.signal }));
+      canThink = caps.includes('thinking');
+    } else {
+      const url = d.llm.ready ? await d.llm.ready() : d.llm.url;
+      canThink = await llamaThinks({ ...d.llm, url, model: req.model, signal: d.signal }, templateThinks);
+    }
+  }
+  const plan = thinkPlan(req.think, !!canThink);
+  if (plan.native) think = true;
   const thinking = plan.analyse > 0 || plan.reviews > 0;
-  const reasoning = thinking && (caps.includes('thinking') || d.llm.backend === 'llamacpp') ? true : think;
+  const reasoning = plan.native || (thinking && (caps.includes('thinking') || d.llm.backend === 'llamacpp')) ? true : think;
+  /** Tokens one turn may use: the user's limit, or room for the model's own thinking and the answer. */
+  const turnTokens = d.llm.numPredict ?? plan.turnTokens ?? TURN_TOKENS;
+  /** Lotus's note for the newest user message (the system prompt stays as it is, so the engine keeps it read). */
+  const noteOnLastUser = (note: string) => {
+    for (let k = messages.length - 1; k >= 0; k--) {
+      const m = messages[k];
+      if (m.role === 'user') { messages[k] = { ...m, content: `${m.content}${note}` }; return; }
+    }
+    messages.push({ role: 'user', content: note.trim() });
+  };
+  if (plan.native && plan.hint && !req.warm) noteOnLastUser(`\n\n(${plan.hint})`);
   const aside = async (extra: WireMsg[], numPredict: number, temperature: number, title: string): Promise<string> => {
     d.emit({ kind: 'thinking', text: `\n\n### ${title}\n` });
-    const r = await chatTurn({ ...d.llm, think: reasoning, effort: reasoning ? plan.effort : undefined, numPredict, temperature, model: req.model, signal: d.signal }, [...messages, ...extra], null, {
+    const r = await chatTurn({ ...d.llm, think: reasoning, effort: reasoning ? plan.effort : undefined, numPredict: plan.native ? Math.max(numPredict, turnTokens) : numPredict, temperature, model: req.model, signal: d.signal }, [...messages, ...extra], null, {
       token: (t) => d.emit({ kind: 'thinking', text: t }),
       thinking: (t) => d.emit({ kind: 'thinking', text: t }),
     });
     return parseTags(r.content).text.trim();
   };
-  if (plan.analyse > 0 && !d.signal.aborted) {
+  if (plan.analyse > 0 && !d.signal.aborted && !req.warm) {
     // STATE #5: Think mode used to skip the agent (no tools, no claim check). Now it analyses first, then acts.
     const analysis = await aside([{ role: 'user', content: analysePrompt(req.tools) }], plan.analyse, 0.3, 'Analysis');
-    if (analysis) {
-      const note = `\n\nYour private analysis of the user's latest message (use it; don't show it to the user):\n<analysis>\n${analysis.slice(0, 6000)}\n</analysis>`;
-      if (messages[0]?.role === 'system') messages[0] = { ...messages[0], content: `${messages[0].content}${note}` };
-      else messages.unshift({ role: 'system', content: note.trim() });
-    }
+    // 0.36: with the newest message, not in the system prompt (which the engine keeps read between messages).
+    if (analysis) noteOnLastUser(`\n\n(Lotus) Your private analysis of this message (use it; don't show it to the user):\n<analysis>\n${analysis.slice(0, 6000)}\n</analysis>`);
   }
   const withInstructions = (m: 'native' | 'tags') => {
     const plan = req.planFirst && req.tools.some((t) => t.name === 'plan.set') ? PLAN_RULE : '';
@@ -155,6 +180,14 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   };
   const baseSystem = messages[0]?.role === 'system' ? messages[0].content : null;
   withInstructions(mode);
+  if (req.warm) {
+    // 0.36: read the system prompt, the tools and the conversation into the engine's memory and stop after
+    // one token, so the reply to the message the user is typing starts at once. Byte for byte the request a
+    // real reply makes (same instructions, tools and thinking switch), or the engine couldn't reuse it.
+    try { await chatTurn({ ...d.llm, think, effort: plan.native ? plan.effort : undefined, numPredict: 1, model: req.model, signal: d.signal }, messages, mode === 'native' ? wireTools(req.tools) : null, { token: () => undefined, thinking: () => undefined }); }
+    catch (e) { if (!(e instanceof ToolsUnsupported)) throw e; }
+    return { content: '', steps, unverified: [], mode, finished: true };
+  }
 
   let shown = '';
   let nudged = false;
@@ -206,7 +239,7 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
 
     let result;
     try {
-      result = await chatTurn({ ...d.llm, think, numPredict: d.llm.numPredict ?? TURN_TOKENS, model: req.model, signal: d.signal }, messages, mode === 'native' ? wireTools(req.tools) : null, {
+      result = await chatTurn({ ...d.llm, think, effort: plan.native ? plan.effort : undefined, numPredict: turnTokens, model: req.model, signal: d.signal }, messages, mode === 'native' ? wireTools(req.tools) : null, {
         token: (t) => show(filter ? filter.push(t) : t),
         thinking: (t) => d.emit({ kind: 'thinking', text: t }),
         // What was shown this turn was the model's thinking (`</think>` with no opening tag): take it back.

@@ -40,6 +40,8 @@ export interface ComposerModel { id: string; name: string; tag: string }
 export interface ExtraCommand { name: string; args?: string; help: string; /** 0.25: a saved command template (not a plugin). */ kind?: 'template' }
 
 interface Props {
+  /** 0.36: the user is typing (Chat reads the conversation into the engine meanwhile, so the reply starts at once). */
+  onTyping?: () => void;
   model: string; streaming: boolean; disabled?: boolean; sendOnEnter: boolean;
   /** Installed models for the picker in the composer. */
   models: ComposerModel[]; onModel: (id: string) => void; onOpenModels: () => void;
@@ -71,7 +73,7 @@ interface Props {
   seesImages?: boolean | null;
 }
 
-export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEnter, models, onModel, onOpenModels, onAttachFolder, folder, onClearFolder, extraCommands = [], thinkLevel, onThinkLevel, webOn, onToggleWeb, memoryOn, incognito, onToggleMemory, onToggleIncognito, contextUsed, contextTitle, onOpenLibrary, onResearch, mentions, prefill, onSend, onCommand, onStop, above, trayExtra, seesImages }) => {
+export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEnter, models, onModel, onOpenModels, onAttachFolder, folder, onClearFolder, extraCommands = [], thinkLevel, onThinkLevel, webOn, onToggleWeb, memoryOn, incognito, onToggleMemory, onToggleIncognito, contextUsed, contextTitle, onOpenLibrary, onResearch, mentions, prefill, onSend, onCommand, onStop, above, trayExtra, seesImages, onTyping }) => {
   const [visionAsk, setVisionAsk] = useState<number | null>(null);
   const [text, setText] = useState('');
   const name = useAssistantName();
@@ -214,7 +216,7 @@ export const Composer: React.FC<Props> = ({ model, streaming, disabled, sendOnEn
             <EdgeMeter value={contextUsed} label="Context used" title={contextTitle} />
 
             <AttachmentChips files={files} previews={att.previews} drag={drag} onRemove={att.remove} />
-            <PromptText ref={ta} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} rows={1} disabled={disabled}
+            <PromptText ref={ta} value={text} onChange={(e) => { setText(e.target.value); if (e.target.value.trim()) onTyping?.(); }} onKeyDown={onKey} rows={1} disabled={disabled}
               aria-label="Message" placeholder={researchMode ? 'What do you want to research? Describe the question in your own words' : streaming ? 'Type to steer the reply…' : `Message ${name}`} />
             <PromptRow
               attach={<>

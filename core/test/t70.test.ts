@@ -133,23 +133,24 @@ describe('#11 penalties reach the model', () => {
 });
 
 describe('#5 Think mode runs on the agent', () => {
-  test('analysis (no tools) → tool step → review → final; analysis reaches the system prompt', async () => {
+  test('a model that can\'t think: analysis (no tools) → tool step → review → final; the analysis rides with the message', async () => {
     __clearCapCache();
     const ol = fakeOllama((ms, body) => {
       const u = String(last(ms, 'user')?.content ?? '');
       if (!body.tools?.length && u.includes('analyse the user')) return { content: 'Needs task.add with title Buy milk.' };
       if (!body.tools?.length && u.includes('strict expert reviewer')) return { content: 'NO ISSUES' };
       return last(ms, 'tool') ? { content: 'Added “Buy milk” to your board.' } : { calls: [{ name: 'task_add', args: { title: 'Buy milk' } }] };
-    }, { capabilities: ['completion', 'tools', 'thinking'] });
+    }, { capabilities: ['completion', 'tools'] });
     stops.push(ol.stop);
     const h = harness(ol.url);
     const out = await runAgent(h.req('add buy milk', { think: true }), h.deps);
     expect(out.steps.map((s) => [s.tool, s.status])).toEqual([['task.add', 'done']]);
     expect(out.content).toBe('Added “Buy milk” to your board.');
     expect(ol.requests[0].tools).toBeUndefined();
-    expect(ol.requests[0].body!.think).toBe(true); // reasoning on for the analysis
-    expect(String(ol.requests[1].messages[0].content)).toContain('Needs task.add with title Buy milk.');
-    expect(ol.requests[1].body!.think).toBe(false); // tool turns stay quick
+    // 0.36: with the newest message, so the system prompt stays the same (the engine keeps it read).
+    expect(String(ol.requests[1].messages[0].content)).not.toContain('Needs task.add with title Buy milk.');
+    expect(String(last(ol.requests[1].messages, 'user')?.content)).toContain('Needs task.add with title Buy milk.');
+    expect(ol.requests[1].body!.think).not.toBe(true); // tool turns stay quick
     expect(ol.requests.at(-1)!.tools).toBeUndefined(); // the review
     const thought = h.events.filter((e) => e.kind === 'thinking').map((e) => (e as { text: string }).text).join('');
     expect(thought).toContain('### Analysis');

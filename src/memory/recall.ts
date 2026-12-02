@@ -9,7 +9,8 @@
 // Called only when memory is on for the chat (the header toggle), except project soul/rules files.
 
 import { MemoryItem } from '../types/lotus';
-import { pickRecall } from './layers';
+import { pickRecall, standingInstructions } from './layers';
+export { standingInstructions } from './layers';
 import { memoryStore, SessionHit, Skill } from './store';
 import { ContextFile, contextBlock } from '../context/discover';
 
@@ -27,6 +28,10 @@ export interface RecallInput {
 }
 
 export interface RecallResult {
+  /** 0.36: the part that is the same for every message (project soul/rules files, standing instructions):
+   *  it belongs in the system prompt, which the engine keeps read between messages. */
+  stable: string;
+  /** What fits this message only (memories, past chats, learned skills): sent with the newest message. */
   system: string;
   info: { memories: number; sessions: number; skills: string[]; projectFiles: number };
   usedSkills: Skill[];
@@ -52,14 +57,10 @@ export async function buildRecall(i: RecallInput): Promise<RecallResult> {
   let system = '';
   const usedSkills: Skill[] = [];
   const usedMemoryIds: string[] = [];
-
-  // Project files: soul and rules always apply to the workspace; project memory only while memory is on.
-  if (i.projectFiles.length) {
-    const pb = contextBlock(i.projectFiles, { off: i.projectOff, includeMemory: i.memoryOn, budgetChars: Math.floor(i.budgetChars * 0.45) });
-    system += pb.text;
-    info.projectFiles = pb.used.length;
-  }
-  if (!i.memoryOn) return { system, info, usedSkills, usedMemoryIds };
+  const st0 = stableRecall(i);
+  info.projectFiles = st0.projectFiles;
+  const stable = st0.text;
+  if (!i.memoryOn) return { stable, system, info, usedSkills, usedMemoryIds };
 
   const st = memoryStore.get();
   const q = i.query.slice(0, 600);
@@ -71,7 +72,6 @@ export async function buildRecall(i: RecallInput): Promise<RecallResult> {
 
   const pick = pickRecall(st.memories, memIds, { chatId: i.sessionId, maxChars: Math.min(MEMORY_CHARS, Math.floor(i.budgetChars * 0.2)) });
   const list = (l: MemoryItem[]) => l.map((m) => `- ${m.text}`).join('\n');
-  if (pick.instructions.length) system += `\n\nStanding instructions from the user:\n${list(pick.instructions)}`;
   const facts = [
     pick.chat.length ? `About this chat:\n${list(pick.chat)}` : '',
     pick.short.length ? `Going on lately:\n${list(pick.short)}` : '',
@@ -79,7 +79,8 @@ export async function buildRecall(i: RecallInput): Promise<RecallResult> {
   ].filter(Boolean);
   if (facts.length) system += `\n\nWhat you remember about the user (use when relevant, don't recite):\n${facts.join('\n')}`;
   if (pick.more > 0 && i.canSearch) system += `\n(You remember ${pick.more} more thing${pick.more === 1 ? '' : 's'}; use memory.search if something about the user or an earlier chat would help.)`;
-  const mems = [...pick.instructions, ...pick.chat, ...pick.short, ...pick.long];
+  // Standing instructions are in the system prompt (stableRecall); counted here with the rest.
+  const mems = [...pick.chat, ...pick.short, ...pick.long];
   info.memories = mems.length;
   usedMemoryIds.push(...mems.map((m) => m.id));
   if (pick.matched.length) void memoryStore.touch(pick.matched);
@@ -114,5 +115,23 @@ export async function buildRecall(i: RecallInput): Promise<RecallResult> {
     }
     if (parts.length) system += `\n\nSkills you wrote for yourself after earlier tasks. Follow one if it fits this request; ignore them otherwise:\n${parts.join('\n\n')}`;
   }
-  return { system, info, usedSkills, usedMemoryIds };
+  return { stable, system, info, usedSkills, usedMemoryIds };
+}
+
+/**
+ * 0.36: the recall that doesn't depend on the message: the project's soul and rules files and the user's
+ * standing instructions. It goes in the system prompt so it stays the same from one message to the next.
+ */
+export function stableRecall(i: Pick<RecallInput, 'projectFiles' | 'projectOff' | 'memoryOn' | 'budgetChars' | 'sessionId'>): { text: string; projectFiles: number; instructions: string[] } {
+  let text = '';
+  let projectFiles = 0;
+  // Project files: soul and rules always apply to the workspace; project memory only while memory is on.
+  if (i.projectFiles.length) {
+    const pb = contextBlock(i.projectFiles, { off: i.projectOff, includeMemory: i.memoryOn, budgetChars: Math.floor(i.budgetChars * 0.45) });
+    text += pb.text;
+    projectFiles = pb.used.length;
+  }
+  const ins = i.memoryOn ? standingInstructions(memoryStore.get().memories, i.sessionId) : [];
+  if (ins.length) text += `\n\nStanding instructions from the user:\n${ins.map((m) => `- ${m.text}`).join('\n')}`;
+  return { text, projectFiles, instructions: ins.map((m) => m.id) };
 }

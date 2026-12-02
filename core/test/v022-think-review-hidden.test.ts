@@ -54,7 +54,7 @@ describe('Think mode checks the answer inside the reasoning', () => {
       if (isAnalysis(ms, body)) return { content: 'Simple fact question.' };
       if (isReview(ms, body)) { order.push(`review after ${h.events.filter((e) => e.kind === 'token').length} chat tokens`); return { content: 'NO ISSUES' }; }
       return { content: 'Paris is the capital of France.' };
-    }, { capabilities: ['completion', 'tools', 'thinking'] });
+    }, { capabilities: ['completion', 'tools'] }); // 0.36: a model that can't think (thinking models use their own)
     stops.push(ol.stop);
     h = harness(ol.url);
     const out = await runAgent(h.req('capital of france?', true), h.deps);
@@ -94,7 +94,7 @@ describe('Think mode checks the answer inside the reasoning', () => {
       if (isReview(ms, body)) { tokensAtReview = text(h.events, 'token'); return { content: 'NO ISSUES' }; }
       if (last(ms, 'tool')) return { content: 'Added “Buy milk” to your board.' };
       return { content: 'Adding it now.', calls: [{ name: 'task_add', args: { title: 'Buy milk' } }] };
-    }, { capabilities: ['completion', 'tools', 'thinking'] });
+    }, { capabilities: ['completion', 'tools'] }); // 0.36: a model that can't think (thinking models use their own)
     stops.push(ol.stop);
     h = harness(ol.url);
     const out = await runAgent(h.req('add buy milk', true), h.deps);

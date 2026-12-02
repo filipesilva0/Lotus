@@ -33,6 +33,12 @@ export interface ChatOpts {
    * Called when a request is longer than the running context (a long chat, many tool results).
    */
   growCtx?: (tokens: number) => Promise<string>;
+  /**
+   * 0.36: built-in engine: asked before every model request for the chat server's address. A picture or a
+   * video clip switches the chat model off to make room on cards under 16 GB (24 GB for video); this starts
+   * it again (on its new address) so a Work job carries on after the picture instead of dying.
+   */
+  ready?: () => Promise<string>;
 }
 
 export interface TurnResult { content: string; calls: WireCall[]; promptTokens?: number; evalTokens?: number; tokensPerSec?: number; durationMs: number }
@@ -94,7 +100,27 @@ export async function ollamaCapabilities(o: Pick<ChatOpts, 'url' | 'auth' | 'mod
     return caps;
   } catch { return []; }
 }
-export const __clearCapCache = () => capCache.clear();
+export const __clearCapCache = () => { capCache.clear(); thinkCache.clear(); };
+
+const thinkCache = new Map<string, boolean>();
+
+/**
+ * 0.36: whether a llama.cpp server's model can think by itself: its chat template (GET /props) has a
+ * thinking switch or thinking tags. False when the server doesn't say.
+ */
+export async function llamaThinks(o: Pick<ChatOpts, 'url' | 'auth' | 'model' | 'fetch' | 'signal'>, test: (template: string) => boolean): Promise<boolean> {
+  const key = `${o.url}|${o.model}`;
+  const hit = thinkCache.get(key);
+  if (hit !== undefined) return hit;
+  try {
+    const r = await o.fetch(`${o.url}/props`, { headers: o.auth ? { authorization: o.auth } : {}, signal: AbortSignal.any([o.signal, AbortSignal.timeout(5000)]) });
+    if (!r.ok) return false;
+    const j = (await r.json()) as { chat_template?: string; chat_template_caps?: Record<string, unknown> };
+    const yes = j.chat_template_caps?.supports_thinking === true || test(String(j.chat_template ?? ''));
+    thinkCache.set(key, yes);
+    return yes;
+  } catch { return false; }
+}
 
 class SilentEngine extends Error {}
 
@@ -213,6 +239,7 @@ export class ThinkSplit {
 }
 
 export async function chatTurn(o: ChatOpts, messages: WireMsg[], tools: WireTool[] | null, on0: { token: (t: string) => void; thinking: (t: string) => void; retract?: (shown: string) => void }): Promise<TurnResult> {
+  if (o.ready) o = { ...o, url: await o.ready() };
   const t0 = Date.now();
   const split = new ThinkSplit(on0);
   const on = { token: (t: string) => split.push(t), thinking: on0.thinking };

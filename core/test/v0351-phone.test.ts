@@ -28,6 +28,8 @@ afterAll(() => {
 
 const SOUL = 'You are Mia, cheerful and curious.';
 const sys = (ms: WireMsg[]) => String(ms.find((m) => m.role === 'system')?.content ?? '');
+/** 0.36: memories that fit the message ride with it (the system prompt stays the same between messages). */
+const all = (ms: WireMsg[]) => ms.map((m) => String(m.content ?? '')).join('\n');
 const lastUser = (ms: WireMsg[]) => [...ms].reverse().find((m) => m.role === 'user') as { content: string; images?: string[] } | undefined;
 
 function setup() {
@@ -107,7 +109,8 @@ describe('0.35.1 phone: Telegram', () => {
     await waitFor(() => tg.to(42).includes('Hi owner.'), 'owner answered');
     const ownerReq = s.ol.requests.at(-1)!;
     expect(sys(ownerReq.messages)).toContain(SOUL);
-    expect(sys(ownerReq.messages)).toContain('Porto');
+    expect(all(ownerReq.messages)).toContain('Porto');
+    expect(sys(ownerReq.messages)).not.toContain('Porto');
     expect(sys(ownerReq.messages)).toContain('Always call the user Captain.');
     expect(sys(ownerReq.messages)).toContain('talking with your owner');
     expect(sys(ownerReq.messages)).toContain('same language as the latest message'); // 0.35.2
@@ -118,7 +121,7 @@ describe('0.35.1 phone: Telegram', () => {
     await waitFor(() => tg.to(99).includes('Hi stranger.'), 'stranger answered');
     const guestReq = s.ol.requests.at(-1)!;
     expect(sys(guestReq.messages)).toContain(SOUL);
-    expect(sys(guestReq.messages)).not.toContain('Porto');
+    expect(all(guestReq.messages)).not.toContain('Porto');
     expect(sys(guestReq.messages)).not.toContain('Captain');
     expect(sys(guestReq.messages)).toContain('same language as the latest message');
     const tools = (guestReq.tools ?? []) as { function: { name: string } }[];
@@ -226,12 +229,12 @@ describe('0.35.1 phone: Discord servers', () => {
     send('hello everyone', 'owner', 'g1'); // not mentioned: ignored
     send('<@bot1> what do you know about me?', 'owner', 'g1', ['bot1']);
     await waitFor(() => posts.some((p) => p.path.endsWith('/general/messages') && p.body.includes('Hi owner.')), 'owner answered in the server');
-    expect(sys(s.ol.requests.at(-1)!.messages)).toContain('Porto');
+    expect(all(s.ol.requests.at(-1)!.messages)).toContain('Porto');
     const ownerPost = posts.find((p) => p.body.includes('Hi owner.'))!;
     expect(JSON.parse(ownerPost.body).message_reference.message_id).toBe('x3');
     send('<@bot1> tell me about your owner', 'sam', 'g1', ['bot1']);
     await waitFor(() => posts.some((p) => p.path.endsWith('/general/messages') && p.body.includes('Hi stranger.')), 'stranger answered');
-    expect(sys(s.ol.requests.at(-1)!.messages)).not.toContain('Porto');
+    expect(all(s.ol.requests.at(-1)!.messages)).not.toContain('Porto');
     expect(s.ol.requests.filter((r) => r.messages.some((m) => m.content.includes('hello everyone')))).toHaveLength(0);
   });
 });

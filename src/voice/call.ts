@@ -21,6 +21,7 @@ import { llm } from '../services/llm';
 import { agentAvailable, runAgent } from '../lib/agent';
 import { effectiveNumCtx } from '../hardware/monitor';
 import { buildRecall } from '../memory/recall';
+import { withNotes } from '../chat/promptCache';
 import { loadMemory, memoryStore } from '../memory/store';
 import { reflect, shouldReflect } from '../memory/learn';
 import { hush, listen, playSpeech, speak, synthesize, warmVoice } from './voice';
@@ -193,17 +194,22 @@ async function reply(a: AbortController, recent: CallTurn[]) {
   const last = call.turns[call.turns.length - 1];
 
   // Memory: facts, instructions, matching parts of past chats and calls.
-  let memoryBlock = '';
+  // 0.36: standing instructions in the system prompt; what fits this turn goes with it (promptCache.ts),
+  // so the start of each request stays the same and the engine doesn't read it again every turn.
+  let memoryBlock = '', notes = '';
   if (call.memory) {
     try {
       const r = await buildRecall({ query: last.text, sessionId: call.id, memoryOn: true, sessionRecall: s?.sessionRecall !== false, projectFiles: [], budgetChars: 3000 });
-      memoryBlock = r.system;
+      memoryBlock = r.stable;
+      notes = r.system;
     } catch { /* recall is best effort */ }
   }
   // 0.32: the voice's personality (Voice → Voices) leads; your own instructions from Chat still apply.
   const persona = personaFor({ personality: currentVoice()?.personality, persona: s?.systemPrompt });
   const system = callSystemPrompt({ persona, date: new Date(), recent }) + memoryBlock;
-  const turns = [{ role: 'system' as const, content: system }, ...call.turns.slice(-16).map((t) => ({ role: t.role, content: t.text }))];
+  // The last 16 to 24 turns, cut 8 at a time, so most turns start the same way as the one before.
+  const from = Math.max(0, Math.floor((call.turns.length - 16) / 8) * 8);
+  const turns = withNotes([{ role: 'system' as const, content: system }, ...call.turns.slice(from).map((t) => ({ role: t.role, content: t.text }))], notes);
 
   const rc = new AbortController(); replyCtrl = rc;
   const stopReply = () => rc.abort();
