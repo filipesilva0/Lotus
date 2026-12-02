@@ -56,6 +56,25 @@ export const echoSafe = () => loopOk;
 export const playbackLevel = () => playLevel;
 
 let stopCurrent: (() => void) | null = null;
+/** 0.40: the gain of what is playing, so Lotus can lower its voice when you start talking. */
+let gainNode: GainNode | null = null;
+let ducked = false;
+
+/**
+ * 0.40: lower Lotus's voice at once while you may be cutting in (like a person pausing mid-word), and
+ * bring it back if it was only a cough or an "mm-hm". Stays lowered for the rest of the clip if asked.
+ */
+export function duckPlayback(on: boolean): void {
+  ducked = on;
+  const g = gainNode;
+  if (!g) return;
+  const t = g.context.currentTime;
+  try {
+    g.gain.cancelScheduledValues(t);
+    g.gain.setValueAtTime(g.gain.value, t);
+    g.gain.linearRampToValueAtTime(on ? 0.22 : 1, t + (on ? 0.06 : 0.25));
+  } catch { g.gain.value = on ? 0.22 : 1; }
+}
 
 /** Stops what is playing. */
 export function stopPlayback() { stopCurrent?.(); stopCurrent = null; playLevel = 0; }
@@ -75,7 +94,12 @@ export async function playThroughLoop(blob: Blob, o: { direct?: boolean; /** 0.2
   const src = c.createBufferSource();
   src.buffer = audio;
   const meter = c.createAnalyser(); meter.fftSize = 512;
-  src.connect(meter);
+  // src → gain (ducking) → meter: the meter hears what really plays, so the echo threshold follows it.
+  const gain = c.createGain();
+  gain.gain.value = ducked ? 0.22 : 1;
+  gainNode = gain;
+  src.connect(gain);
+  gain.connect(meter);
   const viaLoop = !o.direct && !!loop && loopOk !== false;
   if (viaLoop) meter.connect(loop!.dest); else meter.connect(c.destination);
   const buf = new Uint8Array(new ArrayBuffer(512));
@@ -86,7 +110,8 @@ export async function playThroughLoop(blob: Blob, o: { direct?: boolean; /** 0.2
       if (ended) return; ended = true;
       cancelAnimationFrame(raf); clearInterval(timer);
       try { src.stop(); } catch { /* not started */ }
-      try { src.disconnect(); meter.disconnect(); } catch { /* */ }
+      try { src.disconnect(); gain.disconnect(); meter.disconnect(); } catch { /* */ }
+      if (gainNode === gain) gainNode = null;
       playLevel = 0;
       if (stopCurrent === stop) stopCurrent = null;
       resolve();

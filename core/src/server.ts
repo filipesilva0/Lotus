@@ -50,6 +50,9 @@ import { guardFetch, privacyOn } from './privacy';
 import { SafetyService } from './safety';
 import { AutomationService, automationRpc } from './automations';
 import { PhoneService, phoneRpc } from './phone';
+import { makeVoiceNote } from './voiceNote';
+import { runProgram } from './video/run';
+import { entryById } from '../../src/models/library';
 
 const MAX_WORK_UPLOAD = 4 * 1024 ** 3;
 /** A safe file name for a video, picture or sound added to a Work folder; null for anything else. */
@@ -247,6 +250,19 @@ export function startServer(o: CoreOptions): CoreServer {
   const phone = phoneBox.p = new PhoneService({ db: o.db, studio: o.studio, board, automations, broadcast, fetch: net, log,
     models: async () => (await localApi.models()).map((m) => m.id),
     sees: (m) => { const x = builtins.installed().find((i) => i.id === m); return x ? !!x.mmproj : null; },
+    // 0.40: spoken replies from the phone, in your Lotus voice (a voice that needs a recording to copy is skipped).
+    voiceNote: (text, signal) => makeVoiceNote({
+      speak: (say) => {
+        let s: { builtinVoice?: string; builtinSpeaker?: number } = {};
+        try { s = JSON.parse(kvGet(o.db, 'lotus.settings.v1') || '{}'); } catch { /* defaults */ }
+        const plain = builtins.installed().filter((m) => m.kind === 'voice' && !entryById(m.id)?.tags.includes('Cloning'));
+        const voice = plain.find((m) => m.id === s.builtinVoice) ?? plain[0];
+        if (!voice) throw new Error('no Lotus voice is downloaded');
+        return builtins.speak(voice.id, say, { speaker: voice.id === s.builtinVoice && typeof s.builtinSpeaker === 'number' ? s.builtinSpeaker : 0, signal });
+      },
+      ffmpeg: () => builtins.videoTool('ffmpeg'),
+      run: async (exe, args, signal) => { await runProgram(exe, args, { signal }); },
+    }, text, signal),
     ...o.phone });
   if (o.scheduler !== false) { automations.start(); phone.apply(); }
   // MCP tool servers (Advanced mode): started now and whenever their list changes.

@@ -233,7 +233,8 @@ export interface PhoneLink {
   blocked?: number;
 }
 /** model: the chat model the bots use ('' = the same one as Chat). guests: also chat with other people (nothing private). */
-export interface PhoneStatus { telegram: PhoneLink; discord: PhoneLink; code: string; mode: 'chat' | 'tools'; model: string; guests: boolean }
+export interface PhoneStatus { telegram: PhoneLink; discord: PhoneLink; code: string; mode: 'chat' | 'tools'; model: string; guests: boolean;
+  /** 0.40: spoken replies: to your voice notes, to everything, or never. */ voice?: 'auto' | 'always' | 'off' }
 
 /** A phone message cut into pieces the app accepts (Telegram 4096 characters, Discord 2000). */
 export function splitMessage(text: string, max: number): string[] {
