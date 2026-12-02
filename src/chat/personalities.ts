@@ -22,5 +22,6 @@ export const findPersonality = (own: Personality[] | undefined, id: string | und
 
 /** Text added to the system prompt, after the soul. */
 export function personalityBlock(p: Personality | null): string {
-  return p && p.prompt.trim() ? `\n\nPersonality for this chat (${p.name}): ${p.prompt.trim()}` : '';
+  // 0.38: a personality colours replies; it never overrides what the user asked for ("just the number").
+  return p && p.prompt.trim() ? `\n\nPersonality for this chat (${p.name}): ${p.prompt.trim()}\nWhen the user asks for a format (only the number, one word, a list, no jokes), that wins over this personality.` : '';
 }

@@ -40,7 +40,7 @@ export const taskAdd: Tool = {
   name: 'task.add', label: 'Adding a task', risk: 'write',
   description: 'Add a task to the user\'s task board (the Tasks page). Use for to-dos, reminders and anything to do later.',
   parameters: { type: 'object', properties: {
-    title: { type: 'string', description: 'Short task title, e.g. "Buy milk".' },
+    title: { type: 'string', description: 'Short task title in the language the user wrote in, e.g. "Buy milk" or "Ligar à mãe".' },
     description: { type: 'string', description: 'Details (optional).' },
     status: { type: 'string', description: 'Column: backlog, todo (default), doing, review or done.', enum: STATUSES, aliases: STATUS_ALIASES },
     assignee: { type: 'string', description: '"me" (the user, default) or "lotus" (Lotus works on it by itself).', enum: ['me', 'lotus'] },
@@ -112,7 +112,7 @@ export const todoCreate: Tool = {
   name: 'todo.create', label: 'Making a to-do list', risk: 'write',
   description: 'Make a to-do list on the task board: by default one task named after the list with every item as a checklist step; with separate=true, one task per item (all labelled with the list name).',
   parameters: { type: 'object', properties: {
-    title: { type: 'string', description: 'The list name, e.g. "Groceries" or "Before the trip".' },
+    title: { type: 'string', description: 'The list name in the language the user wrote in, e.g. "Groceries" or "Antes da viagem".' },
     items: { type: 'array', description: 'The to-dos, in order.', items: { type: 'string' } },
     separate: { type: 'boolean', description: 'One task per item instead of one checklist (default false).' },
     due: { type: 'string', description: 'Due date as YYYY-MM-DD (optional).' },

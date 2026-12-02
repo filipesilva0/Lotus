@@ -12,6 +12,8 @@ import { uid } from '../lib/persist';
 import type { LotusSettings } from '../types/lotus';
 import { speak, voicePrefs } from '../voice/voice';
 import { thinkLevelOf, type ThinkLevel } from '../chat/thinkLevel';
+import { replyNotes } from '../chat/language';
+import { NOTES_CLOSE, NOTES_OPEN } from '../chat/promptCache';
 
 export const WORK_KEY = 'lotus.work.v1';
 
@@ -201,6 +203,12 @@ export function useWork(settings: LotusSettings) {
     // A stopped or cut-off reply says what it had done, so "keep going" has something to continue.
     const history = [...item.messages, user].map((m) => ({ m, text: historyContent(m) })).filter((x) => x.text.trim()).slice(-16)
       .map(({ m, text }) => ({ role: m.role, content: m.attached ? `${text}\n\n${m.attached}` : text, ...(m === user && images.length ? { images } : {}) }));
+    // 0.38: European vs Brazilian Portuguese, and "just the number", ride with the newest message.
+    const said = replyNotes(t, typeof navigator !== 'undefined' ? navigator.language : '');
+    if (said.length && history.length) {
+      const k = history.length - 1;
+      history[k] = { ...history[k], content: `${NOTES_OPEN}\n${said.join('\n\n')}${NOTES_CLOSE}${history[k].content}` };
+    }
     const ctrl = new AbortController();
     const activity = `work-${workId}`;
     reportActivity({ id: activity, kind: 'build', label: 'Working' });

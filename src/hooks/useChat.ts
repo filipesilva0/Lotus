@@ -24,7 +24,7 @@ import { effectiveNumCtx, hardware, modelCapabilities } from '../hardware/monito
 import { agentPool } from '../agents/pool';
 import { loadMemory, memoryStore, useMemoryStore } from '../memory/store';
 import { buildRecall, stableRecall } from '../memory/recall';
-import { LANGUAGE_RULE } from '../chat/language';
+import { LANGUAGE_RULE, replyNotes } from '../chat/language';
 import { maybeTidy } from '../memory/tidy';
 import { feedbackEffect, feedbackNote, type Feedback } from '../chat/feedback';
 import { considerSkill, correction, isComplexExchange, positiveFeedback, recordUse, recordWin, reflect, refineSkill, saveAsSkill, shouldReflect } from '../memory/learn';
@@ -265,6 +265,8 @@ export function useChat(settings: LotusSettings) {
       if (wantsImage(o.query ?? '', lastReply)) notes += imageInstructions(imageChoices());
       notes += pluginSystemBlock(o.query ?? '');
       notes += recall.system;
+      // 0.38: European vs Brazilian Portuguese, and "just the number" (the personality waits).
+      for (const n of replyNotes(o.query ?? '', typeof navigator !== 'undefined' ? navigator.language : '')) notes += `\n\n${n}`;
       notes += contextPayload(session0.context, o.force, Math.max(2000, budget - system.length - notes.length - sourceText.length), o.query ?? '');
       if (sourceText.trim()) {
         notes += `\n\nSources found for this question${o.web ? ' (web results are current as of today; prefer them over your training data for recent facts)' : ''}. Cite them inline as [1], [2]… only when you use them:\n${sourceText}`;

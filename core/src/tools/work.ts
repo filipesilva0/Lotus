@@ -121,7 +121,7 @@ export const artifactWrite: Tool = {
   name: 'artifact.write', label: 'Writing an artifact', risk: 'write',
   description: 'Save a deliverable for the user as a real file they can open, preview and keep. Pick the type the user asked for: a Word document (.docx; write the content as Markdown: # title, ## sections, lists, | tables |), an Excel spreadsheet (.xlsx; write CSV, first row = column names, "## Sheet name" starts another sheet, cells starting with = are formulas such as =SUM(B2:B9)), a PowerPoint deck (.pptx; Markdown, a line with --- between slides, # slide title, short bullets, "Notes:" then the speaker notes), a web page or app (.html, one self-contained file), a Markdown document (.md), a table (.csv), an image (.svg) or code (.py, .js…). Use the same filename again to replace it with a new version. Put the whole content in; never a summary of it.',
   parameters: { type: 'object', properties: {
-    title: { type: 'string', description: 'A short human title, e.g. "Trip budget".' },
+    title: { type: 'string', description: 'A short human title in the language the user wrote in, e.g. "Trip budget" or "Orçamento da viagem".' },
     filename: { type: 'string', description: 'File name with extension, e.g. report.docx, budget.xlsx, pitch.pptx, landing.html, notes.md.' },
     content: { type: 'string', description: 'The full file content (Markdown for .docx and .pptx, CSV for .xlsx).' },
   }, required: ['title', 'filename', 'content'] },
