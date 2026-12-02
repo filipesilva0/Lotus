@@ -105,6 +105,22 @@ export function pickRecall(all: MemoryItem[], matchIds: string[], o: { chatId: s
   return out;
 }
 
+// ── standing instructions (0.36) ─────────────────────────────────────────────
+
+/**
+ * Standing instructions for this chat, in a fixed order (the user's own first, then ones Lotus learned,
+ * oldest first) so the system prompt reads the same from one message to the next. At most `maxChars`.
+ */
+export function standingInstructions(memories: MemoryItem[], chatId: string, maxChars = 490): MemoryItem[] {
+  const ins = memories.filter((m) => m.kind === 'instruction' && (m.tier !== 'chat' || m.chatId === chatId));
+  const mine = (m: MemoryItem) => m.source !== 'auto';
+  const ordered = [...ins.filter(mine).sort((a, b) => a.ts - b.ts), ...ins.filter((m) => !mine(m)).sort((a, b) => a.ts - b.ts)];
+  const out: MemoryItem[] = [];
+  let left = maxChars;
+  for (const m of ordered) { const cost = m.text.length + 4; if (cost > left) continue; left -= cost; out.push(m); }
+  return out;
+}
+
 // ── tidy-up: the "sleep" pass ────────────────────────────────────────────────
 
 export interface TidyPlan {

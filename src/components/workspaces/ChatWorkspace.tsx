@@ -330,6 +330,7 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
             onSaveSkill={session.incognito ? undefined : (id) => void chat.saveSkill(id)} />
         )}
         <Composer model={settings.selectedModel} streaming={chat.isStreaming} disabled={offline} sendOnEnter={settings.sendOnEnter}
+          onTyping={session.compareOn || session.split ? undefined : chat.warm}
           models={models} onModel={(id) => onSettings({ selectedModel: id })} onOpenModels={onOpenModels}
           onAttachFolder={attachFolder} folder={session.folder ?? null} onClearFolder={() => chat.patchSession(session.id, (x) => ({ ...x, folder: undefined, folderOff: [] }))} extraCommands={[...templates.map((t) => ({ name: t.name, args: '[text]', help: t.help, kind: 'template' as const })), ...pluginCmds.map((c) => ({ name: c.name, args: c.args || undefined, help: c.help }))]}
           seesImages={sees}

@@ -22,7 +22,7 @@ import { rethinkRequest, rethinkRounds } from '../chat/rethink';
 import { effectiveNumCtx, hardware, modelCapabilities } from '../hardware/monitor';
 import { agentPool } from '../agents/pool';
 import { loadMemory, memoryStore, useMemoryStore } from '../memory/store';
-import { buildRecall } from '../memory/recall';
+import { buildRecall, stableRecall } from '../memory/recall';
 import { LANGUAGE_RULE } from '../chat/language';
 import { maybeTidy } from '../memory/tidy';
 import { feedbackEffect, feedbackNote, type Feedback } from '../chat/feedback';
@@ -36,9 +36,10 @@ import { imageChoices } from '../chat/imageChoices';
 import { installTarget } from '../setup/jobs';
 import { shouldRename, suggestTitle, withFinishedReply } from '../chat/rename';
 import { pluginSystemBlock } from '../plugins/store';
+import { historyTurns, stableSystem, withNotes } from '../chat/promptCache';
 import { noteChatSuccess } from '../lib/pro';
 import { kv, storeMode } from '../lib/store';
-import { agentAvailable, decideStep, runAgent, type AgentStep } from '../lib/agent';
+import { agentAvailable, decideStep, runAgent, warmAgent, type AgentStep } from '../lib/agent';
 import { combineRequest, finished, keepAnswer, laneHistory, settleCompare, stopCompare, type CompareAnswer, type CompareTarget } from '../chat/compare';
 import { runAnswers, streamTarget } from '../chat/compareRun';
 
@@ -244,37 +245,36 @@ export function useChat(settings: LotusSettings) {
       if (sources.length) patchMsg(sid, aiId, { sources, ...(thinNote ? { sourcesThin: true } : {}) });
       if (thinNote) sourceText += `\n${thinNote}\n`;
 
-      // 2. Build the request: system prompt, today's date, memory recall, project files, mounted files, sources.
+      // 2. Build the request. 0.36 (critique #2): the system prompt is the same for every message of every
+      //    chat (soul, style, date, rules, standing instructions), so the engine keeps it read and only reads
+      //    what is new. What changes per message (memories that fit it, plugin skills, sources, mounted files,
+      //    install or picture help) goes with the newest message as notes, never in front of the conversation.
       const proj = projectRef.current.sid === sid ? projectRef.current.files : [];
       const recall = await buildRecall({
         query: o.query ?? '', sessionId: sid, memoryOn: memOn, sessionRecall: s.sessionRecall,
         projectFiles: proj, projectOff: session0.folderOff, budgetChars: Math.floor(budget * 0.5), canSearch: s.agentTools !== false && agentAvailable(),
       });
       usedSkillIds = recall.usedSkills.map((k) => k.id);
-      // 0.25: the chat's personality and reply style go right after the soul.
-      let system = `${s.systemPrompt}${personalityBlock(findPersonality(s.personalities, session0.personalityId))}${replyStyleBlock(replyStyleOf(session0.replyStyle, s.replyStyle))}\n\nToday's date is ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Format replies with GitHub Flavored Markdown when it helps (tables, task lists, code blocks).${LANGUAGE_RULE}`;
-      system += CHOICES_INSTRUCTIONS;
-      // 0.15.1: the install and image instructions (about 2,500 characters) only go with messages that
-      // need them; on an 8 GB card every token of the system prompt delays the first word.
+      const system = stableSystem(s, session0) + recall.stable;
+      let notes = '';
       const lastReply = [...history].reverse().find((m) => m.role === 'assistant')?.content ?? '';
-      if (wantsInstall(o.query ?? '')) system += installInstructions();
-      if (wantsImage(o.query ?? '', lastReply)) system += imageInstructions(imageChoices());
-      if (s.agentTools !== false) system += '\n\nYou can organise things for the user with your tools: task.add for a single to-do, todo.create for a to-do list or checklist, routine.add to schedule something you will do by yourself on a schedule (a cron job: daily summaries, weekly reviews), and routine.once for something to do or remind once at a later time ("at 6 pm…", "remind me tomorrow…"). To calculate, check code or work with data, run it with code.run instead of guessing. Use them when the user asks, then say what you added. Your soul (this system prompt\'s persona) can change too: when the user asks you to be different from now on (name, personality, tone, standing rules), use soul.update; for facts about the user use memory.save (layer "short" for things that matter only for now, "chat" for notes about this conversation).';
-      system += pluginSystemBlock(o.query ?? '');
-      system += recall.system;
-      system += contextPayload(session0.context, o.force, Math.max(2000, budget - system.length - sourceText.length), o.query ?? '');
+      if (wantsInstall(o.query ?? '')) notes += installInstructions();
+      if (wantsImage(o.query ?? '', lastReply)) notes += imageInstructions(imageChoices());
+      notes += pluginSystemBlock(o.query ?? '');
+      notes += recall.system;
+      notes += contextPayload(session0.context, o.force, Math.max(2000, budget - system.length - notes.length - sourceText.length), o.query ?? '');
       if (sourceText.trim()) {
-        system += `\n\nSources found for this question${o.web ? ' (web results are current as of today; prefer them over your training data for recent facts)' : ''}. Cite them inline as [1], [2]… only when you use them:\n${sourceText}`;
+        notes += `\n\nSources found for this question${o.web ? ' (web results are current as of today; prefer them over your training data for recent facts)' : ''}. Cite them inline as [1], [2]… only when you use them:\n${sourceText}`;
       }
       const ri = recall.info;
       if (ri.memories || ri.sessions || ri.skills.length || ri.projectFiles) patchMsg(sid, aiId, { recall: { ...ri, skillIds: usedSkillIds } });
       const thinkOn = !!o.think && o.think !== 'off';
       patchMsg(sid, aiId, { mode: thinkOn || o.web ? { thinking: thinkOn || undefined, think: thinkOn ? o.think : undefined, web: o.web || undefined } : undefined });
 
-      const turns: ChatTurn[] = [
+      const turns: ChatTurn[] = withNotes([
         { role: 'system', content: system },
-        ...history.filter((m) => m.content || m.images?.length).map((m) => ({ role: m.role === 'system' ? 'system' : m.role, content: m.content, images: m.images }) as ChatTurn),
-      ];
+        ...historyTurns(history),
+      ], notes);
 
       // 3. Stream (Thinking mode runs its passes first).
       const nativeThinking = s.llmBackend === 'ollama' && (await modelCapabilities(o.model)).includes('thinking');
@@ -795,6 +795,33 @@ export function useChat(settings: LotusSettings) {
     void memoryStore.index(indexable(s, s.messages));
   }, [mutate]);
 
+  // 0.36 (critique #2): while the user types, the engine reads the system prompt, the tools and the
+  // conversation so far (and loads the model if it isn't loaded), so the reply starts as soon as they send.
+  // Once per chat state: the same request as the real reply (generate) up to the new message.
+  const warmed = useRef('');
+  const warm = useCallback(() => {
+    const s = setRef.current;
+    const session = ref.current.find((x) => x.id === activeId);
+    const model = s.selectedModel;
+    if (!session || !model || abort.current || s.agentTools === false || !agentAvailable()) return;
+    const memOn = memoryOnFor(session);
+    const o = genOpts(session, model, '');
+    const key = JSON.stringify([session.id, session.messages.length, session.messages[session.messages.length - 1]?.content.length ?? 0, model, o.think, o.web, memOn, session.folder ?? '', session.personalityId ?? '', session.replyStyle ?? '', s.systemPrompt.length, new Date().toDateString()]);
+    if (warmed.current === key) return;
+    warmed.current = key;
+    const budget = Math.max(4000, hardware.get().plan.contextBudgetTokens * 4);
+    const proj = projectRef.current.sid === session.id ? projectRef.current.files : [];
+    const system = stableSystem(s, session) + stableRecall({ projectFiles: proj, projectOff: session.folderOff, memoryOn: memOn, budgetChars: Math.floor(budget * 0.5), sessionId: session.id }).text;
+    const turns = [{ role: 'system' as const, content: system }, ...historyTurns(session.messages), { role: 'user' as const, content: '' }];
+    const think = o.think && o.think !== 'off' ? o.think : false;
+    warmAgent({
+      model, prompt: '', chatId: session.id,
+      messages: turns.map((t) => ({ role: t.role as 'system' | 'user' | 'assistant', content: t.content, images: t.images })),
+      options: { numCtx: effectiveNumCtx() },
+      think, memoryOn: memOn, web: !!o.web, folders: session.folder ? [session.folder] : [],
+    });
+  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const addContext = useCallback((item: ContextItem) => patchSession(activeId, (s) => ({ ...s, context: [...(s.context ?? []), item] })), [activeId, patchSession]);
   const patchContext = useCallback((fn: (c: ContextItem[]) => ContextItem[]) => patchSession(activeId, (s) => ({ ...s, context: fn(s.context ?? []) })), [activeId, patchSession]);
   const setProjectContext = useCallback((sid: string, files: ContextFile[]) => { projectRef.current = { sid, files }; }, []);
@@ -802,6 +829,6 @@ export function useChat(settings: LotusSettings) {
   return {
     sessions, active, activeId: active?.id ?? '', setActiveId, folders, setFolders, memory, setMemory, isStreaming, raw,
     send, sendCompare, keepCompared, newSplit, sendSplit, splitToChat, answerPoll, decideInstall, decideImage, decideAgentStep, saveSkill, stop, regenerate, editMessage, switchTo, rewindTo, cancelRewind, branchChat, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
-    patchSession, addContext, patchContext, estimateTokens, toggleMemory, setProjectContext,
+    patchSession, addContext, patchContext, estimateTokens, toggleMemory, setProjectContext, warm,
   };
 }

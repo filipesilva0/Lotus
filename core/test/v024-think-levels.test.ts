@@ -47,16 +47,18 @@ const isReview = (ms: WireMsg[], body: { tools?: unknown[] }) => !body.tools?.le
 const isAnalysis = (ms: WireMsg[], body: { tools?: unknown[] }) => !body.tools?.length && String(last(ms, 'user')?.content ?? '').includes('analyse the user');
 
 /** Runs one question at a level against a fake engine whose review always finds a problem. */
-async function run(level: boolean | ThinkLevel, model = 'fake') {
+async function run(level: boolean | ThinkLevel, model = 'fake', caps = ['completion', 'tools']) {
   __clearCapCache();
-  const seen = { analysis: [] as number[], reviews: 0, toolTurnThink: [] as unknown[], asideThink: [] as unknown[] };
+  const seen = { analysis: [] as number[], reviews: 0, toolTurnThink: [] as unknown[], asideThink: [] as unknown[], toolTurnTokens: [] as number[], lastUser: [] as string[] };
   const ol = fakeOllama((ms, body) => {
     const b = body as { tools?: unknown[]; think?: unknown; options?: { num_predict?: number } };
     if (isAnalysis(ms, b)) { seen.analysis.push(b.options?.num_predict ?? 0); seen.asideThink.push(b.think); return { content: 'A plan.' }; }
     if (isReview(ms, b)) { seen.reviews++; seen.asideThink.push(b.think); return { content: 'Say which city.' }; }
     seen.toolTurnThink.push(b.think);
+    seen.toolTurnTokens.push(b.options?.num_predict ?? 0);
+    seen.lastUser.push(String(last(ms, 'user')?.content ?? ''));
     return { content: 'Paris is the capital of France.' };
-  }, { capabilities: ['completion', 'tools', 'thinking'] });
+  }, { capabilities: caps });
   stops.push(ol.stop);
   const h = harness(ol.url, model);
   const out = await runAgent(h.req('capital of france?', level), h.deps);
@@ -85,7 +87,7 @@ describe('thinking levels', () => {
     expect(out.content).toBe('Paris is the capital of France.');
   });
 
-  test('Low and Medium think first (Low shorter) and do not check the answer', async () => {
+  test('a model that can\'t think: Low and Medium think first (Low shorter) and do not check the answer', async () => {
     const low = await run('low');
     const med = await run('medium');
     expect(low.seen.analysis.length).toBe(1);
@@ -94,7 +96,7 @@ describe('thinking levels', () => {
     expect(low.seen.reviews + med.seen.reviews).toBe(0);
   });
 
-  test('High checks the answer once (like Think on before), Max up to twice', async () => {
+  test('a model that can\'t think: High checks the answer once (like Think on before), Max up to twice', async () => {
     const high = await run('high');
     const legacy = await run(true);
     const max = await run('max');
@@ -104,19 +106,40 @@ describe('thinking levels', () => {
     expect(max.seen.analysis[0]).toBeGreaterThan(high.seen.analysis[0]);
   });
 
-  test('tool turns never reason at any level; the thinking turns do', async () => {
+  test('a model that can\'t think: no turn asks it to reason', async () => {
     for (const l of ['low', 'high', 'max'] as const) {
       const { seen } = await run(l);
-      expect(seen.asideThink.every((t) => t === true)).toBe(true);
       expect(seen.toolTurnThink.every((t) => t === false || t === undefined)).toBe(true);
     }
   });
 
+  // 0.36 (critique #3): a model that thinks by itself uses its own thinking at the level, with no extra rounds.
+  test('a thinking model: no analysis round, every turn thinks, more room per turn; Max checks once', async () => {
+    const T = ['completion', 'tools', 'thinking'];
+    for (const l of ['low', 'medium', 'high'] as const) {
+      const { seen, out } = await run(l, 'fake', T);
+      expect(seen.analysis).toEqual([]);
+      expect(seen.reviews).toBe(0);
+      expect(seen.toolTurnThink.every((t) => t === true)).toBe(true);
+      expect(seen.toolTurnTokens[0]).toBeGreaterThan(4096);
+      expect(out.content).toBe('Paris is the capital of France.');
+    }
+    const low = await run('low', 'fake', T);
+    expect(low.seen.lastUser[0]).toContain('Think briefly');
+    const max = await run('max', 'fake', T);
+    expect(max.seen.analysis).toEqual([]);
+    expect(max.seen.reviews).toBe(1);
+    const off = await run('off', 'fake', T);
+    expect(off.seen.toolTurnThink.every((t) => t === false)).toBe(true);
+    expect(thinkPlan('medium', true)).toMatchObject({ analyse: 0, reviews: 0, native: true });
+  });
+
   test('gpt-oss on Ollama gets the level as its reasoning effort', async () => {
-    const low = await run('low', 'gpt-oss:20b');
-    expect(low.seen.asideThink).toEqual(['low']);
-    const max = await run('max', 'gpt-oss:20b');
-    expect(max.seen.asideThink.every((t) => t === 'high')).toBe(true);
+    const T = ['completion', 'tools', 'thinking'];
+    const low = await run('low', 'gpt-oss:20b', T);
+    expect(low.seen.toolTurnThink.every((t) => t === 'low')).toBe(true);
+    const max = await run('max', 'gpt-oss:20b', T);
+    expect([...max.seen.toolTurnThink, ...max.seen.asideThink].every((t) => t === 'high')).toBe(true);
   });
 });
 

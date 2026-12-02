@@ -10,6 +10,7 @@
 //   agent_runs   { limit? } → recent runs
 // Events: { type: 'agent', runId, kind: 'token' | 'thinking' | 'reset' | 'step' | 'stats' | 'done' | 'error', … }
 
+import { withoutNotes } from '../../../src/chat/promptCache';
 import { ROUTINE_TOOLS } from '../tools/routines';
 import { SOUL_TOOLS } from '../tools/soul';
 import { statSync } from 'node:fs';
@@ -173,6 +174,8 @@ export interface StartArgs {
   /** Run history (phase 2): where the run came from, and the task/routine it belongs to. */
   source?: RunSource;
   ref?: string;
+  /** 0.36: only read the conversation into the engine's memory (Chat, while the user types): no reply, no run history. */
+  warm?: boolean;
 }
 
 /** Where a run came from when the caller didn't say. */
@@ -215,8 +218,12 @@ export class AgentService {
     return [...new Set(all)];
   }
 
-  toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId' | 'folders'> & { prompt?: string }): Tool[] {
+  toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId' | 'folders'> & { prompt?: string; messages?: StartArgs['messages'] }): Tool[] {
     const s = readAgentSettings(this.o.db);
+    // 0.36: tools picked by what the user said look at the whole conversation, not only the newest message:
+    // once a chat talks about faces or git the tools stay, so the tool list (read before the conversation)
+    // stays the same from one message to the next and the engine keeps it read.
+    const said = [a.prompt ?? '', ...(a.messages ?? []).filter((m) => m.role === 'user').map((m) => withoutNotes(m.content))].join('\n');
     // 0.27: privacy mode leaves out tool servers you added (they may go online on their own).
     const mcp = s.privacy ? [] : this.mcp?.tools() ?? [];
     for (const t of mcp) this.registry.add(t);
@@ -232,8 +239,8 @@ export class AgentService {
       if (WORK_ONLY.has(t.name) && !a.workId) return false;
       // 0.15.1: the face designer's long list of colours, shapes and expressions only goes to a chat that
       // talks about faces or avatars (it is mostly for Work's helpers); every token here slows the first reply.
-      if (t.name === 'avatar.create' && !a.workId && !AVATAR_WORDS.test(a.prompt ?? '')) return false;
-      if (t.name.startsWith('git.') && !a.workId && !(a.folders?.length) && !GIT_WORDS.test(a.prompt ?? '')) return false;
+      if (t.name === 'avatar.create' && !a.workId && !AVATAR_WORDS.test(said)) return false;
+      if (t.name.startsWith('git.') && !a.workId && !(a.folders?.length) && !GIT_WORDS.test(said)) return false;
       if (t.name.startsWith('computer.') && !s.computerUse) return false;
       if (t.name.startsWith('browser.') && !s.browserUse) return false;
       return true;
@@ -283,13 +290,16 @@ export class AgentService {
   start(a: StartArgs, listen?: (e: AgentEvent) => void): { runId: string } {
     if (!a.model) throw new Error('No model selected. Pick one in the chat box, or download one in Settings → Models.');
     if (!Array.isArray(a.messages) || !a.messages.length) throw new Error('Nothing to send.');
+    // A warm-up never gets in the way: not while a picture or clip is being made (it would load the chat
+    // model into the memory the picture needs), and not while another run is using the engine.
+    if (a.warm && (this.runs.size > 0 || this.o.builtins?.imageEngineBusy())) return { runId: '' };
     const s = readAgentSettings(this.o.db);
     const runId = `run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
     const ctrl = new AbortController();
     this.runs.set(runId, ctrl);
     const source = sourceOf(a);
-    startRun(this.o.db, { id: runId, chatId: a.chatId, model: a.model, prompt: a.prompt ?? '', source, ref: a.ref ?? (source === 'work' ? a.workId : undefined) });
-    const emit = (e: AgentEvent) => { this.o.broadcast({ type: 'agent', runId, ...e }); try { listen?.(e); } catch { /* a listener's bug must not stop the run */ } };
+    if (!a.warm) startRun(this.o.db, { id: runId, chatId: a.chatId, model: a.model, prompt: a.prompt ?? '', source, ref: a.ref ?? (source === 'work' ? a.workId : undefined) });
+    const emit = (e: AgentEvent) => { if (a.warm) return; this.o.broadcast({ type: 'agent', runId, ...e }); try { listen?.(e); } catch { /* a listener's bug must not stop the run */ } };
     const fetchFn = this.o.fetch ?? fetch;
     let ollama = 'http://127.0.0.1:11434', auth: string | null = null;
     try { const m = JSON.parse(kvGet(this.o.db, 'lotus.engineUrls.v1') || '{}'); if (m.ollama) ollama = String(m.ollama).replace(/\/+$/, ''); } catch { /* default */ }
@@ -339,7 +349,7 @@ export class AgentService {
       messages[0] = { ...messages[0], content: `${messages[0].content}\n\nFolders you can use with the file tools: ${folders.join(', ')} (the last one is the Lotus Studio folder; save new notes there unless the user names another place).${note}` };
     }
 
-    const llm: { backend: 'ollama' | 'llamacpp'; nativeTools?: boolean; url: string; auth: string | null; fetch: typeof fetchFn; growCtx?: (tokens: number) => Promise<string> } & NonNullable<StartArgs['options']> = {
+    const llm: { backend: 'ollama' | 'llamacpp'; nativeTools?: boolean; url: string; auth: string | null; fetch: typeof fetchFn; growCtx?: (tokens: number) => Promise<string>; ready?: () => Promise<string> } & NonNullable<StartArgs['options']> = {
       // STATE #7: a server the user runs (llama-server, LM Studio, vLLM) gets the OpenAI tool list too, with
       // its access key; one that refuses tools falls back to tags (loop.ts).
       backend: s.backend === 'ollama' ? 'ollama' : 'llamacpp', nativeTools: s.backend !== 'ollama',
@@ -354,12 +364,17 @@ export class AgentService {
           if (!this.o.builtins) throw new Error('The built-in chat engine is not available in this build.');
           const b = this.o.builtins;
           // Auto (the default) sizes the context to free video memory; otherwise the chat's own setting.
-          llm.url = await b.ensureChat(a.model, s.autoScale ? { auto: true } : { ctx: a.options?.numCtx || s.contextWindow || undefined });
+          const want = s.autoScale ? { auto: true } : { ctx: a.options?.numCtx || s.contextWindow || undefined };
+          llm.url = await b.ensureChat(a.model, want);
           llm.growCtx = async (tokens) => { const url = await b.ensureChat(a.model, { ctx: tokens, grow: true }); llm.url = url; return url; };
+          // 0.36: a picture or clip in the middle of the job may have switched the chat model off to make room
+          // on the card. Every model turn asks for it again (instant when it is still running).
+          llm.ready = async () => { llm.url = await b.ensureChat(a.model, want); return llm.url; };
         }
         const out = await runAgent({
           runId, model: a.model, messages, tools, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: workDir ? 24 : undefined, think: a.think ?? false,
           planFirst: planFirstFor(s.planFirst, { work: !!workDir, unattended: a.unattended }), trusted,
+          warm: a.warm,
           // 0.21: whether the built-in model can see pictures (it has a vision projector).
           vision: s.backend === 'builtin' ? !!this.o.builtins?.installed().find((m) => m.id === a.model)?.mmproj : undefined,
         }, {
@@ -384,6 +399,7 @@ export class AgentService {
           approve: (st) => this.waitFor(runId, st, ctrl.signal, !!a.unattended),
           checkpoint,
         });
+        if (a.warm) return;
         // 0.21: in Work, long code in the answer is saved as files (cards under the answer), not shown inline.
         if (workDir && out.content && !ctrl.signal.aborted) {
           try {
@@ -405,6 +421,7 @@ export class AgentService {
         // Only Stop ends a run quietly. An engine request cut off for another reason (the engine was
         // restarted or swapped models, or Lotus is closing) is an error that says why, so the reply
         // never shows a bare "Stopped." the user didn't ask for.
+        if (a.warm) { if (!ctrl.signal.aborted) this.o.log?.(`agent warm-up: ${(e as Error)?.message ?? e}`); return; }
         const stopped = ctrl.signal.aborted;
         const message = stopped ? STOPPED_BY_YOU : (e as Error)?.name === 'AbortError' ? ENGINE_CUT_OFF : (e as Error)?.message || String(e);
         finishRun(this.o.db, runId, { status: stopped ? 'stopped' : 'error', reply: message });

@@ -15,8 +15,15 @@ export interface ThinkPlan {
   reviews: number;
   /** Reasoning depth asked of models that take one (gpt-oss, Inkling); others just think or don't. */
   effort?: 'low' | 'medium' | 'high';
+  /** 0.36: the model thinks by itself (its own reasoning, every turn); Lotus adds no thinking turns. */
+  native?: boolean;
+  /** 0.36, native: tokens one turn may use, thinking included (the answer still needs room after it). */
+  turnTokens?: number;
+  /** 0.36, native: a word on how long to think, for models that take no effort setting (Gemma, Qwen). */
+  hint?: string;
 }
 
+/** Models that can't think by themselves: Lotus's own thinking turn first, and checks of the answer after. */
 const PLANS: Record<ThinkLevel, ThinkPlan> = {
   off: { analyse: 0, reviews: 0 },
   low: { analyse: 500, reviews: 0, effort: 'low' },
@@ -25,17 +32,36 @@ const PLANS: Record<ThinkLevel, ThinkPlan> = {
   max: { analyse: 2400, reviews: 2, effort: 'high' },
 };
 
+/**
+ * 0.36 (critique #3): models that think by themselves (Gemma 4, Qwen 3, gpt-oss, DeepSeek R1…). Their own
+ * reasoning is faster and more accurate than Lotus's extra rounds: Medium used to take 55 s and answer 22
+ * where the model alone took 10 s and answered 19. The level sets how long the model thinks; only Max adds
+ * one check of the answer.
+ */
+const NATIVE: Record<Exclude<ThinkLevel, 'off'>, ThinkPlan> = {
+  low: { analyse: 0, reviews: 0, effort: 'low', native: true, turnTokens: 6144, hint: 'Think briefly: a few short steps, then answer.' },
+  medium: { analyse: 0, reviews: 0, effort: 'medium', native: true, turnTokens: 10240 },
+  high: { analyse: 0, reviews: 0, effort: 'high', native: true, turnTokens: 16384, hint: 'Think carefully and step by step, and check your result before you answer.' },
+  max: { analyse: 0, reviews: 1, effort: 'high', native: true, turnTokens: 24576, hint: 'Think as carefully as you can, step by step. Check every number and claim before you answer.' },
+};
+
 export function thinkLevel(v: unknown): ThinkLevel {
   if (v === true) return 'high';
   return typeof v === 'string' && v in PLANS ? (v as ThinkLevel) : 'off';
 }
 
 /**
- * What a level does. Every level keeps the tool turns plain (no reasoning): a small model on a small card
- * could think for minutes before a tool call. Higher levels add a longer thinking turn first and checks of
- * the answer after, so they cost time but no extra memory, on any computer.
+ * What a level does. `native`: the model can think by itself, so the level sets its own thinking. Otherwise
+ * the tool turns stay plain and higher levels add a thinking turn first and checks of the answer after, so
+ * they cost time but no extra memory, on any computer.
  */
-export const thinkPlan = (v: unknown): ThinkPlan => PLANS[thinkLevel(v)];
+export const thinkPlan = (v: unknown, native = false): ThinkPlan => {
+  const l = thinkLevel(v);
+  return native && l !== 'off' ? NATIVE[l] : PLANS[l];
+};
+
+/** 0.36: a chat template that has a thinking switch or thinking tags (llama-server's /props chat_template). */
+export const templateThinks = (template: string) => /enable_thinking|reasoning_content|reasoning_effort|<think>|<\|think\|>|<\|channel\|>analysis|\bthinking\b/i.test(template);
 
 export function analysePrompt(tools: Pick<Tool, 'name' | 'label'>[]): string {
   const list = tools.length ? `\nTools you will be able to use next: ${tools.map((t) => `${t.name} (${t.label.toLowerCase()})`).join(', ')}.` : '';
