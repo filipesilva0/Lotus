@@ -395,8 +395,22 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
       </div>
 
       <InspectorPane label="Voice settings">
-        <div className="h-11 shrink-0 flex items-center px-4 border-b border-[var(--sep)] text-[13px] font-semibold">Settings</div>
+        <div className="h-11 shrink-0 flex items-center px-4 border-b border-[var(--sep)] text-[13px] font-semibold">{mode === 'dictate' ? 'Speech to Text Settings' : 'Settings'}</div>
         <div className="flex-1 min-h-0 overflow-y-auto">
+          {/* 0.38 (critique #9): Speech to Text shows its own settings, not the speaking ones (moods, effects). */}
+          {mode === 'dictate' ? <>
+          <Section title="Speech to Text">
+            {dictation.length ? (
+              <Select aria-label="Dictation model" value={dictModel?.id ?? ''} onChange={(e) => onSettings({ builtinDictation: e.target.value })}>
+                {dictation.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+              </Select>
+            ) : <p className="text-[12px] text-[var(--color-text-muted)]">Get Whisper in <button type="button" className="underline" onClick={onOpenModels}>Models</button> to turn speech into text.</p>}
+          </Section>
+          <Section title="Microphone">
+            <MicPicker />
+          </Section>
+            <p className="px-4 pb-3 text-[12px] text-[var(--color-text-muted)] leading-snug">The language is in the bar below; Detect works for most recordings. Pick it yourself for short clips or strong accents.</p>
+          </> : <>
           <Section title="Voice">
             <Select aria-label="Voice" value={voice?.id ?? ''} onChange={(e) => studio.setSelected(e.target.value)} disabled={!studio.options.length}>
               {!studio.options.length && <option value="">No voice downloaded</option>}
@@ -429,9 +443,10 @@ export const BuiltinVoice: React.FC<{ models: MenuModel[]; settings: LotusSettin
               </Select>
             ) : <p className="text-[12px] text-[var(--color-text-muted)]">Get Whisper in <button type="button" className="underline" onClick={onOpenModels}>Models</button> to turn speech into text.</p>}
           </Section>
+          </>}
           <Section title="Engine">
             <KV k="Engine" v={engineOk ? 'Lotus (sherpa-onnx)' : 'Not installed'} />
-            <KV k="Voices" v={studio.options.length} />
+            {mode !== 'dictate' && <KV k="Voices" v={studio.options.length} />}
             <KV k="Saved in" v="Lotus Studio/Audio" />
             <p className="mt-2 flex items-start gap-1.5 text-[12px] text-[var(--color-text-muted)] leading-snug"><BookOpen className="w-3.5 h-3.5 shrink-0 mt-0.5" />Copying a voice needs PocketTTS or ZipVoice from Models. Only copy voices you have permission to use.</p>
           </Section>

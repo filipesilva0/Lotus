@@ -74,7 +74,7 @@ export class SttServers {
     const s = await this.get(exe, args);
     if (!s) return null;
     s.busy++;
-    try { return await this.send(s.port, wav, signal); }
+    try { return await this.send(s.port, padSilence(wav), signal); }
     catch (e) {
       if ((e as Error).name === 'AbortError') throw e;
       this.d.log?.(`warm dictation failed, using the one-off program: ${(e as Error).message}`);
@@ -168,4 +168,17 @@ export class SttServers {
       ws.onclose = () => finish(() => reject(new Error('the dictation server closed the connection')));
     });
   }
+}
+
+/**
+ * 0.38 (critique #9: "Hello!" was dropped from a 2-second clip): Whisper often misses a word that starts
+ * right at the first sample. A little silence before and after gives it room. Long recordings are
+ * left alone.
+ */
+export function padSilence(wav: { rate: number; samples: Float32Array }, seconds = 0.4): { rate: number; samples: Float32Array } {
+  if (wav.samples.length > wav.rate * 120) return wav;
+  const pad = Math.round(wav.rate * seconds);
+  const out = new Float32Array(wav.samples.length + pad * 2);
+  out.set(wav.samples, pad);
+  return { rate: wav.rate, samples: out };
 }

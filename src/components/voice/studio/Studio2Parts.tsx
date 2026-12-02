@@ -2,13 +2,14 @@
 // language, a voice designed from a description, personalities, and one list of every voice engine.
 
 import React, { useMemo, useState } from 'react';
-import { Check, Drama, Languages, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import { Check, Download, Drama, Languages, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import { MenuItem, Popover, SliderField } from '../../common/Pane';
 import { ModeButton } from '../../common/PromptBox';
 import { Banner, Btn, Select, TextArea, TextInput, cx } from '../../common/ui';
 import { ClipAudio } from './parts';
 import { deleteMedia } from '../../../lib/core';
-import { useBuiltins } from '../../../lib/builtins';
+import { installModel, useBuiltins } from '../../../lib/builtins';
+import { LIBRARY } from '../../../models/library';
 import { TRANSLATE_LANGS, withEffects, type VoiceOption } from '../../../voice/studio';
 import {
   DELIVERY_TAGS, DESIGN_EXAMPLES, MOODS, NEUTRAL, PERSONALITIES, VOICE_ENGINES, designVoice, engineFit, engineOf, isNeutral,
@@ -70,7 +71,9 @@ export const DesignVoicePanel: React.FC<{ studio: Studio; onSaved: (id: string) 
   const [clip, setClip] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const design: VoiceDesign | null = useMemo(() => (desc.trim() ? designVoice(desc, studio.options) : null), [desc, studio.options]);
+  const catalog = useMemo(() => LIBRARY.filter((e) => e.kind === 'voice' && e.builtin).map((e) => ({ id: e.id, title: e.title })), []);
+  const design: VoiceDesign | null = useMemo(() => (desc.trim() ? designVoice(desc, studio.options, catalog) : null), [desc, studio.options, catalog]);
+  const [getting, setGetting] = useState<string | null>(null);
   const option = (d: VoiceDesign): VoiceOption => ({ ...d.base, speed: d.speed, effects: d.effects, delivery: d.delivery });
   const hear = async () => {
     if (!design) return;
@@ -91,7 +94,16 @@ export const DesignVoicePanel: React.FC<{ studio: Studio; onSaved: (id: string) 
       {design && (
         <div className="p-3 rounded-[12px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] space-y-2">
           <p className="text-[13px]"><Sparkles className="inline w-3.5 h-3.5 mr-1 text-[var(--color-accent-fill)]" />{design.why.join(' · ')}</p>
-          {design.missing.length > 0 && <p className="text-[12px] text-[var(--c-orange)]">Not on this PC yet: {design.missing.join(', ')}. <button type="button" className="underline" onClick={onOpenModels}>Get more voices</button>.</p>}
+          {design.missing.length > 0 && (
+            <div className="text-[12px] text-[var(--c-orange)] space-y-1.5">
+              <p>Not on this PC yet: {design.missing.join(', ')}. Until then it uses the closest voice above.</p>
+              {design.get
+                ? getting === design.get.id
+                  ? <p className="text-[var(--color-text-muted)]">Downloading {design.get.title}. It joins the voices when it’s done; describe the voice again then.</p>
+                  : <Btn size="sm" icon={<Download className="w-3 h-3" />} onClick={() => { const g = design.get!; setGetting(g.id); void installModel(g.id).catch((e) => { setGetting(null); setErr((e as Error).message); }); }}>Get {design.get.title}</Btn>
+                : <button type="button" className="underline" onClick={onOpenModels}>Get more voices</button>}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <Btn size="sm" loading={busy} icon={<Volume2 className="w-3 h-3" />} onClick={() => void hear()}>Hear It</Btn>
             <div className="flex-1 min-w-[160px]"><TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (optional)" aria-label="Name for the voice" /></div>
@@ -101,7 +113,7 @@ export const DesignVoicePanel: React.FC<{ studio: Studio; onSaved: (id: string) 
         </div>
       )}
       {err && <Banner tone="error">{err}</Banner>}
-      <p className="text-[12px] text-[var(--color-text-muted)] leading-snug">Lotus picks the closest built-in voice on this PC and shapes it (pitch, pace, tone, mood). It needs no extra download and works on any computer. Voicebox users can also design voices with Qwen3-TTS there.</p>
+      <p className="text-[12px] text-[var(--color-text-muted)] leading-snug">Lotus starts from the closest voice on this PC (language, accent, man or woman) and shapes it: pitch, pace, tone and mood. It doesn’t invent a brand-new voice. To sound like a particular person, copy a voice from a recording of them (with their permission) in Copy a Voice.</p>
     </div>
   );
 };
@@ -124,8 +136,12 @@ export const PersonalityPanel: React.FC<{ value?: string; onChange: (persona: st
 
 /** Every voice engine Lotus can use, what each is good at, and whether it fits this PC. */
 export const EngineList: React.FC<{ inUse?: string; onOpenModels: () => void }> = ({ inUse, onOpenModels }) => {
-  const m = useBuiltins().machine;
+  const b = useBuiltins();
+  const m = b.machine;
   const pc = m ? { gpu: m.gpu, vramGb: m.vramGb, ramGb: m.ramGb, os: m.os } : null;
+  // 0.38 (critique #9): Kokoro had a green dot and "Built into Lotus" without being downloaded. The dot
+  // still says whether it suits this PC; the line under it now says whether it is here.
+  const here = new Set(b.models.filter((x) => x.kind === 'voice').map((x) => LIBRARY.find((e) => e.id === (x.entryId ?? x.id))?.voice?.engine).filter(Boolean).map((x) => (x === 'pocket' ? 'pocket-tts' : x)) as string[]);
   return (
     <div className="rounded-[12px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] divide-y divide-[var(--sep)]">
       {VOICE_ENGINES.map((e) => {
@@ -136,7 +152,10 @@ export const EngineList: React.FC<{ inUse?: string; onOpenModels: () => void }> 
             <div className="flex-1 min-w-0">
               <p className="text-[13px] font-medium">{e.name}{inUse && engineOf(inUse) === e.id ? <span className="ml-1.5 text-[12px] font-normal text-[var(--color-accent-vibrant)]">in use</span> : null}{e.clones ? <span className="ml-1.5 text-[12px] font-normal text-[var(--color-text-muted)]">copies voices</span> : null}</p>
               <p className="text-[12px] text-[var(--color-text-muted)] leading-snug">{e.goodAt}. {e.languages}. {f.note}</p>
-              <p className="text-[12px] text-[var(--color-text-muted)]">{e.how === 'built-in' ? 'Built into Lotus' : e.how === 'one-click' ? 'One-click install' : e.how === 'separate app' ? 'Separate app' : 'Part of your system'} · {e.licence}</p>
+              <p className="text-[12px] text-[var(--color-text-muted)]">
+                {e.how === 'built-in'
+                  ? here.has(e.id) ? <span className="text-[var(--c-green)] font-medium">Downloaded</span> : <>Runs in Lotus · <span className="font-medium text-[var(--color-text-main)]">not downloaded yet</span></>
+                  : e.how === 'one-click' ? 'One-click install' : e.how === 'separate app' ? 'Separate app' : 'Part of your system'} · {e.licence}</p>
             </div>
           </div>
         );

@@ -407,7 +407,8 @@ const KOKORO_EN = ['af_alloy', 'af_aoede', 'af_bella', 'af_heart', 'af_jessica',
 
 export const VOICE_MODELS: LibEntry[] = [
   { id: 'kokoro', kind: 'voice', tier: 'balanced', title: 'Kokoro', maker: 'hexgrad', licence: 'Apache-2.0', tags: ['Many voices'], vramGb: 0, diskGb: 0.35,
-    blurb: voicePick('kokoro')?.blurb ?? 'Natural voices, fast even without a GPU.',
+    // 0.38: its own words. Voicebox's Kokoro has 50+ voices in several languages; this one has 28 English ones.
+    blurb: '28 natural English voices (American and British), fast even without a graphics card.',
     builtin: { files: [{ url: SHERPA('tts-models', 'kokoro-en-v0_19.tar.bz2'), path: 'voice/kokoro', gb: 0.33, archive: true }] },
     voice: { engine: 'kokoro', languages: ['en'], speakers: KOKORO_EN.map((name, id) => ({ id, name })) }, voicebox: voicePick('kokoro')?.match },
   { id: 'piper-en-us-lessac', kind: 'voice', tier: 'quick', title: 'Piper · Lessac (US English)', maker: 'Rhasspy', licence: 'Varies by voice', tags: ['Tiny'], vramGb: 0, diskGb: 0.07,

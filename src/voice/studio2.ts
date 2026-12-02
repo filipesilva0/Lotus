@@ -212,6 +212,8 @@ export interface VoiceDesign {
   delivery: Delivery;
   /** A short plain-words explanation, one item per thing Lotus matched. */
   why: string[];
+  /** 0.38: a voice Lotus can download that fits the description better (language, accent, gender). */
+  get?: { id: string; title: string };
   /** Asked for something no voice here has (a language, a woman's voice…). */
   missing: string[];
 }
@@ -224,7 +226,7 @@ const hashOf = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length
  * Works with every voice engine and on every PC (no extra model): it picks among the voices you have
  * and shapes them. Voices you copied are left out (designs start from built-in speakers).
  */
-export function designVoice(description: string, options: VoiceOption[]): VoiceDesign | null {
+export function designVoice(description: string, options: VoiceOption[], catalog: { id: string; title: string }[] = []): VoiceDesign | null {
   const d = ` ${description.toLowerCase()} `;
   const pool = options.filter((o) => o.ready && !o.mine);
   if (!pool.length) return null;
@@ -251,8 +253,20 @@ export function designVoice(description: string, options: VoiceOption[]): VoiceD
   const ties = ranked.filter((o) => score(o) === best);
   const base = ties[h % ties.length];
   const bt = traitsOf(base);
-  if (want.lang && bt.lang !== want.lang) missing.push('a voice in that language (get one in Models)');
-  if (want.gender && bt.gender && bt.gender !== want.gender) missing.push(want.gender === 'f' ? 'a woman’s voice in that language' : 'a man’s voice in that language');
+  // 0.38 (critique #9): "Friendly Brazilian woman" quietly became a European Portuguese voice. Say what
+  // is missing, accent included, and name a voice Lotus can download that fits.
+  const langName = LANG_NAME[want.lang ?? ''] ?? 'that language';
+  const accentName = want.accent ? ACCENT_NAME[want.accent] : undefined;
+  if (want.lang && bt.lang !== want.lang) missing.push(`a voice in ${accentName ?? langName}`);
+  else if (want.accent && bt.accent && bt.accent !== want.accent) missing.push(`a ${accentName} voice (${base.name} has a ${ACCENT_NAME[bt.accent] ?? 'different'} accent)`);
+  if (want.gender && bt.gender && bt.gender !== want.gender) missing.push(want.gender === 'f' ? `a woman’s voice in ${accentName ?? langName}` : `a man’s voice in ${accentName ?? langName}`);
+  let get: VoiceDesign['get'];
+  if (missing.length && want.lang) {
+    const fits = catalog.map((c) => ({ c, t: traitsOf({ name: c.title, detail: '' }) }))
+      .filter(({ t }) => t.lang === want.lang && (!want.accent || !t.accent || t.accent === want.accent))
+      .sort((a, b) => Number(b.t.accent === want.accent) - Number(a.t.accent === want.accent) || Number(b.t.gender === want.gender) - Number(a.t.gender === want.gender));
+    if (fits[0]) get = { id: fits[0].c.id, title: fits[0].c.title };
+  }
   why.push(`Starts from ${base.name}`);
 
   let speed = 1, pitch = 0;
@@ -285,8 +299,11 @@ export function designVoice(description: string, options: VoiceOption[]): VoiceD
       : has(/\b(angry|grumpy|furious|villain)\b/) ? 'angry' : has(/\b(scared|afraid|frightened)\b/) ? 'scared' : 'neutral';
   if (mood !== 'neutral') why.push(`${MOODS.find((m) => m.id === mood)!.label.toLowerCase()} by default`);
   if (pitch) fx.pitch = round2(clamp((fx.pitch ?? 0) + pitch, -6, 6));
-  return { base, speed: round2(clamp(speed, 0.6, 1.6)), effects: fx, delivery: { mood, amount: 0.6, energy: 0 }, why, missing };
+  return { base, speed: round2(clamp(speed, 0.6, 1.6)), effects: fx, delivery: { mood, amount: 0.6, energy: 0 }, why, missing, ...(get ? { get } : {}) };
 }
+
+const LANG_NAME: Record<string, string> = { en: 'English', pt: 'Portuguese', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', nl: 'Dutch', pl: 'Polish', ru: 'Russian', uk: 'Ukrainian', tr: 'Turkish', ar: 'Arabic', hi: 'Hindi', zh: 'Chinese' };
+const ACCENT_NAME: Record<string, string> = { uk: 'British English', us: 'American English', br: 'Brazilian Portuguese', pt: 'European Portuguese', mx: 'Mexican Spanish', es: 'Spanish (Spain)' };
 
 export const DESIGN_EXAMPLES = ['Warm older man, slow, British', 'Cheerful young woman, quick', 'Deep calm narrator for a documentary', 'Spooky ghost whispering in a big hall', 'Raspy old pirate', 'Friendly Brazilian woman'];
 
