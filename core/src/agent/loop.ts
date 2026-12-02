@@ -63,9 +63,9 @@ export interface AgentDeps {
 export type Approval = boolean | 'timeout' | { change: string };
 
 /** 0.27: what the model reads when it tries to change something before the user said yes to a plan. */
-export const PLAN_FIRST_NOTE = "(Lotus) The user wants to see your plan before you change anything. Call plan.set now with the steps you will take (3 to 8 short steps) and wait for their answer. You may look at things (read files, search) first.";
+export const PLAN_FIRST_NOTE = "(Lotus) The user wants to see your plan before you change anything. Call plan.set now with the steps you will take (3 to 8 short steps in plain words, no tool names) and wait for their answer. You may look at things (read files, search) first.";
 /** 0.27: added to the system prompt when the plan comes first. */
-export const PLAN_RULE = "\n\nBefore you change anything (save or edit files, add or move tasks, make images, start helper agents), show your plan with plan.set: 3 to 8 short steps. Lotus shows it to the user and waits for their OK. Looking at things (reading files, searching) is fine before the plan. A question you can answer in words needs no plan.";
+export const PLAN_RULE = "\n\nBefore you change anything (save or edit files, add or move tasks, make images, start helper agents), show your plan with plan.set: 3 to 8 short steps in plain words about what each makes (for example: Record the voiceover), never tool names. Lotus shows it to the user and waits for their OK. Looking at things (reading files, searching) is fine before the plan. A question you can answer in words needs no plan.";
 const PLAN_FREE = new Set(['plan.set', 'plan.check', 'ask.user']);
 /** Calls that need the plan first: anything that changes something, and helpers (they act on their own). */
 export const needsPlan = (tool: Pick<Tool, 'name' | 'risk'> | undefined) => !!tool && !PLAN_FREE.has(tool.name) && (tool.risk !== 'read' || tool.name === 'agent.delegate' || tool.name === 'agents.deploy');
@@ -522,6 +522,9 @@ async function runStep(name: string, rawArgs: Record<string, unknown>, req: Agen
   const { imageB64, imageNote, ...data } = (r.data ?? {}) as Record<string, unknown> & { imageB64?: string; imageNote?: string };
   if (typeof imageB64 === 'string' && imageB64) images.push({ b64: imageB64, note: typeof imageNote === 'string' ? imageNote : undefined });
   update({ status: r.ok ? 'done' : 'error', detail: r.summary, media: r.media, data: r.data ? data : undefined, finished: Date.now() });
+  // 0.38 (critique #7): the user's OK on the plan is the go-ahead for all of it; asking "Shall I
+  // proceed?" again a minute later made them approve twice.
+  if (r.ok && planAsk) return `${r.text} The user approved this plan: start now, and don't ask again whether to start or go ahead (only ask if something new comes up that the plan didn't cover).`;
   return r.ok ? r.text : `Error: ${r.text}`;
 }
 

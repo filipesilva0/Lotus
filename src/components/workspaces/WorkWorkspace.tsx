@@ -346,7 +346,9 @@ const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'co
 /** A request you sent, with Edit (sends the new text in its place) and Copy. */
 const Request: React.FC<{ m: WorkMsg; busy: boolean; onEdit: (text: string) => void }> = ({ m, busy, onEdit }) => {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(m.content);
+  // 0.38: a request from the Video page shows the person's own idea, not the instructions written for the model.
+  const said = m.shown ?? m.content;
+  const [draft, setDraft] = useState(said);
   const [copied, flash] = useFlash();
   return (
     <div className="group flex flex-col items-end gap-1.5">
@@ -357,11 +359,11 @@ const Request: React.FC<{ m: WorkMsg; busy: boolean; onEdit: (text: string) => v
             onKeyDown={(e) => { if (e.key === 'Escape') setEditing(false); if (e.key === 'Enter' && !e.shiftKey && draft.trim()) { e.preventDefault(); onEdit(draft.trim()); setEditing(false); } }} />
           <div className="flex justify-end gap-2"><Btn size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Btn><Btn size="sm" variant="primary" disabled={!draft.trim() || busy} onClick={() => { onEdit(draft.trim()); setEditing(false); }}>Send</Btn></div>
         </div>
-      ) : <div className="selectable max-w-[80%] px-3.5 py-2 rounded-[16px] bg-[var(--color-accent-pastel)] text-[14px] whitespace-pre-wrap">{m.content}</div>}
+      ) : <div className="selectable max-w-[80%] px-3.5 py-2 rounded-[16px] bg-[var(--color-accent-pastel)] text-[14px] whitespace-pre-wrap">{said}</div>}
       {!editing && (
         <div className="flex items-center gap-0.5 text-[var(--color-text-muted)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
-          {!busy && <IconBtn label="Edit request" className="!w-6 !h-6" onClick={() => { setDraft(m.content); setEditing(true); }}><Pencil className="w-3.5 h-3.5" /></IconBtn>}
-          <IconBtn label={copied ? 'Copied' : 'Copy'} className="!w-6 !h-6" onClick={() => { void copyText(m.content).then((ok) => { if (ok) flash(); }); }}>{copied ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
+          {!busy && <IconBtn label="Edit request" className="!w-6 !h-6" onClick={() => { setDraft(said); setEditing(true); }}><Pencil className="w-3.5 h-3.5" /></IconBtn>}
+          <IconBtn label={copied ? 'Copied' : 'Copy'} className="!w-6 !h-6" onClick={() => { void copyText(said).then((ok) => { if (ok) flash(); }); }}>{copied ? <Check className="w-3.5 h-3.5 text-[var(--c-green)]" /> : <Copy className="w-3.5 h-3.5" />}</IconBtn>
         </div>
       )}
     </div>

@@ -335,7 +335,7 @@ describe('the Video page asks for AI footage in words', () => {
     expect(t).toMatch(/new footage filmed by AI/);
     expect(t).toMatch(/video\.generate once with one shot/);
     expect(t).toMatch(/aspect "9:16" and filename shot1\.mp4/);
-    expect(t).toMatch(/tell me before you start how long it will take/);
+    expect(t).toMatch(/say in one line about how long it will take, then carry on without waiting/);
     expect(t).toMatch(/use pictures with slow moves instead/);
     expect(t).toMatch(/video\.make with the shot files in order as the scenes/);
     expect(t).not.toMatch(/image\.generate/);
