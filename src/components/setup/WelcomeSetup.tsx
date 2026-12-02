@@ -575,7 +575,7 @@ const JobRow: React.FC<{ job: Job }> = ({ job }) => (
 
 const OWN_COPY: Record<ModelStep, { title: string; body: string }> = {
   chat: { title: 'Pick a chat model', body: 'For Chat, Work and Tasks. Models that use tools well can add tasks, make images and work with your files.' },
-  images: { title: 'Pick an image model', body: 'It comes with the VAE and text encoder it needs, already set up.' },
+  images: { title: 'Pick an image model', body: 'Each one comes with the helper files it needs, already set up. The size shown is the whole download. All of these can be used for work.' },
   voice: { title: 'Pick a voice', body: 'For reading replies and questions aloud. Voices run on the processor, so they work on any computer.' },
 };
 

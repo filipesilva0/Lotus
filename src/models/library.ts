@@ -261,18 +261,21 @@ export const CHAT_CLASS_PICKS: Record<MachineClass, Record<Tier, string>> = {
 /**
  * The three image models to suggest for each kind of computer (T71). Without a graphics card every
  * image model is slow; Stable Diffusion 1.5 is the one that stays bearable, so it leads there.
+ * 0.37: every pick may be used for work (no "non-commercial" licence: FLUX.2 Klein 9B stays in the
+ * list for people who want it, but is never suggested), and "quick" is also a quick download: the
+ * full-size FLUX.2 Klein 4B is a 16 GB download because of its text encoder, its small version 5 GB.
  */
 export const IMAGE_CLASS_PICKS: Record<MachineClass, Record<Tier, string>> = {
   cpu: { quick: 'sd15', balanced: 'flux2-klein-4b-q4', best: 'z-image-turbo-q4' },
   'gpu-6': { quick: 'sd15', balanced: 'flux2-klein-4b-q4', best: 'z-image-turbo-q4' },
   'gpu-8': { quick: 'flux2-klein-4b-q4', balanced: 'sdxl-base', best: 'z-image-turbo-q4' },
-  'gpu-16': { quick: 'flux2-klein-4b', balanced: 'z-image-turbo-q4', best: 'flux2-klein-9b-q4' },
-  'gpu-24': { quick: 'flux2-klein-4b', balanced: 'z-image-turbo', best: 'qwen-image-q4' },
-  'gpu-48': { quick: 'z-image-turbo', balanced: 'qwen-image-q4', best: 'qwen-image' },
+  'gpu-16': { quick: 'flux2-klein-4b-q4', balanced: 'sdxl-base', best: 'z-image-turbo-q4' },
+  'gpu-24': { quick: 'flux2-klein-4b-q4', balanced: 'z-image-turbo', best: 'qwen-image-q4' },
+  'gpu-48': { quick: 'flux2-klein-4b-q4', balanced: 'qwen-image-q4', best: 'qwen-image' },
   'apple-8': { quick: 'sd15', balanced: 'flux2-klein-4b-q4', best: 'z-image-turbo-q4' },
-  'apple-16': { quick: 'flux2-klein-4b-q4', balanced: 'z-image-turbo-q4', best: 'flux2-klein-9b-q4' },
+  'apple-16': { quick: 'flux2-klein-4b-q4', balanced: 'z-image-turbo-q4', best: 'z-image-turbo' },
   'apple-32': { quick: 'z-image-turbo-q4', balanced: 'z-image-turbo', best: 'qwen-image-q4' },
-  'apple-64': { quick: 'z-image-turbo', balanced: 'qwen-image-q4', best: 'qwen-image' },
+  'apple-64': { quick: 'flux2-klein-4b-q4', balanced: 'qwen-image-q4', best: 'qwen-image' },
 };
 
 const CLASS_PICKS: Partial<Record<ModelKind, Record<MachineClass, Record<Tier, string>>>> = { chat: CHAT_CLASS_PICKS, image: IMAGE_CLASS_PICKS };
@@ -552,7 +555,7 @@ export function suggest(kind: ModelKind, vramGb: number | undefined, unified = f
     const ok = (e: LibEntry) => { const f = fitOf(e, vramGb, unified, ramGb); return f === 'fits' || (cpu && f === 'unknown'); };
     const picks = picksFor(kind, m).filter((e) => availableOn(e, engine)).reverse();
     if (picks.length) return (cpu ? picks.filter((e) => e.tier !== 'best') : picks).find(ok) ?? picks[picks.length - 1];
-    const all = LIBRARY.filter((e) => e.kind === kind && availableOn(e, engine)).sort((a, b) => b.vramGb - a.vramGb);
+    const all = LIBRARY.filter((e) => e.kind === kind && availableOn(e, engine) && licenceUse(e.licence) !== 'non-commercial').sort((a, b) => b.vramGb - a.vramGb);
     return all.find(ok) ?? all[all.length - 1];
   }
   const usable = LIBRARY.filter((e) => e.kind === kind && e.tier && availableOn(e, engine));

@@ -147,6 +147,10 @@ export interface MemoryItem {
   /** 0.33: why Lotus remembered it ("You said you moved to Porto"), and the chat it was learned in. */
   why?: string;
   fromChat?: string;
+  /** 0.37: a note about the work in a chat (a story's world, a project's details), not about the user.
+   *  It lives in the chat's notes, shared with the other chats in the same sidebar folder (`folderId`). */
+  about?: 'work';
+  folderId?: string;
 }
 export type MemoryTier = 'long' | 'short' | 'chat';
 

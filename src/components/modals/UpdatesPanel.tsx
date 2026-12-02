@@ -3,6 +3,7 @@ import { Download, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { Banner, Btn, Card } from '../common/ui';
 import { Toggle } from '../common/Toggle';
 import type { Updates } from '../../hooks/useUpdates';
+import { Changelog } from '../common/Changelog';
 
 const mb = (n: number) => (n / 1048576).toFixed(1);
 
@@ -11,7 +12,7 @@ export const UpdatesPanel: React.FC<{ u: Updates }> = ({ u }) => {
   const busy = state.kind === 'checking' || state.kind === 'installing';
 
   if (!u.supported) {
-    return <Banner tone="info">Updates are available in the Lotus desktop app. This is the browser preview.</Banner>;
+    return <div className="space-y-4"><Banner tone="info">Updates are available in the Lotus desktop app. This is the browser preview.</Banner><Changelog version={null} /></div>;
   }
 
   if (u.store) {
@@ -24,6 +25,7 @@ export const UpdatesPanel: React.FC<{ u: Updates }> = ({ u }) => {
             Store, go to Library and press Get updates.
           </p>
         </Card>
+        <Changelog version={u.version} />
       </div>
     );
   }
@@ -124,6 +126,8 @@ export const UpdatesPanel: React.FC<{ u: Updates }> = ({ u }) => {
         </div>
         <Toggle checked={u.autoCheck} onChange={u.setAutoCheck} ariaLabel="Check for updates when Lotus starts" />
       </Card>
+
+      <Changelog version={u.version} />
     </div>
   );
 };

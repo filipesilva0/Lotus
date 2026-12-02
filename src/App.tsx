@@ -42,6 +42,7 @@ import { useGallery, DEFAULT_PARAMS, type ImageParams } from './hooks/useGallery
 import { setImageChoices } from './chat/imageChoices';
 import { pickProfile, proposalParams, type ImageProposal } from './chat/imageProposal';
 import { useUpdates } from './hooks/useUpdates';
+import { WhatsNewAfterUpdate } from './components/common/Changelog';
 import { applyThemeToDocument, APP_PALETTE } from './styles/theme';
 import { emitEvent, invokeNative, onEvent } from './lib/bus';
 import { coreFetch } from './lib/core';
@@ -606,6 +607,7 @@ export default function App() {
       <InlineEditHost />
       <CoreNotice />
       <CrashReportCard settings={settings} />
+      <WhatsNewAfterUpdate version={updates.version} onOpenUpdates={() => openSettings('updates')} />
       <SettingsModal isOpen={isSettingsOpen} pane={settingsPane} onClose={closeSettings} models={models} settings={settings} onUpdateSettings={(n) => setSettings((s) => ({ ...s, ...n }))} updates={updates} />
     </div>
   );

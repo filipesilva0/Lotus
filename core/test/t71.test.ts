@@ -150,7 +150,7 @@ describe('images by kind of computer', () => {
     expect(suggest('image', 8)?.id).toBe('z-image-turbo-q4');
     expect(suggest('image', 6)?.id).toBe('z-image-turbo-q4');
     expect(suggest('image', 4)?.id).toBe('sd15');
-    expect(suggest('image', 16)?.id).toBe('flux2-klein-9b-q4');
+    expect(suggest('image', 16)?.id).toBe('z-image-turbo-q4');
     expect(suggest('image', 24)?.id).toBe('qwen-image-q4');
     expect(suggest('image', 48)?.id).toBe('qwen-image');
     expect(suggest('image', 0, false, 'builtin', 16)?.id).toBe('flux2-klein-4b-q4');

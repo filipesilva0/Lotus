@@ -33,7 +33,7 @@ export function looksSensitive(text: string): boolean {
     || /\b(sk|pk|ghp|xox[abp])[-_][A-Za-z0-9]{12,}/.test(text); // key-like strings
 }
 
-export interface MemoryOps { add: { kind: 'memory' | 'instruction'; text: string; tier: MemoryTier; /** 0.33 */ why?: string }[]; update: { id: string; text: string; why?: string }[]; remove: string[] }
+export interface MemoryOps { add: { kind: 'memory' | 'instruction'; text: string; tier: MemoryTier; /** 0.33 */ why?: string; /** 0.37: about the work in the chat, not the user */ work?: boolean }[]; update: { id: string; text: string; why?: string }[]; remove: string[] }
 
 /**
  * Validates the model's proposal against the current list. Only learned ('auto') items can be changed.
@@ -52,13 +52,18 @@ export function parseMemoryOps(raw: unknown, current: MemoryItem[], chatId?: str
     const text = clean((a as Record<string, unknown>)?.text ?? a);
     const kind = (a as Record<string, unknown>)?.kind === 'instruction' ? 'instruction' : 'memory';
     const t = String((a as Record<string, unknown>)?.tier ?? (a as Record<string, unknown>)?.layer ?? 'long');
+    // 0.37 (critique #5): facts about a story, a character, a project or any other subject are not facts
+    // about the user: they stay with the chat (and its folder), never in "about you". Without a chat, nowhere.
+    const about = String((a as Record<string, unknown>)?.about ?? '').toLowerCase();
+    const work = kind === 'memory' && (about === 'work' || about === 'topic' || about === 'story' || t === 'project');
+    if (work && !chatId) continue;
     // Instructions are standing rules: they always live long-term.
-    const tier: MemoryTier = kind === 'instruction' ? 'long' : t === 'chat' ? (chatId ? 'chat' : 'short') : t === 'short' ? 'short' : 'long';
+    const tier: MemoryTier = work ? 'chat' : kind === 'instruction' ? 'long' : t === 'chat' ? (chatId ? 'chat' : 'short') : t === 'short' ? 'short' : 'long';
     if (text.length < 6 || text.length > MAX_TEXT || looksSensitive(text)) continue;
     const seen = current.filter((m) => tierOf(m) !== 'chat' || m.chatId === chatId);
     if (seen.some((m) => similarity(m.text, text) >= 0.7) || out.add.some((x) => similarity(x.text, text) >= 0.7)) continue;
     const why = clean((a as Record<string, unknown>)?.why).slice(0, 160);
-    out.add.push({ kind, text, tier, ...(why && !looksSensitive(why) ? { why } : {}) });
+    out.add.push({ kind, text, tier, ...(why && !looksSensitive(why) ? { why } : {}), ...(work ? { work: true } : {}) });
   }
   for (const u of Array.isArray(r.update) ? r.update.slice(0, 5) : []) {
     const id = String((u as Record<string, unknown>)?.id ?? ''), text = clean((u as Record<string, unknown>)?.text);
@@ -131,25 +136,26 @@ ${convo}
 
 Propose changes so the memory stays accurate, short and useful:
 - add: things the USER stated, one per item, under 200 characters, in the third person ("Uses Windows 11 with an RTX 4070"), each with its layer and "why": a few words the user will read, saying what they said that shows it ("You said your new PC has an RTX 4070").
+- "about": "user" for facts about the user themselves (who they are, their life, work, setup, likes). "work" for facts about what they are working on or talking about in this chat: a story or novel they write (its characters, world, plot, magic system), a role-play, a game, a client's project, a school subject, a document. "work" items stay with this chat only, so write them only when they will help later in this chat. A character's name, a plot point or a fictional world is NEVER a fact about the user.
 - update: learned items that the conversation corrected or made more precise.
 - remove: learned items the conversation shows are wrong or obsolete.
 Never store: passwords, keys, account or ID numbers, health, religion, politics or other sensitive details, things the assistant said, or guesses.
 If nothing is worth changing, return empty lists.
-Reply with JSON only: {"add":[{"kind":"memory"|"instruction","layer":"long"|"short"|"chat","text":"...","why":"..."}],"update":[{"id":"...","text":"...","why":"..."}],"remove":["id"]}`;
+Reply with JSON only: {"add":[{"kind":"memory"|"instruction","about":"user"|"work","layer":"long"|"short"|"chat","text":"...","why":"..."}],"update":[{"id":"...","text":"...","why":"..."}],"remove":["id"]}`;
 
 /** What the reflect prompt shows: this chat's notes, short-term items and the long-term items that match, not all of memory. */
-async function relatedMemory(turns: Turn[], chatId?: string): Promise<MemoryItem[]> {
+async function relatedMemory(turns: Turn[], chatId?: string, folderId?: string): Promise<MemoryItem[]> {
   const all = memoryStore.get().memories;
   const text = turns.filter((t) => t.role === 'user').map((t) => t.content).join(' ').slice(-1500);
   const ids = new Set(text.trim() ? await memoryStore.searchMemories(text, 16, { chatId }) : []);
-  const mine = all.filter((m) => (tierOf(m) === 'chat' && m.chatId === chatId) || tierOf(m) === 'short' || ids.has(m.id));
+  const mine = all.filter((m) => (tierOf(m) === 'chat' && (m.chatId === chatId || (!!folderId && m.folderId === folderId))) || tierOf(m) === 'short' || ids.has(m.id));
   return mine.slice(-40);
 }
 
 /** Background: update learned memories from the recent part of a conversation. */
-export function reflect(turns: Turn[], label = 'Updating memory', chatId?: string): Promise<number> {
+export function reflect(turns: Turn[], label = 'Updating memory', chatId?: string, folderId?: string): Promise<number> {
   return agentPool.run(label, 'memory', async ({ model, numCtx, signal }) => {
-    const shown = await relatedMemory(turns.slice(-8), chatId);
+    const shown = await relatedMemory(turns.slice(-8), chatId, folderId);
     const r = await llm.chatOnce([{ role: 'user', content: REFLECT_PROMPT(shown, transcript(turns.slice(-8), 6000)) }], { model, numCtx, temperature: 0.1, json: true, signal, numPredict: 600 });
     const current = memoryStore.get().memories;
     const ops = parseMemoryOps(extractJson(r.content), shown, chatId);
@@ -162,7 +168,7 @@ export function reflect(turns: Turn[], label = 'Updating memory', chatId?: strin
     for (const a of ops.add) {
       if (room[a.tier] <= 0) continue;
       room[a.tier]--;
-      adds.push({ id: uid('mem'), kind: a.kind, text: a.text, source: 'auto', ts: now, updated: now, uses: 0, tier: a.tier, ...(a.tier === 'chat' ? { chatId } : {}), ...(a.why ? { why: a.why } : {}), ...(chatId ? { fromChat: chatId } : {}) });
+      adds.push({ id: uid('mem'), kind: a.kind, text: a.text, source: 'auto', ts: now, updated: now, uses: 0, tier: a.tier, ...(a.tier === 'chat' ? { chatId } : {}), ...(a.work ? { about: 'work' as const, ...(folderId ? { folderId } : {}) } : {}), ...(a.why ? { why: a.why } : {}), ...(chatId ? { fromChat: chatId } : {}) });
     }
     const ups: MemoryItem[] = ops.update.map((u) => ({ ...current.find((m) => m.id === u.id)!, text: u.text, updated: now, ...(u.why ? { why: u.why } : {}), ...(chatId ? { fromChat: chatId } : {}) })).filter((m) => m.id);
     for (const id of ops.remove) await memoryStore.deleteMemory(id);

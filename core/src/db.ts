@@ -10,6 +10,7 @@
 //   4  memories.tier/chat_id/last_used (0.22: long-term, short-term and per-chat memory; existing rows are
 //      long-term)
 //   5  memories.why/from_chat (0.33: why Lotus remembered something, and the chat it learned it in)
+//   6  memories.about/folder_id (0.37: notes about a story or project, shared by the chats of a folder)
 // New versions append a step to MIGRATIONS; never edit a step that has shipped.
 
 import { Database } from 'bun:sqlite';
@@ -109,6 +110,11 @@ const MIGRATIONS: ((sql: Database) => void)[] = [
   (sql) => {
     sql.run('ALTER TABLE memories ADD COLUMN why TEXT');       // what the user said that showed it
     sql.run('ALTER TABLE memories ADD COLUMN from_chat TEXT'); // the chat it was learned in (any layer)
+  },
+  // 5 → 6
+  (sql) => {
+    sql.run('ALTER TABLE memories ADD COLUMN about TEXT');     // 'work': about a story or project, not the user (0.37)
+    sql.run('ALTER TABLE memories ADD COLUMN folder_id TEXT'); // chat notes shared by the chats of a sidebar folder
   },
 ];
 

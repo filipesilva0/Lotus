@@ -6,6 +6,7 @@ import { ChatTurn, fileToBase64 } from '../services/ollamaService';
 import { llm } from '../services/llm';
 import { searchRepo } from '../research/repos';
 import { RepoId } from '../research/types';
+import { STUDY_LABEL, weightOf } from '../research/evidence';
 import { reportActivity } from '../lib/bus';
 import { uid, usePersisted } from '../lib/persist';
 import { addBranch, switchBranch } from '../chat/branching';
@@ -131,7 +132,7 @@ export function useChat(settings: LotusSettings) {
     const userTurns = turns.filter((t) => t.role === 'user').length;
     const lastUser = s.messages[i - 1]?.content ?? '';
     if (usedSkillIds.length) void recordUse(memoryStore.get().skills.filter((k) => usedSkillIds.includes(k.id)));
-    if (st.autoMemory && shouldReflect(userTurns, lastUser)) void reflect(turns, undefined, sid).catch(() => undefined);
+    if (st.autoMemory && shouldReflect(userTurns, lastUser)) void reflect(turns, undefined, sid, ref.current.find((x) => x.id === sid)?.folderId).catch(() => undefined);
     // Once a day: merge duplicates, let stale short-term notes fade, move what keeps coming up to long-term.
     maybeTidy(ref.current.map((x) => x.id));
     if (st.autoSkills && !usedSkillIds.length && isComplexExchange(turns, { thinking: !!o.think && o.think !== 'off' })) void considerSkill(turns).catch(() => undefined);
@@ -182,7 +183,8 @@ export function useChat(settings: LotusSettings) {
 
       // 1a. Optional academic source search (keywords go to the repositories).
       if (o.search && o.query) {
-        const repos: RepoId[] = ['openalex', 'arxiv', 'pubmed'];
+        // 0.37: Semantic Scholar and Europe PMC bring citation counts and study types; the strongest papers go first.
+        const repos: RepoId[] = ['semanticscholar', 'europepmc', 'openalex', 'arxiv'];
         const ids = repos.map((r) => tool(`Searching ${r}`, o.query));
         const results = await Promise.all(repos.map(async (r, i) => {
           const res = await searchRepo(r, o.query!, { limit: 3, signal: ctrl.signal });
@@ -190,12 +192,13 @@ export function useChat(settings: LotusSettings) {
           return res.sources;
         }));
         const seen = new Set<string>();
-        results.flat().forEach((src) => {
-          const key = src.title.toLowerCase();
+        results.flat().filter((src) => src.abstract.length > 60).sort((a, b) => weightOf(b) - weightOf(a)).forEach((src) => {
+          const key = src.doi?.toLowerCase() || src.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
           if (seen.has(key) || sources.length >= 6) return;
           seen.add(key);
           sources.push({ n: sources.length + 1, title: src.title, url: src.url, repo: src.repo, year: src.year });
-          sourceText += `[${sources.length}] ${src.title}${src.year ? ` (${src.year})` : ''}: ${(src.abstract ?? '').slice(0, 500)}\n`;
+          const facts = [src.year, src.studyType && src.studyType !== 'other' ? STUDY_LABEL[src.studyType].toLowerCase() : '', src.sampleSize ? `n=${src.sampleSize}` : '', src.citations ? `cited ${src.citations}x` : ''].filter(Boolean).join(', ');
+          sourceText += `[${sources.length}] ${src.title}${facts ? ` (${facts})` : ''}: ${(src.abstract ?? '').slice(0, 500)}\n`;
         });
       }
 
@@ -251,7 +254,7 @@ export function useChat(settings: LotusSettings) {
       //    install or picture help) goes with the newest message as notes, never in front of the conversation.
       const proj = projectRef.current.sid === sid ? projectRef.current.files : [];
       const recall = await buildRecall({
-        query: o.query ?? '', sessionId: sid, memoryOn: memOn, sessionRecall: s.sessionRecall,
+        query: o.query ?? '', sessionId: sid, folderId: session0.folderId, memoryOn: memOn, sessionRecall: s.sessionRecall,
         projectFiles: proj, projectOff: session0.folderOff, budgetChars: Math.floor(budget * 0.5), canSearch: s.agentTools !== false && agentAvailable(),
       });
       usedSkillIds = recall.usedSkills.map((k) => k.id);
