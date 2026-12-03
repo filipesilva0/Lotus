@@ -151,9 +151,9 @@ export const RoutinesView: React.FC<{ list: Routine[]; onShowRuns?: (r: Routine)
   };
   return (
     <div className="flex-1 min-h-0 flex">
-      <SidebarPane label="Routines">
+      <SidebarPane label="On a schedule">
         <PaneBar>
-          <span className="text-[13px] font-semibold flex-1">Routines</span>
+          <span className="text-[13px] font-semibold flex-1">On a schedule</span>
           {list.length > 0 && (
             <Popover align="right" className="!w-[300px] !max-h-[420px]" trigger={(_o, t) => <Btn size="sm" variant="ghost" onClick={t}>Ready-Made</Btn>}>
               {(close) => EXAMPLES.map((e) => (

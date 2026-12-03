@@ -17,7 +17,7 @@ import { count } from '../../lib/plural';
 type Filter = 'all' | RunSource;
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' }, { id: 'chat', label: 'Chat' }, { id: 'work', label: 'Work' }, { id: 'task', label: 'Tasks' },
-  { id: 'routine', label: 'Routines' }, { id: 'island', label: 'Island' }, { id: 'call', label: 'Calls' },
+  { id: 'routine', label: 'Scheduled' }, { id: 'island', label: 'Island' }, { id: 'call', label: 'Calls' },
 ];
 
 const PAGE = 60;

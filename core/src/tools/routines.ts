@@ -48,7 +48,7 @@ export function scheduleFrom(raw: string): { cron: string } | { error: string } 
 
 export const routineAdd: Tool = {
   name: 'routine.add', label: 'Scheduling a routine', risk: 'write',
-  description: 'Schedule a routine (a cron job): something Lotus does by itself on a schedule, e.g. a morning news summary, a weekly review, a daily reminder. Shown in Tasks → Routines.',
+  description: 'Schedule a routine (a cron job): something Lotus does by itself on a schedule, e.g. a morning news summary, a weekly review, a daily reminder. Shown in Tasks → Automations → On a schedule.',
   parameters: { type: 'object', properties: {
     name: { type: 'string', description: 'Short name in the language the user wrote in, e.g. "Morning briefing" or "Resumo da manhã".' },
     instructions: { type: 'string', description: 'What Lotus should do each time it runs, written as a request to Lotus.' },
@@ -127,7 +127,7 @@ export const routineOnce: Tool = {
     const r: SavedRoutine = { id: uid('rt'), name, prompt, schedule, enabled: true, action, web: a.web === true, catchUp: true, runs: [], created: Date.now(), nextRun: w.at.getTime() };
     saveRoutines(ctx, [...readRoutines(ctx), r]);
     const when = describeCron(schedule).replace(/^Once · /, '');
-    return { ok: true, text: `Scheduled “${name}” once, ${w.at.toString()} (routine ${r.id}). If Lotus is closed then, it runs when Lotus opens. It shows in Tasks → Routines.`, summary: `Scheduled “${name}” · ${when}`, data: { routineId: r.id, at: w.at.getTime() } };
+    return { ok: true, text: `Scheduled “${name}” once, ${w.at.toString()} (routine ${r.id}). If Lotus is closed then, it runs when Lotus opens. It shows in Tasks → Automations → On a schedule.`, summary: `Scheduled “${name}” · ${when}`, data: { routineId: r.id, at: w.at.getTime() } };
   },
 };
 

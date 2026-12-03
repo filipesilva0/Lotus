@@ -1,7 +1,7 @@
 import { confirmAlert } from '../common/Alerts';
 import { EngineNotice } from '../common/EngineNotice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Boxes, Layers, Cpu, HardDrive, Image as ImageIcon, Mic, Plus, Power, PowerOff, Search, Sparkles, Square, Swords, Trash2, ThumbsUp, Eye, EyeOff, Play, MessageSquare, Clapperboard } from 'lucide-react';
+import { Boxes, Layers, Cpu, HardDrive, Image as ImageIcon, Mic, Plus, Power, PowerOff, Search, Sparkles, Square, Timer, Trash2, Play, MessageSquare, Clapperboard } from 'lucide-react';
 import { ChatStats, ollamaClient, OllamaModel, RunningModel } from '../../services/ollamaService';
 import { llm } from '../../services/llm';
 import { ensureChat, useBuiltins } from '../../lib/builtins';
@@ -15,6 +15,8 @@ import { usePersisted, uid } from '../../lib/persist';
 import { estimateVram, fmtGB, paramsOf } from '../../models/library';
 import { prettyModelName } from '../../models/names';
 import { Banner, Btn, Card, Empty, Gauge, cx } from '../common/ui';
+import { addScore, clearScores, useScores } from '../../chat/blindScores';
+import { scoreboard, type BlindRecord } from '../../chat/compare';
 import { ActiveDownloads } from '../models/ActiveDownloads';
 import { AddModelDialog, ModelKind } from '../models/AddModelDialog';
 import { ModelLibrary, type KindFilter } from '../models/ModelLibrary';
@@ -102,36 +104,34 @@ const Hub: React.FC<{ q: string; installed: OllamaModel[]; running: RunningModel
 
 // ── Arena ───────────────────────────────────────────────────────────────────
 interface ArenaCol { model: string; text: string; ttft: number | null; tps: number | null; total: number | null; tokens: number; state: 'idle' | 'waiting' | 'running' | 'done' | 'error'; loading?: boolean; error?: string }
-interface ArenaRecord { id: string; ts: number; prompt: string; winner: string | null; results: { model: string; ttft: number | null; tps: number | null; total: number | null }[] }
+type ArenaRecord = BlindRecord;
 
 /**
  * Arena (0.9.1: every engine). Ollama: the models run together. Lotus's own engine runs one chat model
  * at a time, so they run one after another, each loaded before its clock starts. A llama-server you run
  * yourself serves a single model, so there is nothing to compare there.
  */
-const Arena: React.FC<{ names: string[]; engine: 'builtin' | 'ollama' | 'llamacpp'; ready: boolean | null; history: ArenaRecord[]; setHistory: React.Dispatch<React.SetStateAction<ArenaRecord[]>> }> = ({ names, engine, ready, history, setHistory }) => {
+// 0.41 (critique #11): Arena's blind test and voting moved to Chat → Compare, where comparing answers already
+// lived. What stays here is the speed test: how fast each model starts and writes on this PC.
+const Arena: React.FC<{ names: string[]; engine: 'builtin' | 'ollama' | 'llamacpp'; ready: boolean | null }> = ({ names, engine, ready }) => {
   const [picked, setPicked] = usePersisted<string[]>('lotus.arena.models.v1', []);
   const [prompt, setPrompt] = useState('');
-  const [blind, setBlind] = useState(false);
   const [cols, setCols] = useState<ArenaCol[]>([]);
-  const [voted, setVoted] = useState<string | null>(null);
-  const [rec, setRec] = useState<string | null>(null);
   const ctrl = useRef<AbortController | null>(null);
   const together = engine === 'ollama';
   const valid = picked.filter((p) => names.includes(p));
   const running = cols.some((c) => c.state === 'running');
-  const order = useMemo(() => cols.map((_, i) => i).sort(() => Math.random() - 0.5), [rec]); // eslint-disable-line react-hooks/exhaustive-deps
-  const label = (i: number) => `Model ${String.fromCharCode(65 + order.indexOf(i))}`;
 
   const toggle = (n: string) => setPicked((p) => (p.includes(n) ? p.filter((x) => x !== n) : p.length >= 3 ? p : [...p, n]));
 
   const run = async () => {
     if (!prompt.trim() || valid.length < 2 || running) return;
     const c = new AbortController(); ctrl.current = c;
-    setVoted(null); const id = uid('arena'); setRec(id);
+    const id = uid('speed');
     const init: ArenaCol[] = valid.map((model, i) => ({ model, text: '', ttft: null, tps: null, total: null, tokens: 0, state: together || i === 0 ? 'running' : 'waiting' }));
     setCols(init);
     const upd = (i: number, p: Partial<ArenaCol>) => setCols((cs) => cs.map((c2, j) => (j === i ? { ...c2, ...p } : c2)));
+    const res: ArenaRecord['results'] = valid.map((model) => ({ model, ttft: null, tps: null, total: null }));
     const one = async (model: string, i: number) => {
       if (c.signal.aborted) { upd(i, { state: 'done' }); return; }
       upd(i, { state: 'running' });
@@ -150,16 +150,14 @@ const Arena: React.FC<{ names: string[]; engine: 'builtin' | 'ollama' | 'llamacp
         const st = stats as ChatStats | null;
         const tps = st?.tokensPerSec ? Math.round(st.tokensPerSec * 10) / 10 : Math.round((toks / Math.max(0.001, (performance.now() - first) / 1000)) * 10) / 10;
         upd(i, { state: 'done', total, tps, tokens: st?.totalTokens || toks });
+        res[i] = { model, ttft: Math.round(first - t0), tps, total };
       } catch (e) { upd(i, { state: c.signal.aborted ? 'done' : 'error', loading: false, error: c.signal.aborted ? undefined : (e as Error).message }); }
     };
     if (together) await Promise.all(valid.map(one));
     else for (let i = 0; i < valid.length; i++) await one(valid[i], i);
     ctrl.current = null;
-  };
-
-  const vote = (model: string) => {
-    setVoted(model);
-    setHistory((h) => [{ id: rec ?? uid('arena'), ts: Date.now(), prompt, winner: model, results: cols.map((c) => ({ model: c.model, ttft: c.ttft, tps: c.tps, total: c.total })) }, ...h].slice(0, 100));
+    // Speeds count toward the scoreboard's average; only blind picks in Compare count as wins.
+    if (res.some((r) => r.tps)) addScore({ id, ts: Date.now(), prompt: prompt.slice(0, 300), winner: null, results: res.map((r) => ({ ...r, model: prettyModelName(r.model) })), from: 'speed' });
   };
 
   return (
@@ -174,29 +172,25 @@ const Arena: React.FC<{ names: string[]; engine: 'builtin' | 'ollama' | 'llamacp
           <textarea aria-label="Prompt to test" value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2} placeholder="Type one prompt to send to every selected model"
             className="flex-1 resize-none p-2.5 rounded-[8px] bg-[var(--color-bg-card)] text-[13px] shadow-[inset_0_0_0_0.5px_var(--sep)] focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]" />
           <div className="flex flex-col gap-1.5">
-            <label className="inline-flex items-center gap-1.5 text-[12px]"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} />{blind ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}Blind test</label>
             {running ? <Btn icon={<Square className="w-3 h-3" fill="currentColor" />} onClick={() => ctrl.current?.abort()}>Stop</Btn>
               : <Btn variant="primary" icon={<Play className="w-3 h-3" />} disabled={!prompt.trim() || valid.length < 2 || ready === false || engine === 'llamacpp'} onClick={() => void run()}>Run</Btn>}
           </div>
         </div>
+        <p className="text-[12px] text-[var(--color-text-muted)]">To judge which model answers <em>better</em>, turn on Compare next to the message box in a chat and switch on Blind test. Your picks show in the scoreboard here.</p>
         <p className="text-[12px] text-[var(--color-text-muted)]">{together ? 'Requests go out together. If the models don’t all fit in video memory at once, Ollama loads them in turn and the first-token time includes that load.' : 'Lotus’s engine runs one model at a time, so they answer one after another. Each model is loaded before its clock starts, so the times compare answering, not loading.'}</p>
       </div>
-      {!cols.length ? <Empty icon={<Swords className="w-5 h-5" />} title="Compare models side by side" body="Pick two or three installed models, enter a prompt and press Run." className="flex-1" /> : (
+      {!cols.length ? <Empty icon={<Timer className="w-5 h-5" />} title="How fast is each model on this PC?" body="Pick two or three installed models, enter a prompt and press Run. You’ll see how soon each starts answering and how fast it writes." className="flex-1" /> : (
         <div className="flex-1 min-h-0 grid gap-px bg-[var(--sep)]" style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }}>
-          {cols.map((c, i) => {
-            const hide = blind && !voted;
+          {cols.map((c) => {
             return (
               <div key={c.model} className="bg-[var(--color-bg-panel)] min-w-0 flex flex-col min-h-0">
-                <div className="px-3 h-9 flex items-center justify-between border-b border-[var(--sep)]"><span className="text-[13px] font-semibold truncate">{hide ? label(i) : prettyModelName(c.model)}</span>{c.state === 'running' && <span className="text-[12px] text-[var(--color-text-muted)] animate-pulse">{c.loading ? 'Loading model…' : 'Generating…'}</span>}{c.state === 'waiting' && <span className="text-[12px] text-[var(--color-text-muted)]">Next</span>}</div>
+                <div className="px-3 h-9 flex items-center justify-between border-b border-[var(--sep)]"><span className="text-[13px] font-semibold truncate">{prettyModelName(c.model)}</span>{c.state === 'running' && <span className="text-[12px] text-[var(--color-text-muted)] animate-pulse">{c.loading ? 'Loading model…' : 'Generating…'}</span>}{c.state === 'waiting' && <span className="text-[12px] text-[var(--color-text-muted)]">Next</span>}</div>
                 <div className="grid grid-cols-3 gap-2 px-3 py-2 text-center border-b border-[var(--sep)]">
                   {[['First token', c.ttft !== null ? `${c.ttft} ms` : '—'], ['Speed', c.tps !== null ? `${c.tps} tok/s` : c.state === 'running' && c.tokens ? '…' : '—'], ['Total', c.total !== null ? `${(c.total / 1000).toFixed(1)} s` : '—']].map(([k, v]) => (
                     <div key={k}><p className="text-[12px] text-[var(--color-text-muted)]">{k}</p><p className="text-[13px] font-semibold tabular-nums">{v}</p></div>
                   ))}
                 </div>
                 <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap">{c.error ? <span className="text-[var(--c-red)]">{c.error}</span> : c.text || <span className="text-[var(--color-text-muted)]">Waiting…</span>}</div>
-                <div className="p-2 border-t border-[var(--sep)]">
-                  <Btn size="sm" className="w-full" variant={voted === c.model ? 'primary' : 'secondary'} disabled={running || !!voted || c.state === 'error'} icon={<ThumbsUp className="w-3 h-3" />} onClick={() => vote(c.model)}>{voted === c.model ? 'Winner' : 'This one is better'}</Btn>
-                </div>
               </div>
             );
           })}
@@ -304,7 +298,7 @@ export const ModelsWorkspace: React.FC<Props> = ({ engines, onOpenEngines, page 
   const [selected, setSelected] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [modelsDir, setModelsDirState] = useState(savedModelsDir());
-  const [history, setHistory] = usePersisted<ArenaRecord[]>('lotus.arena.history.v1', []);
+  const history = useScores();
   const up = engines.ollama.up;
   const useOllama = settings?.llmBackend === 'ollama';
 
@@ -328,12 +322,12 @@ export const ModelsWorkspace: React.FC<Props> = ({ engines, onOpenEngines, page 
   const files = useFileDownloads(() => undefined);
 
   const sel = installed.find((m) => m.name === selected);
-  const wins = useMemo(() => { const m = new Map<string, { w: number; n: number; tps: number[] }>(); history.forEach((h) => h.results.forEach((r) => { const e = m.get(r.model) ?? { w: 0, n: 0, tps: [] }; e.n++; if (h.winner === r.model) e.w++; if (r.tps) e.tps.push(r.tps); m.set(r.model, e); })); return [...m.entries()].sort((a, b) => b[1].w - a[1].w); }, [history]);
+  const wins = useMemo(() => scoreboard(history), [history]);
 
   const modes = [
     { id: 'hub' as const, label: 'Get Models', icon: <Boxes className="w-4 h-4" /> },
     { id: 'setups' as const, label: 'Image Setups', icon: <Layers className="w-4 h-4" /> },
-    { id: 'arena' as const, label: 'Arena & Benchmark', icon: <Swords className="w-4 h-4" /> },
+    { id: 'arena' as const, label: 'Speed Test', icon: <Timer className="w-4 h-4" /> },
   ];
   const onModels = !page || page.section === 'models';
   const navBtn = (on: boolean) => cx('w-full h-9 px-2.5 flex items-center gap-2.5 rounded-[8px] text-[13px] text-left', on ? 'bg-[var(--pressed)] font-medium' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]');
@@ -361,11 +355,15 @@ export const ModelsWorkspace: React.FC<Props> = ({ engines, onOpenEngines, page 
             </nav>
           </>)}
           {onModels && mode === 'arena' && (<>
-            <h3 className="px-1.5 mb-1 text-[12px] font-semibold text-[var(--color-text-muted)]">Benchmark history</h3>
-            {history.filter((h) => !q.trim() || h.prompt.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 30).map((h) => (
-              <div key={h.id} className="px-2.5 py-1.5 rounded-[8px] hover:bg-[var(--hover)]"><p className="text-[12px] truncate">{h.prompt}</p><p className="text-[12px] text-[var(--color-text-muted)] truncate">Winner: {h.winner ?? '—'}</p></div>
-            ))}
-            {!history.length && <p className="px-2.5 text-[12px] text-[var(--color-text-muted)]">Run a comparison and pick a winner to start a history.</p>}
+            <h3 className="px-1.5 mb-1 text-[12px] font-semibold text-[var(--color-text-muted)]">History</h3>
+            {history.filter((h) => !q.trim() || h.prompt.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 30).map((h) => {
+              const fastest = [...h.results].filter((r) => r.tps).sort((a, b) => (b.tps ?? 0) - (a.tps ?? 0))[0];
+              return (
+                <div key={h.id} className="px-2.5 py-1.5 rounded-[8px] hover:bg-[var(--hover)]"><p className="text-[12px] truncate">{h.prompt}</p>
+                  <p className="text-[12px] text-[var(--color-text-muted)] truncate">{h.winner ? `${h.from === 'blind' ? 'Blind pick' : 'Your pick'}: ${h.winner}` : fastest ? `Fastest: ${fastest.model}` : 'Speed test'}</p></div>
+              );
+            })}
+            {!history.length && <p className="px-2.5 text-[12px] text-[var(--color-text-muted)]">Speed tests and blind picks from Compare show here.</p>}
           </>)}
           {onModels && mode === 'setups' && <p className="px-2.5 text-[12px] text-[var(--color-text-muted)] leading-snug">A setup ties an image model to its own VAE, text encoders and settings.</p>}
         </div>
@@ -381,15 +379,15 @@ export const ModelsWorkspace: React.FC<Props> = ({ engines, onOpenEngines, page 
           </div>
         )}
         {mode === 'setups' && <div className="flex-1 min-h-0 overflow-y-auto p-6"><ImageSetups q={q} /></div>}
-        {mode === 'arena' && <Arena names={arenaNames} engine={arenaEngine} ready={arenaReady} history={history} setHistory={setHistory} />}
+        {mode === 'arena' && <Arena names={arenaNames} engine={arenaEngine} ready={arenaReady} />}
       </div>
 
       {mode === 'arena' && (
-        <InspectorPane label="Leaderboard">
-          <Section title="Leaderboard" hint="From the winners you picked.">
-            {!wins.length && <p className="text-[13px] text-[var(--color-text-muted)]">No votes yet.</p>}
-            {wins.map(([m, e]) => <KV key={m} k={m} v={`${e.w}/${e.n} wins${e.tps.length ? ` · ${Math.round(e.tps.reduce((a, b) => a + b, 0) / e.tps.length)} tok/s` : ''}`} />)}
-            {history.length > 0 && <Btn size="sm" variant="ghost" className="mt-3" onClick={() => setHistory([])}>Clear History</Btn>}
+        <InspectorPane label="Scoreboard">
+          <Section title="Scoreboard" hint="Wins come from blind tests in Chat → Compare. Speeds are the average of every run on this PC.">
+            {!wins.length && <p className="text-[13px] text-[var(--color-text-muted)]">Nothing yet. Run a speed test here, or keep an answer in a blind test in Compare.</p>}
+            {wins.map((e) => <KV key={e.model} k={e.model} v={[e.picks ? `${e.wins}/${e.picks} wins` : '', e.tps ? `${e.tps} tok/s` : ''].filter(Boolean).join(' · ') || '—'} />)}
+            {history.length > 0 && <Btn size="sm" variant="ghost" className="mt-3" onClick={() => clearScores()}>Clear History</Btn>}
           </Section>
         </InspectorPane>
       )}

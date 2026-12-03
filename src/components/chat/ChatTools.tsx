@@ -199,12 +199,13 @@ export const CompareMenu: React.FC<{
   on: boolean; onToggle: (on: boolean) => void;
   options: CompareOption[]; picks: string[]; onPicks: (p: string[]) => void;
   combine: boolean; onCombine: (v: boolean) => void; combiner: string; onCombiner: (p: string) => void;
+  blind: boolean; onBlind: (v: boolean) => void;
   how: string; onSplit: () => void; max: number;
-}> = ({ on, onToggle, options, picks, onPicks, combine, onCombine, combiner, onCombiner, how, onSplit, max }) => {
+}> = ({ on, onToggle, options, picks, onPicks, combine, onCombine, combiner, onCombiner, blind, onBlind, how, onSplit, max }) => {
   const chosen = picks.filter((p) => options.some((o) => o.pick === p));
   const toggle = (p: string) => onPicks(chosen.includes(p) ? chosen.filter((x) => x !== p) : chosen.length >= max ? chosen : [...chosen, p]);
   return (
-    <TrayMenu icon={<GitCompareArrows className="w-4 h-4" />} label={on ? `Compare · ${chosen.length}` : 'Compare'} active={on} width={340}
+    <TrayMenu icon={<GitCompareArrows className="w-4 h-4" />} label={on ? `Compare · ${chosen.length}${blind ? ' · blind' : ''}` : 'Compare'} active={on} width={340}
       tip="Ask once and see answers from two or three models side by side, then keep the best or combine them">
       {(close) => (<>
         <div className="flex items-center gap-2 px-2.5 py-1.5">
@@ -228,6 +229,11 @@ export const CompareMenu: React.FC<{
         })}
         {options.length < 2 && <p className="px-2.5 pb-1.5 text-[12px] text-[var(--color-text-muted)] leading-snug">You need two models or presets. Save a preset next to the message box, or get another model in Models.</p>}
         <div role="separator" className="my-1 mx-2 h-px bg-[var(--sep)]" />
+        {/* 0.41: the blind test from Models' Arena lives here now, with the rest of comparing. */}
+        <div className="flex items-center gap-2 px-2.5 py-1.5">
+          <span className="flex-1 min-w-0"><span className="block text-[13px]">Blind test</span><span className="block text-[12px] text-[var(--color-text-muted)] leading-snug">Hide which model wrote which answer until you keep one. Your picks build a scoreboard in Models.</span></span>
+          <Toggle checked={blind} onChange={onBlind} ariaLabel="Blind test: hide the model names until you keep one" size="sm" />
+        </div>
         <div className="flex items-center gap-2 px-2.5 py-1.5">
           <span className="flex-1 min-w-0"><span className="block text-[13px]">Combine into one reply</span><span className="block text-[12px] text-[var(--color-text-muted)] leading-snug">One model reads every answer and writes one reply from the best parts.</span></span>
           <Toggle checked={combine} onChange={onCombine} ariaLabel="Combine the answers into one reply" size="sm" />

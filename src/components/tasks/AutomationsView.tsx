@@ -139,7 +139,8 @@ const Editor: React.FC<{ start: Draft; runs: AutomationRun[]; onSaved: (a: Autom
         </Section>
         <Section title="When" hint={TRIGGERS.find((x) => x.kind === t.kind)?.hint}>
           <Select aria-label="What starts it" value={t.kind} onChange={(e) => setD({ ...d, trigger: { kind: e.target.value as TriggerKind, folder: t.folder, files: t.files, schedule: t.schedule ?? '0 9 * * 1-5' } })}>
-            {TRIGGERS.map((x) => <option key={x.kind} value={x.kind}>{x.label}</option>)}
+            {/* 0.41: things on a schedule live in "On a schedule"; an automation that already uses one keeps it. */}
+            {TRIGGERS.filter((x) => x.kind !== 'schedule' || t.kind === 'schedule').map((x) => <option key={x.kind} value={x.kind}>{x.label}</option>)}
           </Select>
           {(t.kind === 'folder' || t.kind === 'git_commit') && (
             <div className="mt-2.5"><Label>{t.kind === 'folder' ? 'Folder to watch' : 'Git project folder'}</Label><FolderField value={t.folder} onChange={(v) => setT({ folder: v })} label={t.kind === 'folder' ? 'Folder to watch' : 'Git project folder'} placeholder={t.kind === 'folder' ? undefined : 'C:\\Users\\you\\code\\my-app'} /></div>

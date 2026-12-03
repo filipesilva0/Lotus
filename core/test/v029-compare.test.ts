@@ -45,9 +45,9 @@ describe('who answers', () => {
     expect(resolvePicks(['current', 'current', 'preset:gone', 'preset:coder', 'preset:writer', 'preset:olla'], ctx()).map((t) => t.key)).toEqual(['current', 'preset:coder', 'preset:writer']);
   });
   test('saved choices from disk are cleaned', () => {
-    expect(cleanCompare(undefined)).toEqual({ picks: [], combine: false, combiner: 'current' });
-    expect(cleanCompare({ picks: ['current', 'current', 'x', 'preset:a', 'model:b', 'preset:c'], combine: true, combiner: 'preset:a' })).toEqual({ picks: ['current', 'preset:a', 'model:b'], combine: true, combiner: 'preset:a' });
-    expect(cleanCompare({ picks: 'no', combine: 'yes', combiner: 3 })).toEqual({ picks: [], combine: false, combiner: 'current' });
+    expect(cleanCompare(undefined)).toEqual({ picks: [], combine: false, combiner: 'current', blind: false });
+    expect(cleanCompare({ picks: ['current', 'current', 'x', 'preset:a', 'model:b', 'preset:c'], combine: true, combiner: 'preset:a' })).toEqual({ picks: ['current', 'preset:a', 'model:b'], combine: true, combiner: 'preset:a', blind: false });
+    expect(cleanCompare({ picks: 'no', combine: 'yes', combiner: 3 })).toEqual({ picks: [], combine: false, combiner: 'current', blind: false });
   });
   test('Max thinking is High for a single answer; Off is off', () => {
     expect(thinkFor('off')).toBe(false);

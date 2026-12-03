@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useCommand } from '../../lib/commands';
 import { BuiltinNotice, EngineNotice } from '../common/EngineNotice';
-import { AlarmClock, Bot, Cpu, History, SquareKanban, Plus, Smartphone, Workflow, X } from 'lucide-react';
+import { Bot, Cpu, History, SquareKanban, Plus, Smartphone, Workflow, X } from 'lucide-react';
 import { LotusSettings } from '../../types/lotus';
 import { tasks as store, useTasks } from '../../tasks/store';
 import { useAgentPool, agentPool } from '../../agents/pool';
 import { useHardware } from '../../hardware/monitor';
 import { usePersisted } from '../../lib/persist';
 import { Popover, SidebarPane } from '../common/Pane';
-import { Banner, Btn, IconBtn, cx } from '../common/ui';
+import { Banner, Btn, IconBtn, Segmented, cx } from '../common/ui';
+import { useAutomations } from '../../tasks/automationStore';
 import { KanbanBoard } from '../tasks/KanbanBoard';
 import { TaskInspector } from '../tasks/TaskInspector';
 import { RoutinesView } from '../tasks/RoutinesView';
@@ -76,6 +77,9 @@ export const TasksWorkspace: React.FC<{ settings: LotusSettings; ollamaUp: boole
   const tab: Tab = TABS.includes(saved) ? saved : 'board';
   useEffect(() => { if (request) setTab(request.tab); }, [request?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const { tasks, routines, notice } = useTasks();
+  const autos = useAutomations();
+  // Which half of Automations was open last (schedule first: it's what most people start with).
+  const [autoKind, setAutoKind] = usePersisted<'routines' | 'automations'>('lotus.tasks.autoKind.v1', 'routines');
   const [sel, setSel] = useState<string | null>(null);
   const cur = tasks.find((t) => t.id === sel) ?? null;
   // Activity for one task or routine (its inspector's "See Runs").
@@ -88,8 +92,8 @@ export const TasksWorkspace: React.FC<{ settings: LotusSettings; ollamaUp: boole
   // under the full-width "New Task" button, and the background-agents count sits at its foot.
   const SECTIONS: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'board', label: 'Board', icon: <SquareKanban className="w-4 h-4" /> },
-    { id: 'routines', label: 'Routines', icon: <AlarmClock className="w-4 h-4" /> },
-    // 0.34: when this happens, do that; and messaging Lotus from your phone.
+    // 0.41 (critique #11): Routines and Automations were two pages doing nearly the same thing. They are one
+    // page now: things Lotus does on a schedule, and things that start when something happens.
     { id: 'automations', label: 'Automations', icon: <Workflow className="w-4 h-4" /> },
     { id: 'phone', label: 'Phone', icon: <Smartphone className="w-4 h-4" /> },
     { id: 'activity', label: 'Activity', icon: <History className="w-4 h-4" /> },
@@ -101,7 +105,7 @@ export const TasksWorkspace: React.FC<{ settings: LotusSettings; ollamaUp: boole
       <SidebarPane label="Tasks">
         <div className="p-3"><Btn variant="primary" className="w-full" icon={<Plus className="w-3.5 h-3.5" />} onClick={newTask}>New Task</Btn></div>
         <nav className="px-2 space-y-0.5" aria-label="Tasks sections">
-          {SECTIONS.map((t) => <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)} className={navBtn(tab === t.id)}>{t.icon}{t.label}</button>)}
+          {SECTIONS.map((t) => { const on = tab === t.id || (t.id === 'automations' && tab === 'routines'); return <button key={t.id} type="button" aria-current={on ? 'page' : undefined} onClick={() => setTab(t.id === 'automations' ? autoKind : t.id)} className={navBtn(on)}>{t.icon}{t.label}</button>; })}
         </nav>
         <div className="flex-1" />
         <div className="px-2 py-2 border-t border-[var(--sep)]"><AgentsButton /></div>
@@ -117,6 +121,13 @@ export const TasksWorkspace: React.FC<{ settings: LotusSettings; ollamaUp: boole
         <div className="flex-1 min-h-0 flex">
           <KanbanBoard all={tasks} selected={sel} onSelect={setSel} />
           {cur && <TaskInspector key={cur.id} task={cur} all={tasks} onClose={() => setSel(null)} onShowRuns={() => showRuns(cur.id, `“${cur.title}”`)} />}
+        </div>
+      )}
+      {(tab === 'routines' || tab === 'automations') && (
+        <div className="px-4 pt-3 pb-1 flex items-center gap-3 border-b border-[var(--sep)]">
+          <Segmented<'routines' | 'automations'> label="Kind of automation" value={tab} onChange={(v) => { setTab(v); setAutoKind(v); }}
+            options={[{ id: 'routines', label: `On a schedule${routines.length ? ` · ${routines.length}` : ''}` }, { id: 'automations', label: `When something happens${autos.list.length ? ` · ${autos.list.length}` : ''}` }]} />
+          <p className="text-[12px] text-[var(--color-text-muted)] truncate">{tab === 'routines' ? 'Lotus does it by itself at the times you set: a morning summary, a weekly review.' : 'A file arrives, a task is done, you message from your phone: Lotus does the steps you set.'}</p>
         </div>
       )}
       {tab === 'routines' && <RoutinesView list={routines} onShowRuns={(r) => showRuns(r.id, `“${r.name}”`)} />}
