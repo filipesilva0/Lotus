@@ -52,11 +52,16 @@ export interface CompareData {
   combine?: { label: string; where: string; status: AnswerStatus; error?: string };
   /** How the answers ran on this PC, in words. */
   how?: string;
+  /**
+   * 0.41 Blind test (was Arena in Models): the answers show as "Answer A, B, C" in a shuffled order, with
+   * no names, places or speeds, until you keep one. `order[k]` is the answer shown in position k.
+   */
+  blind?: { order: number[] };
 }
 
 /** Remembered choices (settings.compare). */
-export interface CompareSettings { picks: ComparePick[]; combine: boolean; combiner: ComparePick }
-export const DEFAULT_COMPARE: CompareSettings = { picks: [], combine: false, combiner: 'current' };
+export interface CompareSettings { picks: ComparePick[]; combine: boolean; combiner: ComparePick; blind: boolean }
+export const DEFAULT_COMPARE: CompareSettings = { picks: [], combine: false, combiner: 'current', blind: false };
 export const MAX_ANSWERS = 3;
 
 export interface ResolveCtx {
@@ -124,7 +129,57 @@ export function cleanCompare(v: unknown): CompareSettings {
   const o = (v && typeof v === 'object' ? v : {}) as Partial<CompareSettings>;
   const ok = (p: unknown): p is string => typeof p === 'string' && (p === 'current' || /^(preset|model):./.test(p));
   const picks = Array.isArray(o.picks) ? [...new Set(o.picks.filter(ok))].slice(0, MAX_ANSWERS) : [];
-  return { picks, combine: o.combine === true, combiner: ok(o.combiner) ? o.combiner : 'current' };
+  return { picks, combine: o.combine === true, combiner: ok(o.combiner) ? o.combiner : 'current', blind: o.blind === true };
+}
+
+// ── 0.41 Blind test ────────────────────────────────────────────────────
+
+/** A shuffled showing order for n answers (Fisher–Yates; `rand` for tests). Never the plain order when n > 1, so position never gives a model away. */
+export function blindOrder(n: number, rand: () => number = Math.random): number[] {
+  const base = Array.from({ length: n }, (_, i) => i);
+  if (n < 2) return base;
+  for (let tries = 0; tries < 8; tries++) {
+    const a = [...base];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    if (a.some((v, i) => v !== i)) return a;
+  }
+  return [...base.slice(1), base[0]];
+}
+
+/** Letter shown for answer `i` in a blind test: "Answer B". */
+export function blindLabel(order: number[], i: number): string {
+  const k = order.indexOf(i);
+  return `Answer ${String.fromCharCode(65 + (k < 0 ? i : k))}`;
+}
+
+/** A blind pick, kept for the scoreboard in Models (same shape as the old Arena history). */
+export interface BlindRecord { id: string; ts: number; prompt: string; winner: string | null; results: { model: string; ttft: number | null; tps: number | null; total: number | null }[]; from?: 'blind' | 'speed' }
+
+/** What a blind pick adds to the scoreboard: who won, out of which models. Null when it wasn't blind or nothing was picked. */
+export function blindPick(m: ChatMessage, prompt: string, choice: number | 'combined', ts = Date.now()): BlindRecord | null {
+  const c = m.compare;
+  if (!c?.blind || typeof choice !== 'number') return null;
+  const won = c.answers[choice];
+  if (!won || won.status !== 'done') return null;
+  const done = c.answers.filter((a) => a.status === 'done');
+  if (done.length < 2) return null;
+  return {
+    id: `blind-${m.id}`, ts, prompt: prompt.slice(0, 300), winner: won.label, from: 'blind',
+    results: done.map((a) => ({ model: a.label, ttft: null, tps: a.tokensPerSec && a.tokensPerSec < 2000 ? a.tokensPerSec : null, total: a.durationMs ?? null })),
+  };
+}
+
+/** The scoreboard: wins out of blind picks per model, and average speed from every run. Best first. */
+export function scoreboard(history: BlindRecord[]): { model: string; wins: number; picks: number; tps: number | null }[] {
+  const m = new Map<string, { wins: number; picks: number; tps: number[] }>();
+  for (const h of history) for (const r of h.results) {
+    const e = m.get(r.model) ?? { wins: 0, picks: 0, tps: [] };
+    if (h.winner) { e.picks++; if (h.winner === r.model) e.wins++; }
+    if (r.tps) e.tps.push(r.tps);
+    m.set(r.model, e);
+  }
+  return [...m.entries()].map(([model, e]) => ({ model, wins: e.wins, picks: e.picks, tps: e.tps.length ? Math.round(e.tps.reduce((a, b) => a + b, 0) / e.tps.length) : null }))
+    .sort((a, b) => (b.picks ? b.wins / b.picks : -1) - (a.picks ? a.wins / a.picks : -1) || b.wins - a.wins || (b.tps ?? 0) - (a.tps ?? 0));
 }
 
 /** Same model on the same engine and server: these two can't run at once (one engine, one model). */

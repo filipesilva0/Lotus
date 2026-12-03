@@ -196,7 +196,7 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
       if (!splitTargets?.[0] || !splitTargets[1]) return ['One side’s preset or model is gone, so this side-by-side chat can’t continue. Start a new one from Compare.'];
       return chat.sendSplit(t, [splitTargets[0], splitTargets[1]], files);
     }
-    if (compareOn && !modelOverride) return chat.sendCompare(t, { files, targets: cmpTargets, combiner: cmpCombiner });
+    if (compareOn && !modelOverride) return chat.sendCompare(t, { files, targets: cmpTargets, combiner: cmpCombiner, blind: cmp.blind });
     return chat.send(t, { files, modelOverride, forceFiles });
   };
 
@@ -337,7 +337,7 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
           trayExtra={<>
             {!session.split && <CompareMenu on={!!session.compareOn} onToggle={(on) => chat.patchSession(session.id, (s) => ({ ...s, compareOn: on || undefined }))}
               options={compareOptions} picks={cmp.picks} onPicks={(picks) => { setCmp({ picks }); if (picks.length < 2 && session.compareOn) chat.patchSession(session.id, (s) => ({ ...s, compareOn: undefined })); }}
-              combine={cmp.combine} onCombine={(combine) => setCmp({ combine })} combiner={cmp.combiner} onCombiner={(combiner) => setCmp({ combiner })}
+              blind={cmp.blind} onBlind={(blind) => setCmp({ blind })} combine={cmp.combine} onCombine={(combine) => setCmp({ combine })} combiner={cmp.combiner} onCombiner={(combiner) => setCmp({ combiner })}
               how={cmpHow} onSplit={startSplit} max={MAX_ANSWERS} />}
             <PresetMenu presets={presets} activeId={presetOn} where={(p) => presetWhere(p, serviceName)} onPick={pickPreset} onSave={savePreset}
               onManage={() => window.dispatchEvent(new CustomEvent('lotus:open-settings', { detail: 'models' }))} />

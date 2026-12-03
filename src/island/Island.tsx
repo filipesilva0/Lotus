@@ -451,7 +451,7 @@ export const Island: React.FC = () => {
     if (id.startsWith('skill:')) { const s = skills.find((x) => `skill:${x.id}` === id); return withChat((c) => c.prefill(`Use my “${s?.name ?? 'skill'}” skill: `)); }
     if (id.startsWith('routine:')) {
       const r = board.routines.find((x) => `routine:${x.id}` === id);
-      try { await rpc('routine_run', { id: id.slice(8) }); flash(`Running “${r?.name ?? 'routine'}”. The result is in Tasks → Routines.`); } catch (e) { flash((e as Error).message); }
+      try { await rpc('routine_run', { id: id.slice(8) }); flash(`Running “${r?.name ?? 'routine'}”. The result is in Tasks → Automations → On a schedule.`); } catch (e) { flash((e as Error).message); }
     }
   };
   const remember = async (text: string): Promise<string> => {

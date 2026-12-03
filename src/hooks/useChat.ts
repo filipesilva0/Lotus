@@ -41,7 +41,8 @@ import { historyTurns, stableSystem, withNotes } from '../chat/promptCache';
 import { noteChatSuccess } from '../lib/pro';
 import { kv, storeMode } from '../lib/store';
 import { agentAvailable, decideStep, runAgent, warmAgent, type AgentStep } from '../lib/agent';
-import { combineRequest, finished, keepAnswer, laneHistory, settleCompare, stopCompare, type CompareAnswer, type CompareTarget } from '../chat/compare';
+import { blindOrder, blindPick, combineRequest, finished, keepAnswer, laneHistory, settleCompare, stopCompare, type CompareAnswer, type CompareTarget } from '../chat/compare';
+import { addScore } from '../chat/blindScores';
 import { runAnswers, streamTarget } from '../chat/compareRun';
 
 const SESSIONS_KEY = 'lotus.sessions.v1';
@@ -551,7 +552,7 @@ export function useChat(settings: LotusSettings) {
   }, [patchMsg, autoRename]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Ask once, get two or three answers (and, with a combiner, one reply made from them). */
-  const sendCompare = useCallback(async (text: string, o: { files?: File[]; targets: CompareTarget[]; combiner?: CompareTarget | null }): Promise<string[]> => {
+  const sendCompare = useCallback(async (text: string, o: { files?: File[]; targets: CompareTarget[]; combiner?: CompareTarget | null; blind?: boolean }): Promise<string[]> => {
     const sid = (ref.current.find((s) => s.id === activeId) ?? ref.current[0]).id;
     if (abort.current) { abort.current.abort(); await run.current?.catch(() => undefined); }
     const { images, refs, ctx, errors } = await readFiles(o.files ?? []);
@@ -564,6 +565,7 @@ export function useChat(settings: LotusSettings) {
       compare: {
         answers: o.targets.map((t) => ({ key: t.key, label: t.label, where: t.where, model: t.model, remote: t.remote, content: '', status: 'waiting' })),
         ...(o.combiner ? { combine: { label: o.combiner.label, where: o.combiner.where, status: 'waiting' as const } } : {}),
+        ...(o.blind ? { blind: { order: blindOrder(o.targets.length) } } : {}),
       },
     };
     patchSession(sid, (x) => ({
@@ -581,6 +583,11 @@ export function useChat(settings: LotusSettings) {
 
   /** Keep one answer of the last comparison (or the combined reply); the others stay as its other versions. */
   const keepCompared = useCallback((msgId: string, choice: number | 'combined') => {
+    // 0.41: a pick in a blind test counts on the scoreboard in Models.
+    const s0 = ref.current.find((x) => x.id === activeId);
+    const j = s0?.messages.findIndex((m) => m.id === msgId) ?? -1;
+    const rec = j > 0 && s0 ? blindPick(s0.messages[j], s0.messages[j - 1].content, choice) : null;
+    if (rec) addScore(rec);
     patchSession(activeId, (s) => ({ ...s, messages: keepAnswer(s.messages, msgId, choice) }));
   }, [activeId, patchSession]);
 
