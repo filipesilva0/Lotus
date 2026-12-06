@@ -53,22 +53,22 @@ jobs:
         shell: bash
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
+      # NVIDIA's network installer fails on GitHub's runners; llama.cpp's action unpacks the CUDA 12.4
+      # redistributable zips instead (the same CUDA its own Windows builds, and Lotus's chat engine, use).
       - name: CUDA toolkit
         if: matrix.cuda
-        uses: Jimver/cuda-toolkit@v0.2.24
-        id: cuda
+        uses: ggml-org/llama.cpp/.github/actions/windows-setup-cuda@0c602eb629d974b6aa6642bb83a98a49a2a172c3
         with:
-          cuda: '12.8.1'
-          method: network
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "visual_studio_integration", "nvrtc", "crt", "nvvm"]'
+          cuda_version: '12.4'
+          cuda_arch: 'x64'
 
       - name: Configure
         shell: bash
         working-directory: zonos/servers/ggml
         run: |
           EXTRA=""
-          # Turing (RTX 20) to Blackwell (RTX 50); PTX for anything newer.
-          if [ "${{ matrix.cuda }}" = "true" ]; then EXTRA="-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75;80;86;89;120-virtual"; fi
+          # Turing (RTX 20) to Ada (RTX 40) natively; RTX 50 and newer run the Ada PTX (compiled on first use).
+          if [ "${{ matrix.cuda }}" = "true" ]; then EXTRA="-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75;80;86;89-real;89-virtual"; fi
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX2=ON $EXTRA
 
       - name: Build
@@ -85,7 +85,7 @@ jobs:
           B=zonos/servers/ggml/build
           find $B -maxdepth 3 \( -name 'zonos3-server.exe' -o -name 'zonos3-cli.exe' -o -name 'spk-encoder-cli.exe' -o -name '*.dll' \) -exec cp {} $OUT/ \;
           if [ "${{ matrix.cuda }}" = "true" ]; then
-            CB="${{ steps.cuda.outputs.CUDA_PATH }}/bin"
+            CB="$CUDA_PATH/bin"
             for d in cudart64_12 cublas64_12 cublasLt64_12; do cp "$CB/$d.dll" $OUT/ || true; done
           fi
           cp zonos/LICENSE $OUT/LICENSE-ZONOS3.txt 2>/dev/null || true
