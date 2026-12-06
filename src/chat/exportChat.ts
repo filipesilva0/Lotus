@@ -4,6 +4,7 @@
 import type { ChatMessage, ChatSession } from '../types/lotus';
 import { visibleMessages } from './rewind';
 import { parseImageProposal } from './imageProposal';
+import { parseVideoProposal } from './videoProposal';
 import { parseInstall } from './install';
 import { parseChoices } from './choices';
 
@@ -18,7 +19,7 @@ export const EXPORT_FORMATS: { id: ExportFormat; label: string; hint: string }[]
 /** The reply's visible text (without the machine-readable blocks the cards are made from). */
 export function visibleText(m: ChatMessage): string {
   if (m.role === 'user') return m.content;
-  const img = parseImageProposal(m.content);
+  const img = parseImageProposal(parseVideoProposal(m.content).text);
   const inst = parseInstall(img.text);
   return parseChoices(inst.text).text;
 }

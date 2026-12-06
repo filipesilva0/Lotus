@@ -1,4 +1,5 @@
 import type { ImageProposal } from '../../chat/imageProposal';
+import type { VideoProposal } from '../../chat/videoProposal';
 import { documentText } from '../../lib/docText';
 import { Starters } from '../common/Starters';
 import { CHAT_STARTERS } from '../../data/starters';
@@ -61,10 +62,12 @@ interface Props {
   research: ResearchApi; onOpenEngines: () => void;
   /** Yes on an image the chat proposed: App opens Images with its settings and starts it (0.10.1). */
   onCreateImage?: (p: ImageProposal) => void;
+  /** 0.43: Yes on a video the chat planned: App opens Video and starts it. */
+  onCreateVideo?: (p: VideoProposal) => void;
 }
 
 
-export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, models, ollamaUp, onOpenModels, prefill, onOpenLibrary, research, onOpenEngines, onCreateImage }) => {
+export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, models, ollamaUp, onOpenModels, prefill, onOpenLibrary, research, onOpenEngines, onCreateImage, onCreateVideo }) => {
   const [starter, setStarter] = useState<{ text: string; nonce: number } | null>(null);
   const installedPlugins = usePlugins();
   const pluginCmds = useMemo(() => pluginCommands(installedPlugins), [installedPlugins]);
@@ -324,6 +327,7 @@ export const ChatWorkspace: React.FC<Props> = ({ chat, settings, onSettings, mod
             onAnswer={(id, text) => void chat.answerPoll(id, text)}
             onInstall={(id, target, allow) => void chat.decideInstall(id, target, allow)}
             onImage={(id, proposal, yes) => { chat.decideImage(id, yes); if (yes) onCreateImage?.(proposal); }}
+            onVideo={(id, proposal, yes) => { chat.decideVideo(id, yes); if (yes) onCreateVideo?.(proposal); }}
             onStep={(id, step, allow, always, change) => chat.decideAgentStep(id, step, allow, always, change)}
             onRewind={chat.rewindTo} onCancelRewind={chat.cancelRewind} onBranch={(id) => { chat.branchChat(id); }}
             allSessions={chat.sessions.filter((x) => !hiddenChats.has(x.id))} onOpenChat={selectChat} onKeep={chat.keepCompared}

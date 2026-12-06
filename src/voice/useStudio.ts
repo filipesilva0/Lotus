@@ -42,6 +42,11 @@ export function currentVoice(): VoiceOption | null {
   return pickVoice(voiceOptions(voiceModels(builtinsNow().models), read<MyVoice[]>(MINE_KEY, []), { proLocked: !proUnlocked() }), kv.getItem(SELECTED_KEY));
 }
 
+/** (0.43) The names of the voices that are ready, outside React (Chat's video plans). */
+export function readyVoiceNames(): string[] {
+  return voiceOptions(voiceModels(builtinsNow().models), read<MyVoice[]>(MINE_KEY, []), { proLocked: !proUnlocked() }).filter((o) => o.ready).map((o) => o.name);
+}
+
 /** The effects picked on the Speak page (its Effects button and settings). */
 export const SPEAK_FX_KEY = 'lotus.voice.fx.v1';
 export function speakPageEffects(): Effects {

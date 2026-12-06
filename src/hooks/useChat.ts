@@ -34,6 +34,8 @@ import { installInstructions, type InstallTarget } from '../chat/install';
 import { wantsImage, wantsInstall } from '../chat/promptParts';
 import { imageInstructions } from '../chat/imageProposal';
 import { imageChoices } from '../chat/imageChoices';
+import { videoInstructions, wantsVideo } from '../chat/videoProposal';
+import { videoChoices } from '../chat/videoChoices';
 import { installTarget } from '../setup/jobs';
 import { shouldRename, suggestTitle, withFinishedReply } from '../chat/rename';
 import { pluginSystemBlock } from '../plugins/store';
@@ -263,6 +265,8 @@ export function useChat(settings: LotusSettings) {
       let notes = '';
       const lastReply = [...history].reverse().find((m) => m.role === 'assistant')?.content ?? '';
       if (wantsInstall(o.query ?? '')) notes += installInstructions();
+      // 0.43: a video is planned here, then made on the Video page after a Yes (like images).
+      if (wantsVideo(o.query ?? '', lastReply)) notes += videoInstructions(videoChoices());
       if (wantsImage(o.query ?? '', lastReply)) notes += imageInstructions(imageChoices());
       notes += pluginSystemBlock(o.query ?? '');
       notes += recall.system;
@@ -690,6 +694,12 @@ export function useChat(settings: LotusSettings) {
     patchMsg(sid, msgId, { imageGen: { status: yes ? 'yes' : 'no' } });
   }, [activeId, patchMsg]);
 
+  /** Yes / No on a video the model planned (0.43); Yes is carried out by App (it opens Video). */
+  const decideVideo = useCallback((msgId: string, yes: boolean) => {
+    const sid = ref.current.find((x) => x.messages.some((m) => m.id === msgId))?.id ?? activeId;
+    patchMsg(sid, msgId, { videoGen: { status: yes ? 'yes' : 'no' } });
+  }, [activeId, patchMsg]);
+
   /** Allow or Deny on an agent step that asked for permission. */
   const decideAgentStep = useCallback((msgId: string, step: ChatToolCall, allow: boolean, always = false, change = '') => {
     if (!step.runId) return;
@@ -841,7 +851,7 @@ export function useChat(settings: LotusSettings) {
 
   return {
     sessions, active, activeId: active?.id ?? '', setActiveId, folders, setFolders, memory, setMemory, isStreaming, raw,
-    send, sendCompare, keepCompared, newSplit, sendSplit, splitToChat, answerPoll, decideInstall, decideImage, decideAgentStep, saveSkill, stop, regenerate, editMessage, switchTo, rewindTo, cancelRewind, branchChat, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
+    send, sendCompare, keepCompared, newSplit, sendSplit, splitToChat, answerPoll, decideInstall, decideImage, decideVideo, decideAgentStep, saveSkill, stop, regenerate, editMessage, switchTo, rewindTo, cancelRewind, branchChat, rateMemory, rateReply, newChat, deleteChat, clearChat, importMessages,
     patchSession, addContext, patchContext, estimateTokens, toggleMemory, setProjectContext, warm,
   };
 }
