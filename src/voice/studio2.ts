@@ -337,6 +337,8 @@ export const ENGINE_LANGUAGES: Record<string, string[]> = {
   zipvoice: ['English', 'Chinese'],
   'pocket-tts': ['English'],
   kokoro: ['English'],
+  // 0.43: ZONOS3-Mini speaks 40+ languages (Portuguese is Brazilian); these are the ones Lotus translates to.
+  'zonos3-mini': ['English', 'Portuguese', 'Spanish', 'French', 'German', 'Italian', 'Dutch', 'Polish', 'Russian', 'Ukrainian', 'Turkish', 'Arabic', 'Hindi', 'Chinese', 'Japanese', 'Korean'],
 };
 /** GPT-SoVITS language codes. */
 export const GSV_LANG_CODES: Record<string, string> = { English: 'en', Chinese: 'zh', Japanese: 'ja', Korean: 'ko', Cantonese: 'yue' };
@@ -637,6 +639,7 @@ export const VOICE_ENGINES: VoiceEngineInfo[] = [
   { id: 'piper', name: 'Piper', goodAt: 'Tiny, instant voices in many languages; fine on old laptops', languages: '20+ languages', clones: false, vramGb: 0, licence: 'Varies by voice', how: 'built-in' },
   { id: 'pocket-tts', name: 'PocketTTS', goodAt: 'Copies a voice from a few seconds, small and fast', languages: 'English', clones: true, vramGb: 0, licence: 'MIT code, CC-BY-4.0 weights', how: 'built-in' },
   { id: 'zipvoice', name: 'ZipVoice', goodAt: 'Copies a voice from a recording and its words', languages: 'English, Chinese', clones: true, vramGb: 0, licence: 'Apache-2.0', how: 'built-in' },
+  { id: 'zonos3-mini', name: 'ZONOS3-Mini', goodAt: '26 ready voices and copied voices that speak 40+ languages, Portuguese included', languages: '40+ languages', clones: true, vramGb: 2, licence: 'Apache-2.0 weights, MIT code', how: 'built-in' },
   { id: 'gptsovits', name: 'GPT-SoVITS', goodAt: 'The most natural copied voices; one voice in five languages', languages: 'English, Chinese, Japanese, Korean, Cantonese', clones: true, vramGb: 4, licence: 'MIT', how: 'one-click' },
   { id: 'voicebox', name: 'Voicebox', goodAt: 'Qwen3-TTS, Chatterbox and voices designed from words, in its own app', languages: '23 languages', clones: true, vramGb: 6, licence: 'MIT (app); each model its own', how: 'separate app' },
   { id: 'system', name: 'Your computer’s voice', goodAt: 'Always there as a backup, no download', languages: 'Your system’s', clones: false, vramGb: 0, licence: 'Part of your system', how: 'system' },
@@ -644,6 +647,7 @@ export const VOICE_ENGINES: VoiceEngineInfo[] = [
 
 /** Whether an engine fits this PC, in plain words. */
 export function engineFit(e: VoiceEngineInfo, pc: EngineFacts | null): { fits: 'yes' | 'slow' | 'no'; note: string } {
+  if (e.id === 'zonos3-mini' && pc && pc.os !== 'windows') return { fits: 'no', note: 'Lotus runs ZONOS3 on Windows PCs only for now.' };
   if (e.id === 'gptsovits' && pc && pc.os !== 'windows') return { fits: 'slow', note: 'Set it up yourself on a Mac or Linux (Lotus installs it on Windows).' };
   if (!e.vramGb) return { fits: 'yes', note: 'Runs on the processor; fine on any PC.' };
   if (!pc) return { fits: 'yes', note: `Best with a graphics card (about ${e.vramGb} GB).` };

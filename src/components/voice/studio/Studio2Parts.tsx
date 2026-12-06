@@ -141,7 +141,7 @@ export const EngineList: React.FC<{ inUse?: string; onOpenModels: () => void }> 
   const pc = m ? { gpu: m.gpu, vramGb: m.vramGb, ramGb: m.ramGb, os: m.os } : null;
   // 0.38 (critique #9): Kokoro had a green dot and "Built into Lotus" without being downloaded. The dot
   // still says whether it suits this PC; the line under it now says whether it is here.
-  const here = new Set(b.models.filter((x) => x.kind === 'voice').map((x) => LIBRARY.find((e) => e.id === (x.entryId ?? x.id))?.voice?.engine).filter(Boolean).map((x) => (x === 'pocket' ? 'pocket-tts' : x)) as string[]);
+  const here = new Set(b.models.filter((x) => x.kind === 'voice').map((x) => LIBRARY.find((e) => e.id === (x.entryId ?? x.id))?.voice?.engine).filter(Boolean).map((x) => (x === 'pocket' ? 'pocket-tts' : x === 'zonos' ? 'zonos3-mini' : x)) as string[]);
   return (
     <div className="rounded-[12px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] divide-y divide-[var(--sep)]">
       {VOICE_ENGINES.map((e) => {

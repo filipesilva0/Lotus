@@ -458,7 +458,7 @@ ${tools ? 'Use your tools when the instructions need them. ' : 'You cannot use t
         return 'Shown';
       }
       case 'phone': {
-        if (!this.o.phoneSend) throw new Error('Set up your phone first: Tasks → Phone.');
+        if (!this.o.phoneSend) throw new Error('Set up your phone first: Automate → Phone.');
         const text = s.prompt?.trim() ? fillIn(s.prompt, named, now) : `${a.name}\n\n${f.text.trim() || f.event}`;
         const err = await this.o.phoneSend(text, f.files.length ? f.file : undefined);
         if (err) throw new Error(err);

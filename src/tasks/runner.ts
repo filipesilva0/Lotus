@@ -117,7 +117,7 @@ export async function runTaskAgent(h: RunHooks, c: JobCtx): Promise<string> {
 async function agentStep(system: string, ask: string, stepText: string, t: Task, h: RunHooks, c: JobCtx): Promise<string> {
   const seen = new Map<string, string>();
   const note = (st: AgentStep) => {
-    const line = st.status === 'waiting' ? `Waiting for your permission: ${st.ask ?? st.label} (Allow or Deny on the Tasks page or the island)`
+    const line = st.status === 'waiting' ? `Waiting for your permission: ${st.ask ?? st.label} (Allow or Deny on the Automate page or the island)`
       : st.status === 'running' ? '' : `${st.label}: ${st.detail ?? st.status}`;
     if (!line || seen.get(st.id) === line) return;
     seen.set(st.id, line);

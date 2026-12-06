@@ -1,7 +1,7 @@
 // The board service (roadmap phase 2): the task board, routines, the routine scheduler and the task
 // runner, all in the core. Before, they ran on a 20-second timer in the main window with the model
 // called from there; now every task step and routine is a run of the core's agent, unattended
-// (approvals and questions show on the Tasks page and the island, and give up after a while).
+// (approvals and questions show on the Automate page and the island, and give up after a while).
 //
 // RPC (server.ts): board_get · board_config · task_* · routine_* (see boardRpc below).
 // Events: { type: 'board', tasks?, routines? } after every change.
@@ -327,7 +327,7 @@ export class BoardService implements BoardAccess {
       const ask = `${before ? `Work done so far:\n${before}\n\n` : ''}Now do step ${i + 1} of ${t.steps.length}: ${step.text}\nWrite the result of this step only.`;
       const seen = new Map<string, string>();
       const note = (st: Step) => {
-        const line = st.status === 'waiting' ? `Waiting for your permission: ${st.ask ?? st.label} (Allow or Deny on the Tasks page or the island)`
+        const line = st.status === 'waiting' ? `Waiting for your permission: ${st.ask ?? st.label} (Allow or Deny on the Automate page or the island)`
           : st.status === 'running' ? '' : `${st.label}: ${st.detail ?? st.status}`;
         if (!line || seen.get(st.id) === line) return;
         seen.set(st.id, line);

@@ -20,7 +20,7 @@ import {
 import { SetupState, StepId, enginesToInstall, initialEngines, modelScreenEngines, saveSetup, visibleSteps } from '../../setup/state';
 import { Job, fetchImages, fetchVoices, pullChat, useSetupJobs } from '../../setup/jobs';
 import { installEngine, installModel, useBuiltins, type BuiltinId } from '../../lib/builtins';
-import { chatPicksFor, picksFor, fitOf, FIT_LABEL, LIBRARY, suggest, downloadGb, entryById, type LibEntry, type ModelKind } from '../../models/library';
+import { builtinEngineOf, chatPicksFor, picksFor, fitOf, FIT_LABEL, LIBRARY, suggest, downloadGb, entryById, type LibEntry, type ModelKind } from '../../models/library';
 
 /*
  * First-run guide (session 10, second design). A blank Lotus window: the OS material (acrylic on
@@ -226,7 +226,7 @@ export const WelcomeSetup: React.FC<WelcomeSetupProps> = ({ eng, onClose }) => {
 
   const ownChosen = (Object.values(ownPick).filter(Boolean) as string[]).map((id) => entryById(id)).filter((e): e is LibEntry => !!e);
   const startOwnDownloads = () => {
-    const engines = new Set<BuiltinId>(ownChosen.map((e) => (e.kind === 'chat' ? 'llama' : e.kind === 'image' ? 'sd' : 'sherpa') as BuiltinId));
+    const engines = new Set<BuiltinId>(ownChosen.map((e) => builtinEngineOf(e) as BuiltinId));
     void (async () => {
       try {
         for (const id of engines) if (!own.engines.find((x) => x.id === id)?.installed) await installEngine(id);

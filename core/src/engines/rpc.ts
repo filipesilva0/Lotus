@@ -27,7 +27,7 @@
 //   image_tool_ensure { id, genId? }            downloads a helper model once; events { type: 'image-tool', id, genId, done, total }
 //   image_upscale { path | data, model: 'photo' | 'drawing', dir?, name?, genId } → { image: MediaRow, dir, sec }   (×4, Real-ESRGAN)
 //   image_builtin also takes start, mask (painting over / extending) and seamless (0.30), and guide { kind, image, strength, file? } (0.31)
-//   tts_builtin { voice, text, speaker?, speed?, reference?, referenceText?, steps? } → MediaRow (audio)   (reference: a media path, for cloning voices)
+//   tts_builtin { voice, text, speaker?, speed?, reference?, referenceText?, steps?, language? } → MediaRow (audio)   (reference: a media path, for cloning voices; language: ZONOS3)
 //   stt_speakers { path, speakers? } → { turns: { start, end, speaker }[] }   (0.32: who said what; downloads two small models once)
 //   voice_tools → { [id]: { have, bytes } }
 //   stt_builtin { model, path, language?, warm? } → { text }    (path: a media file, e.g. Audio/2026-11/x.wav; warm: keep Whisper loaded)
@@ -60,7 +60,7 @@ import { GUIDE_KINDS, GUIDE_STRENGTH, guideSupport, guideToolFor, isUnionFile, N
 type Json = Record<string, unknown>;
 const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
-const ENGINES: BuiltinId[] = ['llama', 'sd', 'sherpa', 'ffmpeg'];
+const ENGINES: BuiltinId[] = ['llama', 'sd', 'sherpa', 'ffmpeg', 'zonos'];
 const KINDS: ModelKind[] = ['chat', 'image', 'voice', 'dictation'];
 const FOLDERS: ImageFolder[] = ['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'loras', 'controlnet'];
 
@@ -281,7 +281,7 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
         if (!audio) throw new Error('That voice\'s recording is outside the Lotus Studio folder.');
         ref = { audio, text: str(a.referenceText) || undefined, steps: a.steps === undefined ? undefined : num(a.steps, 0) || undefined };
       }
-      const wav = await b.speak(str(a.voice), str(a.text), { speaker: num(a.speaker, 0), speed: num(a.speed, 1), ref });
+      const wav = await b.speak(str(a.voice), str(a.text), { speaker: num(a.speaker, 0), speed: num(a.speed, 1), ref, language: str(a.language) || undefined });
       try { return { found: true, value: await saveMedia(db, studio, tagWav(new Uint8Array(readFileSync(wav))), 'audio/wav', str(a.text).slice(0, 30) || 'speech') }; }
       finally { try { rmSync(wav, { force: true }); } catch { /* temp */ } }
     }

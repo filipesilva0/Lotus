@@ -9,7 +9,7 @@ import { brief } from './motion';
 import React, { useState } from 'react';
 import {
   ArrowUp, Brain, MicVocal, CalendarClock, CircleCheck, Clapperboard, Image as ImageIcon, ListPlus, MessageSquare, Mic, Music2,
-  Pause, Phone, Play, Repeat, ScrollText, SkipBack, SkipForward, Sparkles, SquareKanban, Timer, Briefcase, Volume2, X, Inbox,
+  Pause, Phone, Play, Repeat, ScrollText, SkipBack, SkipForward, Sparkles, SquareKanban, Workflow, Timer, Briefcase, Volume2, X, Inbox,
   ScanSearch, Languages, ClipboardList, NotebookPen, Plus, Link2, Bookmark,
 } from 'lucide-react';
 import type { Snippet } from './snippets';
@@ -29,7 +29,7 @@ import { PinBtn } from './Prompter';
 
 export const ACTION_ICON: Record<string, React.FC<{ className?: string }>> = {
   ask: MessageSquare, dictate: Mic, call: Phone, image: ImageIcon, 'clip-summary': ScrollText, 'read-clip': Volume2, focus: Timer,
-  work: Briefcase, video: Clapperboard, tasks: SquareKanban, screen: ScanSearch, translate: Languages, clips: ClipboardList,
+  work: Briefcase, video: Clapperboard, tasks: Workflow, screen: ScanSearch, translate: Languages, clips: ClipboardList,
 };
 
 export interface PinOption { id: string; label: string; hint: string }

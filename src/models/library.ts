@@ -11,6 +11,7 @@
 //
 // Pure: shared with the core (which downloads the files) and tested in Claude/handover/verification/s17-tests.ts.
 
+import { ZONOS_SPEAKERS } from '../voice/zonosVoices';
 import { IMAGE_PICKS, VOICE_PICKS, DICTATION_PICK, type Tier, type ImagePick } from '../setup/catalog';
 import type { ImageFamily, ImageFolder, ImageProfile, Slot } from './imageProfiles';
 import type { VideoFamily, VideoFiles } from './videoModels';
@@ -19,7 +20,9 @@ export type ModelKind = 'chat' | 'image' | 'voice' | 'dictation' | 'video';
 export type { Tier };
 
 /** A file to fetch. `path` is relative to Lotus Studio/Models and uses forward slashes. */
-export interface LibFile { url: string; path: string; gb: number; /** Unpack this .tar.bz2/.tar.gz/.zip into `path` (a folder). */ archive?: boolean }
+export interface LibFile { url: string; path: string; gb: number; /** Unpack this .tar.bz2/.tar.gz/.zip into `path` (a folder). */ archive?: boolean;
+  /** 0.43: every file in this folder of a Hugging Face repo (and its subfolders) goes into `path` (a folder); `url` is unused. */
+  hfFolder?: { repo: string; folder: string } }
 
 /**
  * A GGUF chat model on Hugging Face. The exact file names are read from the repo when the download
@@ -29,7 +32,7 @@ export interface LibFile { url: string; path: string; gb: number; /** Unpack thi
 export interface HfGguf { repo: string; quant: string; mmproj?: string }
 
 export interface VoiceSpec {
-  engine: 'kokoro' | 'piper' | 'whisper' | 'pocket' | 'zipvoice';
+  engine: 'kokoro' | 'piper' | 'whisper' | 'pocket' | 'zipvoice' | 'zonos';
   /** Copies the voice in a reference recording (voice cloning); no speakers of its own. */
   clones?: boolean;
   /** Also needs the words spoken in the reference recording (ZipVoice). */
@@ -461,6 +464,18 @@ export const VOICE_MODELS: LibEntry[] = [
       { url: SHERPA('vocoder-models', 'vocos_24khz.onnx'), path: 'voice/zipvoice/vocos_24khz.onnx', gb: 0.05 },
     ] },
     voice: { engine: 'zipvoice', languages: ['en', 'zh'], clones: true, needsReferenceText: true } },
+  // 0.43: ZONOS3-Mini (Zyphra): 26 ready voices in 10 languages, and it copies a voice from a recording in
+  // any of 40+ languages (Portuguese is Brazilian). Runs in its own engine (`zonos`, Windows), on the
+  // graphics card when there is an NVIDIA one; the model is small (Q4/Q8 backbone, about 1.2 GB).
+  { id: 'zonos3-mini', kind: 'voice', title: 'ZONOS3-Mini (many languages, voice cloning)', maker: 'Zyphra', licence: 'Apache-2.0', tags: ['Cloning', '40+ languages'], vramGb: 2, diskGb: 1.2,
+    blurb: 'Natural speech in 40+ languages, Portuguese included, with 26 ready voices. Copies a voice from a few seconds of a recording. Needs the ZONOS3 engine (Windows).',
+    builtin: { files: [
+      { url: HF('Zyphra/ZONOS3-Mini', 'gguf/backbone-ptq.gguf'), path: 'voice/zonos3-mini/backbone-ptq.gguf', gb: 0.66 },
+      { url: HF('Zyphra/ZONOS3-Mini', 'gguf/zac-keep2.gguf'), path: 'voice/zonos3-mini/zac-keep2.gguf', gb: 0.45 },
+      { url: HF('Zyphra/ZONOS3-Mini', 'gguf/spk-encoder.gguf'), path: 'voice/zonos3-mini/spk-encoder.gguf', gb: 0.05 },
+      { url: '', hfFolder: { repo: 'Zyphra/ZONOS3-Mini', folder: 'gguf/voices' }, path: 'voice/zonos3-mini/voices', gb: 0.02 },
+    ] },
+    voice: { engine: 'zonos', languages: ['en', 'pt', 'es', 'fr', 'de', 'it', 'nl', 'pl', 'ru', 'uk', 'tr', 'ar', 'hi', 'ja', 'ko', 'zh', 'sv', 'da', 'fi', 'cs', 'el', 'ro', 'hu', 'vi', 'th', 'id'], clones: true, speakers: ZONOS_SPEAKERS } },
   // Voicebox-only voices (cloning) stay listed so the page shows every option in one place.
   ...VOICE_PICKS.filter((p) => p.id !== 'kokoro').map((p): LibEntry => ({ id: p.id, kind: 'voice', tier: p.tier, title: p.title, maker: p.maker, licence: p.licence, blurb: p.blurb, tags: p.clones ? ['Cloning'] : [], vramGb: p.vramGb, diskGb: p.diskGb, voicebox: p.match })),
 ];
@@ -568,6 +583,12 @@ export function suggest(kind: ModelKind, vramGb: number | undefined, unified = f
 }
 
 /** Can this entry be installed for that engine? */
+/** Which of Lotus's own engines runs a catalog model (0.43: ZONOS3-Mini has its own). */
+export function builtinEngineOf(e: Pick<LibEntry, 'kind' | 'voice'>): 'llama' | 'sd' | 'sherpa' | 'zonos' {
+  if (e.voice?.engine === 'zonos') return 'zonos';
+  return e.kind === 'chat' ? 'llama' : e.kind === 'image' || e.kind === 'video' ? 'sd' : 'sherpa';
+}
+
 export function availableOn(e: LibEntry, engine: 'builtin' | 'ollama' | 'comfyui' | 'voicebox'): boolean {
   if (engine === 'builtin') return !!e.builtin;
   if (engine === 'ollama') return !!e.ollama;
