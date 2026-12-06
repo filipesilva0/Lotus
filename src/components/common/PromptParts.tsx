@@ -7,6 +7,7 @@ import { AudioLines, Boxes, Brain, Check, ChevronDown, FileText, Mic, MicOff, Sq
 import { IconBtn, cx } from './ui';
 import { PickerButton } from './PromptBox';
 import { prettyModelName } from '../../models/names';
+import { sharedChatModel, useShare } from '../../lib/share';
 import { MicRecorder, micErrorMessage } from '../../lib/audio';
 import { transcribe } from '../../voice/voice';
 import { THINK_LEVELS, thinkLabel, type ThinkLevel } from '../../chat/thinkLevel';
@@ -17,6 +18,9 @@ export interface MenuModel { id: string; name: string; tag: string }
 export const ModelMenu: React.FC<{ model: string; models: MenuModel[]; onModel: (id: string) => void; onOpenModels: () => void; heading?: string; title?: string; onPicked?: () => void }> = ({ model, models, onModel, onOpenModels, heading = 'Chat model', title, onPicked }) => {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  // 0.42: while chat is shared with the network only the shared model runs; the others wait until sharing is off.
+  const shared = sharedChatModel(useShare());
+  const locked = shared && models.some((m) => m.id === shared) ? shared : null;
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -33,14 +37,18 @@ export const ModelMenu: React.FC<{ model: string; models: MenuModel[]; onModel: 
         <div role="listbox" aria-label="Models" className="material-frosted absolute bottom-full right-0 mb-2 w-[300px] max-h-[320px] overflow-y-auto p-1 rounded-[10px] z-30">
           <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-semibold text-[var(--color-text-muted)]">{heading}</p>
           {!models.length && <p className="px-2.5 py-2 text-[12px] text-[var(--color-text-muted)]">No models listed. Start Ollama, or download a model.</p>}
-          {models.map((m) => (
-            <button key={m.id} type="button" role="option" aria-selected={m.id === model} onClick={() => { onModel(m.id); setOpen(false); onPicked?.(); }}
-              className={cx('w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-left text-[13px] focus:outline-none focus-visible:bg-[var(--hover)]', m.id === model ? 'bg-[var(--color-accent-pastel)]' : 'hover:bg-[var(--hover)]')}>
+          {locked && <p className="px-2.5 pb-1.5 text-[12px] leading-snug text-[var(--color-text-muted)]">Lotus is sharing {prettyModelName(locked) || locked} with your network, so it is the only model that runs. The others come back when sharing is off (Settings → Models).</p>}
+          {models.map((m) => {
+            const off = !!locked && m.id !== locked;
+            return (
+            <button key={m.id} type="button" role="option" aria-selected={m.id === model} aria-disabled={off || undefined} disabled={off} onClick={() => { onModel(m.id); setOpen(false); onPicked?.(); }}
+              className={cx('w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-left text-[13px] focus:outline-none focus-visible:bg-[var(--hover)]', off ? 'opacity-50 cursor-not-allowed' : m.id === model ? 'bg-[var(--color-accent-pastel)]' : 'hover:bg-[var(--hover)]')}>
               <span className="w-4 shrink-0">{m.id === model && <Check className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" />}</span>
               <span className="flex-1 min-w-0 truncate">{m.name}</span>
               <span className="text-[12px] text-[var(--color-text-muted)] shrink-0">{m.tag}</span>
             </button>
-          ))}
+            );
+          })}
           <div role="separator" className="my-1 mx-2 h-px bg-[var(--sep)]" />
           <button type="button" onClick={() => { setOpen(false); onOpenModels(); }}
             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-left text-[13px] hover:bg-[var(--hover)] focus:outline-none focus-visible:bg-[var(--hover)]">

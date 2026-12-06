@@ -10,6 +10,7 @@ import { cloudKey } from '../services/cloud';
 import { ensureChat } from '../lib/builtins';
 import { rpc } from '../lib/core';
 import { answerCtx, howItRuns, pairCandidate, runPlan, thinkFor, type CompareAnswer, type CompareTarget } from './compare';
+import { sharedChatModel } from '../lib/share';
 import { rememberEngineKey } from '../services/engineKeys';
 
 const trim = (u: string) => u.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -73,9 +74,12 @@ export async function runAnswers(targets: CompareTarget[], turnsFor: (t: Compare
   const { now, queue } = runPlan(targets, pair);
   queue.forEach((i, k) => hooks.patch(i, { status: 'waiting', note: k === 0 && !now.some((n) => !targets[n].remote) ? undefined : 'Starts when the answer before it on this PC finishes' }));
 
+  // 0.42: while chat is shared with the network, Lotus's engine runs only the shared model.
+  const shared = sharedChatModel();
   const one = async (i: number) => {
     const t = targets[i];
     if (signal.aborted) { hooks.patch(i, { status: 'stopped', note: undefined }); return; }
+    if (shared && t.backend === 'builtin' && t.model !== shared) { hooks.patch(i, { status: 'error', error: `Lotus is sharing ${shared} with your network, so this model can't run until sharing is off (Settings → Models).`, note: undefined }); return; }
     hooks.patch(i, { status: 'loading', note: t.backend === 'builtin' && !urls.has(i) ? 'Loading the model' : undefined });
     const t0 = performance.now();
     try {

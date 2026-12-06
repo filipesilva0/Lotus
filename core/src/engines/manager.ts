@@ -26,6 +26,7 @@ import { readGgufInfo } from './gguf';
 import { gpuMemory } from '../hardware';
 import { ENGINE_KEY, guardEngine, releaseEngine } from './engineKey';
 import { SttServers } from './sttServer';
+import { newShareKey, readShare, SHARE_KEY, SHARE_PAUSE_NEEDED, shareAddresses, shareKeyOk, type ShareSettings, type ShareStatus } from './share';
 import { GSV_KEY, installGsv, type GsvInstallDeps, type GsvSaved } from './gsvInstall';
 import { entryById, hfRepoOf, listQuants, parseCustomSource, pickGguf, profileForEntry, quantFolder, suggestQuant, type LibEntry, type ModelKind, type QuantOption } from '../../../src/models/library';
 
@@ -79,7 +80,21 @@ export interface ChatServer {
   fit?: ChatFit;
   /** Estimated memory this server holds, in MB. */
   memMb?: number;
+  /** 0.42: this is the server shared with the network (Settings → Models → Share chat with my network). */
+  shared?: boolean;
 }
+
+/** 0.42: what the shared server was started with (the key stays in the core, never in events or logs). */
+interface SharedCfg { model: string; port: number; ctx: number; key: string }
+const sameCfg = (a: SharedCfg | null, b: SharedCfg) => !!a && a.model === b.model && a.port === b.port && a.ctx === b.ctx && a.key === b.key;
+/** Waits after the shared engine stopped on its own before starting it again: 2 s, then longer, at most a minute. */
+const SHARE_BACKOFF = [2000, 5000, 15_000, 30_000, 60_000];
+
+/**
+ * llama-server couldn't listen because the port is taken. (Lotus doesn't try the port itself first:
+ * listening on the network from lotusd would make Windows Firewall ask about lotusd too.)
+ */
+export const portTaken = (log: string) => /couldn'?t bind|address already in use|EADDRINUSE|port \d+ in use|Is port \d+ in use/i.test(log);
 
 /**
  * Smallest context the built-in chat engine starts with: Lotus's system prompt and tool list alone are
@@ -230,6 +245,12 @@ export class Builtins {
   private pairSized = false;
   private releaseCache = new Map<BuiltinId, { at: number; data: ReturnType<typeof parseReleases> }>();
   private imageBusy = false;
+  /**
+   * 0.42 Share chat with my network: the running shared server's settings, and its supervision (paused
+   * while images are made, restarts after it stopped on its own, the last error).
+   */
+  private sharedCfg: SharedCfg | null = null;
+  private shareRun: { paused: boolean; resumed: Promise<void>; resume: () => void; timer: ReturnType<typeof setTimeout> | null; tries: number; restarts: number; error?: string } = { paused: false, resumed: Promise.resolve(), resume: () => undefined, timer: null, tries: 0, restarts: 0 };
 
   constructor(private d: Deps) {}
 
@@ -383,6 +404,7 @@ export class Builtins {
   }
 
   removeEngine(id: BuiltinId) {
+    if (id === 'llama' && this.shareSettings()) throw new Error('Lotus is sharing chat with your network using llama.cpp. Turn sharing off in Settings → Models first.');
     if (id === 'llama') this.stopChat();
     const state = this.engines();
     const r = state[id];
@@ -636,6 +658,8 @@ export class Builtins {
     const all = this.manifest();
     const m = all[id];
     if (!m) return false;
+    const share = this.shareSettings();
+    if (share && this.shareModel(share) === id) throw new Error(`${m.title} is shared with your network. Turn sharing off in Settings → Models first, or share another model.`);
     if (this.chat.model === id) this.stopChat();
     if (this.side?.model === id) this.stopSide();
     // Shared image files (one text encoder for two models) stay while another installed model uses them.
@@ -665,6 +689,10 @@ export class Builtins {
    * needs this much context; keep it even if it is more than fits.
    */
   ensureChat(modelId: string, o: { ctx?: number; auto?: boolean; grow?: boolean } = {}): Promise<string> {
+    // 0.42: while chat is shared with the network, the shared server is the only one: every request
+    // (Chat, Work, Tasks, background jobs) uses its model, and asking for more context gets what it has.
+    // While images are being made it waits for the shared server to come back.
+    if (this.shareSettings()) return this.shareRun.paused ? this.shareRun.resumed.then(() => this.ensureShared()) : this.ensureShared();
     const running = this.chat.state === 'ready' && this.chat.model === modelId && this.chatProc && this.chatProc.exitCode === null && this.chat.url ? this.chat.url : null;
     if (this.chatStarting && this.chat.model === modelId) return this.chatStarting;
     if (o.auto) {
@@ -727,24 +755,27 @@ export class Builtins {
     return moe ? { ...fit, ctx: moe.ctx, fits: moe.fits, moe } : fit;
   }
 
-  private async startChat(modelId: string, o: { ctx?: number; auto?: boolean; grow?: boolean }): Promise<string> {
+  private async startChat(modelId: string, o: { ctx?: number; auto?: boolean; grow?: boolean; share?: SharedCfg }): Promise<string> {
     const prev = this.chatProc;
     this.stopChat(false);
     this.pairSized = false;
     const { m, gguf, info, weightsMb, hasVision } = this.modelFiles(modelId);
-    // Measure free memory only once the old server has let go of its share.
-    if (prev && o.auto) { await Promise.race([prev.exited, Bun.sleep(5000)]); await Bun.sleep(500); }
+    // Measure free memory only once the old server has let go of its share (and, when sharing, of its port).
+    if (prev && (o.auto || o.share)) { await Promise.race([prev.exited, Bun.sleep(5000)]); await Bun.sleep(500); }
     let fit: ChatFit | undefined;
     try { fit = await this.chatFit(modelId); } catch { fit = undefined; }
-    const ctx = o.auto && fit ? fit.ctx : Math.min(MAX_CHAT_CTX, Math.max(MIN_CHAT_CTX, o.ctx ?? 0));
+    const ctx = o.share ? o.share.ctx : o.auto && fit ? fit.ctx : Math.min(MAX_CHAT_CTX, Math.max(MIN_CHAT_CTX, o.ctx ?? 0));
     const exe = this.exe('llama', 'llama-server');
     const help = await this.sdcppHelp(exe);
     // Experts in system memory only when the context is the one the split was planned for.
     const moe = fit?.moe && fit.moe.cpuLayers > 0 && ctx <= fit.moe.ctx && help.includes('--n-cpu-moe') ? fit.moe : undefined;
     // Video memory this server holds (what the next model may take over when this one stops).
     const memMb = moe ? moe.gpuMb : memoryMb(info, weightsMb, hasVision, ctx);
-    const port = await freePort();
+    const port = o.share ? o.share.port : await freePort();
     const args = ['-m', join(this.modelsDir, gguf), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-np', '1', '--alias', modelId, '--no-webui', '--jinja', '--api-key', ENGINE_KEY];
+    // 0.42: shared with the network: every address, and the network's key next to Lotus's own (llama-server
+    // takes several keys separated by commas), so the other computer and Lotus itself both get in.
+    if (o.share) { args[args.indexOf('--host') + 1] = '0.0.0.0'; args[args.indexOf('--api-key') + 1] = `${o.share.key},${ENGINE_KEY}`; }
     if (m.mmproj) args.push('--mmproj', join(this.modelsDir, m.mmproj));
     // 0.14.2: llama-server separates thinking from the answer (<think>…</think> → reasoning_content) even
     // for templates it doesn't recognise; before, a model's thinking streamed into Chat's answer.
@@ -752,10 +783,11 @@ export class Builtins {
     if (moe) args.push('--n-cpu-moe', String(moe.cpuLayers));
     const logPath = join(this.enginesDir, ENGINE_DIR.llama, 'server.log');
     mkdirSync(dirname(logPath), { recursive: true });
-    const how = { auto: !!o.auto, grown: !!o.grow, fit, memMb };
+    const how = { auto: !!o.auto, grown: !!o.grow, fit, memMb, ...(o.share ? { shared: true } : {}) };
     this.chat = { state: 'starting', model: modelId, port, ctx, ...how };
+    this.sharedCfg = null;
     this.emit();
-    this.d.log?.(`llama-server: ${gguf} on ${port}, context ${ctx}${fit?.budgetMb != null ? ` (about ${memMb} MB of ${fit.budgetMb} MB free${moe ? `; experts of the first ${moe.cpuLayers} layers (${moe.cpuMb} MB) in system memory` : fit.fits ? '' : '; the model is bigger than that, so part of it runs on the CPU'})` : ''}`);
+    this.d.log?.(`llama-server${o.share ? ' (shared with the network)' : ''}: ${gguf} on ${port}, context ${ctx}${fit?.budgetMb != null ? ` (about ${memMb} MB of ${fit.budgetMb} MB free${moe ? `; experts of the first ${moe.cpuLayers} layers (${moe.cpuMb} MB) in system memory` : fit.fits ? '' : '; the model is bigger than that, so part of it runs on the CPU'})` : ''}`);
     const proc = Bun.spawn([exe, ...args], { cwd: dirname(exe), stdout: Bun.file(logPath), stderr: Bun.file(logPath), stdin: 'ignore', windowsHide: true });
     this.chatProc = proc;
     const url = `http://127.0.0.1:${port}`;
@@ -766,12 +798,21 @@ export class Builtins {
       if (proc.exitCode !== null || this.chatProc !== proc) {
         const log = (() => { try { return readFileSync(logPath, 'utf8'); } catch { return ''; } })();
         const tail = log.split('\n').filter((l) => /error|failed|unable|out of memory/i.test(l)).slice(-3).join(' ');
-        const msg = engineTooOld(log, m.title, this.engines().llama?.tag)
+        const msg = (o.share && portTaken(log) ? `Port ${port} is already used by another program, so Lotus can't share chat on it. Pick another port in Settings → Models → Share chat with my network.` : null)
+          ?? engineTooOld(log, m.title, this.engines().llama?.tag)
           ?? `The built-in chat engine stopped while loading ${m.title}${tail ? `: ${tail.slice(0, 300)}` : ''}. The model may be too big for this computer; try a smaller one.`;
-        if (this.chatProc === proc) { this.chat = { state: 'error', model: modelId, error: msg }; this.chatProc = null; this.emit(); }
+        if (this.chatProc === proc) { this.chat = { state: 'error', model: modelId, error: msg, ...(o.share ? { shared: true } : {}) }; this.chatProc = null; this.emit(); }
         throw new Error(msg);
       }
-      try { const r = await f(`${url}/health`, { signal: AbortSignal.timeout(2000) }); if (r.ok) { this.chat = { state: 'ready', model: modelId, url, port, ctx, ...how }; this.emit(); return url; } } catch { /* loading */ }
+      try {
+        const r = await f(`${url}/health`, { signal: AbortSignal.timeout(2000) });
+        if (r.ok) {
+          this.chat = { state: 'ready', model: modelId, url, port, ctx, ...how };
+          if (o.share) { this.sharedCfg = { ...o.share }; this.watchShared(proc, modelId, url); }
+          this.emit();
+          return url;
+        }
+      } catch { /* loading */ }
       await Bun.sleep(400);
     }
     this.stopChat();
@@ -782,6 +823,7 @@ export class Builtins {
     this.stopSide();
     const p = this.chatProc;
     this.chatProc = null;
+    this.sharedCfg = null;
     if (p && p.exitCode === null) { try { p.kill(); } catch { /* gone */ } }
     if (this.chat.url) releaseEngine(this.chat.url);
     this.chat = { state: 'stopped' };
@@ -796,8 +838,10 @@ export class Builtins {
    * don't fit, the answer is no and Compare runs them one after another (on a processor two models at
    * once are not faster, they just share it).
    */
-  async pairFit(a: string, b: string, ctx: number): Promise<{ fits: boolean; needMb: number; budgetMb: number | null; reason?: 'no-gpu' | 'too-big' | 'same' }> {
+  async pairFit(a: string, b: string, ctx: number): Promise<{ fits: boolean; needMb: number; budgetMb: number | null; reason?: 'no-gpu' | 'too-big' | 'same' | 'shared' }> {
     if (a === b) return { fits: false, needMb: 0, budgetMb: null, reason: 'same' };
+    // 0.42: while chat is shared with the network, only the shared model runs.
+    if (this.shareSettings()) return { fits: false, needMb: 0, budgetMb: null, reason: 'shared' };
     const fa = this.modelFiles(a), fb = this.modelFiles(b);
     const c = Math.min(MAX_CHAT_CTX, Math.max(MIN_CHAT_CTX, ctx));
     const needMb = memoryMb(fa.info, fa.weightsMb, fa.hasVision, c) + memoryMb(fb.info, fb.weightsMb, fb.hasVision, c);
@@ -917,7 +961,7 @@ export class Builtins {
     return hit;
   }
 
-  async generateImage(p: ImageProfile, run: Omit<SdRun, 'output' | 'lowVram' | 'autoFit' | 'seamless' | 'controlCpu'>, o: { signal?: AbortSignal; onProgress?: (step: number, total: number, preview?: string) => void; loras?: LoraUse[]; seamless?: boolean } = {}): Promise<string[]> {
+  async generateImage(p: ImageProfile, run: Omit<SdRun, 'output' | 'lowVram' | 'autoFit' | 'seamless' | 'controlCpu'>, o: { signal?: AbortSignal; onProgress?: (step: number, total: number, preview?: string) => void; loras?: LoraUse[]; seamless?: boolean; /** 0.42: the person agreed to pause the chat shared with the network. */ pauseShare?: boolean } = {}): Promise<string[]> {
     const exe = this.exe('sd', 'sd-cli');
     const missing = this.missingFiles(p);
     if (missing.length) throw new Error(`${p.name} is missing ${missing.join(', ')}. Open Settings → Models → Image Setups to fix it.`);
@@ -927,7 +971,10 @@ export class Builtins {
     // A chat model holding the GPU's memory makes big image models fail or crawl: unload it first on
     // GPUs under 16 GB, and on Macs up to 32 GB, where chat and images share the same memory (Metal
     // ran out with both loaded, 0.10.5). It loads again on the next message.
-    if (this.chat.state !== 'stopped' && m.vramGb > 0 && (m.unified ? m.vramGb <= 32 : m.vramGb < 16)) await this.stopChatAndWait();
+    const small = m.vramGb > 0 && (m.unified ? m.vramGb <= 32 : m.vramGb < 16);
+    // 0.42: the server shared with the network is only stopped when the person agreed (pauseShare), below.
+    const sharing = small && !!this.shareSettings();
+    if (this.chat.state !== 'stopped' && small && !sharing) await this.stopChatAndWait();
     const outDir = join(this.enginesDir, ENGINE_DIR.sd, 'out', `${now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
     mkdirSync(outDir, { recursive: true });
     let lowVram = m.gpu === 'none' || (!m.unified && m.vramGb > 0 && m.vramGb < 12);
@@ -950,6 +997,8 @@ export class Builtins {
     const previewPath = join(outDir, 'preview.png');
     const logPath = join(this.enginesDir, ENGINE_DIR.sd, 'last-run.log');
     let log = '';
+    let paused = false;
+    if (sharing) { try { paused = await this.pauseShare(o.pauseShare === true, 'images'); } catch (e) { this.imageBusy = false; throw e; } }
     try {
      // Ran out of memory with the normal switches: try once more with the low-memory ones.
      for (let attempt = 0; ; attempt++) {
@@ -990,7 +1039,7 @@ export class Builtins {
       }
       return made;
      }
-    } finally { this.imageBusy = false; }
+    } finally { this.imageBusy = false; if (paused) this.resumeShare(); }
   }
 
   // ── Image helpers: AI upscaler and background remover (0.30) ──────────
@@ -1126,7 +1175,10 @@ export class Builtins {
     if (this.imageBusy) throw new Error('The built-in image engine is busy making a picture or another clip. Wait for it to finish.');
     this.imageBusy = true;
     const m = await this.machine();
-    if (this.chat.state !== 'stopped' && m.vramGb > 0 && (m.unified ? m.vramGb <= 48 : m.vramGb < 24)) await this.stopChatAndWait();
+    const small = m.vramGb > 0 && (m.unified ? m.vramGb <= 48 : m.vramGb < 24);
+    // 0.42: video never stops the chat shared with the network; it asks for sharing to be turned off.
+    if (small && this.shareSettings()) { this.imageBusy = false; throw new Error('Lotus is sharing chat with your network, and making video on this graphics card would stop the shared AI for a long time. Turn sharing off in Settings → Models to make video.'); }
+    if (this.chat.state !== 'stopped' && small) await this.stopChatAndWait();
     const logPath = join(this.enginesDir, ENGINE_DIR.sd, 'last-video.log');
     const totals = new Set(videoStepTotals(model.family, run.quality));
     let log = '';
@@ -1389,7 +1441,157 @@ export class Builtins {
   }
 
   /** Stops everything this manager started (the core is shutting down). */
-  shutdown() { this.stopChat(false); this.stt.stopAll(); for (const c of this.ctrls.values()) c.abort(); }
+  shutdown() { this.clearShareTimer(); this.stopChat(false); this.stt.stopAll(); for (const c of this.ctrls.values()) c.abort(); }
+
+  // ── 0.42 Share chat with my network ──────────────────────────────────
+  /** The saved sharing settings while sharing is on; null when it is off. */
+  shareSettings(): ShareSettings | null { const s = readShare(this.d.kvGet); return s.enabled ? s : null; }
+
+  /** The model to share: the one picked in Settings, else the chat model, else the first chat model downloaded. */
+  shareModel(s: ShareSettings): string {
+    const chat = this.installed().filter((m) => m.kind === 'chat' && m.gguf);
+    if (s.model && chat.some((m) => m.id === s.model)) return s.model;
+    let sel = '';
+    try { sel = String(JSON.parse(this.d.kvGet('lotus.settings.v1') || '{}').selectedModel ?? ''); } catch { /* none */ }
+    return chat.find((m) => m.id === sel)?.id ?? chat[0]?.id ?? '';
+  }
+
+  /**
+   * Refuses images that would stop the chat shared with the network without the person's yes, before
+   * anything is saved (no empty generation folder is left behind).
+   */
+  async checkImagesMayRun(agreed: boolean): Promise<void> {
+    if (agreed || !this.shareSettings()) return;
+    const m = await this.machine();
+    if (m.vramGb > 0 && (m.unified ? m.vramGb <= 32 : m.vramGb < 16)) throw new Error(SHARE_PAUSE_NEEDED);
+  }
+
+  /** The port sharing uses (the running server's, else the saved one). */
+  shareStatusPort(): number { return this.sharedCfg?.port ?? readShare(this.d.kvGet).port; }
+
+  /** The chat model Lotus really uses for `model` right now (the shared one while sharing). */
+  chatModelFor(model: string): string { const s = this.shareSettings(); return s ? this.shareModel(s) || model : model; }
+
+  /**
+   * Starts, restarts or stops the shared server to match the saved settings. Called when the core starts
+   * (so Start with Windows brings it back), whenever the settings change, and to retry after a failure.
+   */
+  async applyShare(): Promise<ShareStatus> {
+    this.clearShareTimer();
+    const s = this.shareSettings();
+    if (!s) {
+      this.shareRun.error = undefined; this.shareRun.restarts = 0; this.shareRun.tries = 0;
+      if (this.shareRun.paused) { this.shareRun.paused = false; this.shareRun.resume(); }
+      if (this.chat.shared) { this.d.log?.('chat sharing with the network: off'); this.stopChat(); }
+      this.emitShare();
+      return this.shareStatus();
+    }
+    // A key is made once, the first time sharing is turned on; the model is written down so it is clear which one is shared.
+    const key = shareKeyOk(s.key) ? s.key : newShareKey();
+    const model = this.shareModel(s);
+    if (key !== s.key || (model && model !== s.model)) this.d.kvSet(SHARE_KEY, JSON.stringify({ ...s, key, model: model || s.model }));
+    if (!this.shareRun.paused) {
+      try { await this.ensureShared(); this.shareRun.error = undefined; this.shareRun.tries = 0; }
+      catch (e) {
+        this.shareRun.error = (e as Error)?.message || String(e);
+        this.d.log?.(`chat sharing with the network: couldn't start the engine: ${this.shareRun.error.slice(0, 300)}`);
+        this.retryShare();
+      }
+    }
+    this.emitShare();
+    return this.shareStatus();
+  }
+
+  /** The shared server's address on this computer, started (with the shared settings) when it isn't running. */
+  private ensureShared(): Promise<string> {
+    const s = this.shareSettings();
+    if (!s) return Promise.reject(new Error('Chat sharing is off.'));
+    const cfg: SharedCfg = { model: this.shareModel(s), port: s.port, ctx: s.ctx, key: s.key };
+    if (!cfg.model) return Promise.reject(new Error('There is no chat model to share yet. Download one in Settings → Models.'));
+    if (!shareKeyOk(cfg.key)) return Promise.reject(new Error('Sharing has no key yet. Turn sharing off and on again in Settings → Models.'));
+    if (this.chat.state === 'ready' && this.chat.shared && this.chatProc?.exitCode === null && this.chat.url && sameCfg(this.sharedCfg, cfg)) return Promise.resolve(this.chat.url);
+    if (this.chatStarting && this.chat.shared && this.chat.model === cfg.model && this.chat.port === cfg.port && this.chat.ctx === cfg.ctx) return this.chatStarting;
+    this.chatStarting = (async () => {
+      // Right after the old server stopped, Windows can hold its port for a moment: try a few times.
+      for (let i = 0; ; i++) {
+        try { return await this.startChat(cfg.model, { share: cfg }); }
+        catch (e) { if (i >= 4 || !/already used by another program/.test((e as Error)?.message ?? '') || !this.shareSettings()) throw e; await Bun.sleep(2000); }
+      }
+    })().finally(() => { this.chatStarting = null; });
+    return this.chatStarting;
+  }
+
+  /** Starts the shared server again when it stops on its own (a crash, a driver reset). Stopping it on purpose clears chatProc first. */
+  private watchShared(proc: Subprocess, model: string, url: string) {
+    void proc.exited.then((code) => {
+      if (this.chatProc !== proc) return;
+      this.chatProc = null;
+      this.sharedCfg = null;
+      releaseEngine(url);
+      this.shareRun.restarts++;
+      this.chat = { state: 'error', model, shared: true, error: `The shared chat engine stopped (exit code ${code}). Lotus is starting it again.` };
+      this.d.log?.(`llama-server (shared with the network) stopped on its own (exit code ${code}); starting it again`);
+      this.emit();
+      this.retryShare();
+    });
+  }
+
+  private retryShare() {
+    this.clearShareTimer();
+    if (!this.shareSettings() || this.shareRun.paused) return;
+    const wait = SHARE_BACKOFF[Math.min(this.shareRun.tries, SHARE_BACKOFF.length - 1)];
+    this.shareRun.tries++;
+    this.shareRun.timer = setTimeout(() => { this.shareRun.timer = null; void this.applyShare(); }, wait);
+    (this.shareRun.timer as { unref?: () => void }).unref?.();
+  }
+
+  private clearShareTimer() { if (this.shareRun.timer) { clearTimeout(this.shareRun.timer); this.shareRun.timer = null; } }
+
+  /**
+   * Images on a smaller graphics card: stops the shared server until they are done, but only when the
+   * person agreed (the Images page asks). Anything else that would stop it is refused with a message.
+   */
+  private async pauseShare(agreed: boolean, what: 'images'): Promise<boolean> {
+    if (!agreed) throw new Error(SHARE_PAUSE_NEEDED);
+    this.clearShareTimer();
+    if (!this.shareRun.paused) {
+      this.shareRun.paused = true;
+      this.shareRun.resumed = new Promise<void>((done) => { this.shareRun.resume = done; });
+    }
+    this.d.log?.(`chat sharing with the network: paused while ${what} are made`);
+    this.emitShare();
+    await this.stopChatAndWait();
+    return true;
+  }
+
+  /** The images are done (or failed, or were stopped): the shared server starts again. */
+  private resumeShare() {
+    if (!this.shareRun.paused) return;
+    this.shareRun.paused = false;
+    this.shareRun.resume();
+    this.d.log?.('chat sharing with the network: starting again after the images');
+    void this.applyShare();
+  }
+
+  /** What Settings shows: on or off, running or not, the addresses to type into the other computer. Never the key. */
+  async shareStatus(): Promise<ShareStatus> {
+    const s = readShare(this.d.kvGet);
+    const mc = await this.machine().catch(() => null);
+    const live = this.chat.shared && this.sharedCfg ? this.sharedCfg : null;
+    const state: ShareStatus['state'] = !s.enabled ? 'off'
+      : this.shareRun.paused ? 'paused'
+      : this.chat.shared && this.chat.state === 'ready' ? 'ready'
+      : this.shareRun.error && !this.chatStarting ? 'error'
+      : 'starting';
+    const error = s.enabled ? this.shareRun.error ?? (this.chat.shared && this.chat.state === 'error' ? this.chat.error : undefined) : undefined;
+    return {
+      enabled: s.enabled, state, model: s.enabled ? (live?.model ?? this.shareModel(s)) : s.model, port: live?.port ?? s.port, ctx: live?.ctx ?? s.ctx,
+      addresses: shareAddresses(live?.port ?? s.port), ...(error && state !== 'ready' ? { error } : {}),
+      pausesImages: !!mc && mc.vramGb > 0 && (mc.unified ? mc.vramGb <= 32 : mc.vramGb < 16), restarts: this.shareRun.restarts,
+    };
+  }
+
+  private emitShare() { void this.shareStatus().then((status) => this.d.broadcast({ type: 'share', status })).catch(() => undefined); }
 
   /** Size of every image setup's needed files (for the Models page). */
   sizeFor = sizeFor;
