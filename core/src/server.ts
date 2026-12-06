@@ -39,6 +39,7 @@ import { webSearchRpc } from './tools/web';
 import { Licence, type LicenceOptions } from './licence';
 import { McpHub, MCP_KEY } from './mcp';
 import { LocalApi, LOCAL_API_KEY } from './localApi';
+import { SHARE_KEY } from './engines/share';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { AUDIO_EXT, PICTURE_EXT, VIDEO_EXT } from './tools/video';
@@ -272,6 +273,8 @@ export function startServer(o: CoreOptions): CoreServer {
   // The local API for other apps (Advanced mode): off unless turned on in Settings.
   const localApi = new LocalApi({ db: o.db, builtins, fetch: o.fetch, log, automations });
   if (o.scheduler !== false) localApi.apply();
+  // 0.42 Share chat with my network: started with the core (so Start with Windows brings it back) when it is on.
+  if (o.scheduler !== false) void builtins.applyShare();
   const licence = new Licence({ dataDir: o.db.dir, fetch: net, log, ...o.licence });
   // The 30-day recheck: once shortly after start, then daily. It never blocks anything when offline.
   if (o.scheduler !== false) {
@@ -327,6 +330,7 @@ export function startServer(o: CoreOptions): CoreServer {
             if (Object.keys(done.set).length || done.remove.length) broadcast({ type: 'kv', ...done, origin: str(body.origin) });
             if (MCP_KEY in done.set || done.remove.includes(MCP_KEY)) void mcp.ready();
             if (LOCAL_API_KEY in done.set || done.remove.includes(LOCAL_API_KEY)) localApi.apply();
+            if (SHARE_KEY in done.set || done.remove.includes(SHARE_KEY)) void builtins.applyShare();
             // 0.34: privacy mode switched on or off: the phone bots pause or go on.
             if ('lotus.settings.v1' in done.set) phone.privacyChanged();
             return json(req, { ok: true });

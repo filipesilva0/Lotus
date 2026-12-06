@@ -12,12 +12,15 @@
 //   models_remove { id } · image_file_remove { folder, file }
 //   job_cancel { jobId }
 //   chat_ensure { model, ctx? }                 → { url }       (starts llama-server with that model)
-//   chat_stop
+//   chat_stop                                   (refused while chat is shared with the network)
+//   share_status                                → ShareStatus (0.42: Share chat with my network; settings in kv lotus.share.v1)
+//   share_firewall                              → { windows, allowed }   (0.42: is the port open in Windows Firewall?)
+//   share_firewall_allow                        → { windows, allowed }   adds the inbound rule (Windows asks for permission)
 //   chat_pair_fit { a, b, ctx }                 → { fits, needMb, budgetMb, reason? }   (0.29 Compare: room for two models at once?)
 //   chat_pair { a, b, ctx }                     → { urls: [a, b] | null, reason? }   starts both when they fit
 //   chat_side_stop                              stops the second server
 //   comfy_link_models { root? }                 → { files }   (ComfyUI reads Lotus Studio/Models/image)
-//   image_builtin { profile, prompt, … dir?, refs?, genId } → { images: MediaRow[], references, dir, … }   events { type: 'builtin-image', genId, step, total }
+//   image_builtin { profile, prompt, … dir?, refs?, genId, pauseShare? } → { images: MediaRow[], references, dir, … }   events { type: 'builtin-image', genId, step, total }
 //                                               (0.9.5: everything goes in Images/<dir>/ as Reference N and Output N)
 //   image_cancel { genId }
 //   image_tools                                 → { [id]: { have, bytes } }   (0.30: AI upscaler, background remover)
@@ -51,6 +54,7 @@ import { gsvOffer } from './gsvInstall';
 import { join } from 'node:path';
 import { isImageTool, type ImageToolId } from '../../../src/images/tools';
 import { ENGINE_KEY } from './engineKey';
+import { allowFirewall, firewallStatus } from './firewall';
 import { GUIDE_KINDS, GUIDE_STRENGTH, guideSupport, guideToolFor, isUnionFile, NO_GUIDES, UNION_TYPE, type GuideKind } from '../../../src/images/guides';
 
 type Json = Record<string, unknown>;
@@ -99,9 +103,10 @@ function refBytes(studio: string, refs: ImageArgs['refs']): { body: Uint8Array; 
 }
 
 /** Runs one built-in image job and saves the images as media files. Shared with image.generate. */
-export async function builtinImage(b: Builtins, db: Db, studio: string, a: ImageArgs, o: { signal?: AbortSignal; onProgress?: (step: number, total: number, preview?: string) => void; onTool?: (id: string, done: number, total: number) => void } = {}) {
+export async function builtinImage(b: Builtins, db: Db, studio: string, a: ImageArgs, o: { signal?: AbortSignal; onProgress?: (step: number, total: number, preview?: string) => void; onTool?: (id: string, done: number, total: number) => void; /** 0.42: the person agreed to pause the chat shared with the network. */ pauseShare?: boolean } = {}) {
   const p = a.profile;
   if (!p || !p.family || !p.files) throw new Error('Pick an image model first.');
+  await b.checkImagesMayRun(o.pauseShare === true);
   const s = settingsFor(p);
   const size = a.width && a.height ? { width: a.width, height: a.height } : sizeFor(a.aspect ?? '1:1', p);
   const seed = typeof a.seed === 'number' && a.seed >= 0 ? Math.floor(a.seed) : Math.floor(Math.random() * 2 ** 31);
@@ -163,7 +168,7 @@ export async function builtinImage(b: Builtins, db: Db, studio: string, a: Image
     prompt: a.prompt, negative: a.negative, width: size.width, height: size.height, seed, count: Math.max(1, Math.min(4, a.count ?? 1)),
     steps: s.locked ? s.steps : (a.steps ?? s.steps), cfg: s.locked ? s.cfg : (a.cfg ?? s.cfg), sampler: s.locked ? s.sampler : (a.sampler ?? s.sampler), scheduler: s.locked ? s.scheduler : (a.scheduler ?? s.scheduler),
     init, strength: init ? a.strength : undefined, refs: multi ? refFiles : undefined, mask, control,
-  }, { signal: o.signal, onProgress: o.onProgress, loras: a.loras, seamless: a.seamless === true }).finally(() => { for (const f of cleanup) { try { rmSync(f, { force: true }); } catch { /* temp */ } } });
+  }, { signal: o.signal, onProgress: o.onProgress, loras: a.loras, seamless: a.seamless === true, pauseShare: o.pauseShare === true }).finally(() => { for (const f of cleanup) { try { rmSync(f, { force: true }); } catch { /* temp */ } } });
   const images = [];
   for (const f of files) images.push(await saveMedia(db, studio, readFileSync(f), 'image/png', 'Output', new Date(), { dir, numbered: true }));
   b.cleanOutputs(files);
@@ -201,7 +206,11 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
     case 'chat_ensure': return { found: true, value: { url: await b.ensureChat(str(a.model), { ctx: num(a.ctx, 0), auto: a.auto === true }), key: ENGINE_KEY } };
     // The context Auto would give this model now (Settings → Chat shows it).
     case 'chat_fit': return { found: true, value: await b.chatFit(str(a.model)) };
-    case 'chat_stop': return { found: true, value: b.stopChat() };
+    // 0.42: the server shared with the network is never stopped from here (turn sharing off instead).
+    case 'chat_stop': return { found: true, value: b.shareSettings() ? false : b.stopChat() };
+    case 'share_status': return { found: true, value: await b.shareStatus() };
+    case 'share_firewall': return { found: true, value: await firewallStatus(b.shareStatusPort()) };
+    case 'share_firewall_allow': return { found: true, value: await allowFirewall(b.shareStatusPort()) };
     case 'chat_pair_fit': return { found: true, value: await b.pairFit(str(a.a), str(a.b), num(a.ctx, 8192)) };
     case 'chat_pair': return { found: true, value: { ...(await b.ensurePair(str(a.a), str(a.b), num(a.ctx, 8192))), key: ENGINE_KEY } };
     case 'chat_side_stop': return { found: true, value: b.stopSide() };
@@ -212,7 +221,7 @@ export async function builtinRpc(b: Builtins, db: Db, studio: string, method: st
       const ctrl = new AbortController();
       imageRuns.set(genId, ctrl);
       try {
-        const r = await builtinImage(b, db, studio, a as unknown as ImageArgs, { signal: ctrl.signal, onProgress: (step, total, preview) => broadcast({ type: 'builtin-image', genId, step, total, ...(preview ? { preview } : {}) }), onTool: (id, done, total) => broadcast({ type: 'image-tool', id, genId, done, total }) });
+        const r = await builtinImage(b, db, studio, a as unknown as ImageArgs, { pauseShare: a.pauseShare === true, signal: ctrl.signal, onProgress: (step, total, preview) => broadcast({ type: 'builtin-image', genId, step, total, ...(preview ? { preview } : {}) }), onTool: (id, done, total) => broadcast({ type: 'image-tool', id, genId, done, total }) });
         return { found: true, value: r };
       } finally { imageRuns.delete(genId); }
     }

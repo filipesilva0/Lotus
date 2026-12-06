@@ -5,10 +5,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Cloud, Copy, Globe, Plus, Trash2 } from 'lucide-react';
 import type { LotusSettings } from '../../types/lotus';
 import { Toggle } from '../common/Toggle';
-import { Banner, Btn, IconBtn, Select, TextInput, cx, useFlash } from '../common/ui';
+import { Banner, Btn, IconBtn, InfoNote, Select, TextInput, cx, useFlash } from '../common/ui';
 import { kv } from '../../lib/store';
 import { rpc } from '../../lib/core';
-import { offerUndo } from '../common/Alerts';
+import { confirmAlert, offerUndo } from '../common/Alerts';
 import { putBack, takeOut } from '../../lib/undoList';
 import { uid } from '../../lib/persist';
 import { allProviders, cleanServiceUrl, cloudKey, migrateCloudKey, providerFor, setCloudKey, testService, serviceSettings, type CloudProvider, type TestResult } from '../../services/cloud';
@@ -16,6 +16,8 @@ import { cleanPresets, presetWhere, type ModelPreset } from '../../chat/presets'
 import { THINK_LEVELS } from '../../chat/thinkLevel';
 import { prettyModelName } from '../../models/names';
 import { allPersonalities } from '../../chat/personalities';
+import { useBuiltins } from '../../lib/builtins';
+import { ctxText, newShareKey, readShareSettings, refreshShare, saveShareSettings, SHARE_CTX_CHOICES, useShare, type FirewallStatus, type ShareSettings } from '../../lib/share';
 
 interface P { settings: LotusSettings; onUpdateSettings: (p: Partial<LotusSettings>) => void }
 
@@ -204,10 +206,91 @@ export const LocalApiSection: React.FC = () => {
   );
 };
 
+// ── Share chat with my network (0.42) ───────────────────────────────────
+
+export const ShareSection: React.FC<P> = ({ settings, onUpdateSettings }) => {
+  const [s, setS] = useState<ShareSettings>(readShareSettings);
+  const st = useShare();
+  const bi = useBuiltins();
+  const chatModels = bi.models.filter((m) => m.kind === 'chat' && m.gguf);
+  const builtin = settings.llmBackend === 'builtin';
+  const [fw, setFw] = useState<FirewallStatus | null>(null);
+  const [fwBusy, setFwBusy] = useState(false);
+  const checkFirewall = useCallback(() => { rpc<FirewallStatus>('share_firewall').then(setFw).catch(() => undefined); }, []);
+  useEffect(() => { if (s.enabled) checkFirewall(); }, [s.enabled, s.port, checkFirewall]);
+  const save = (p: Partial<ShareSettings>) => {
+    const n = { ...s, ...p };
+    if (n.enabled && n.key.length < 32) n.key = newShareKey();
+    if (n.enabled && !chatModels.some((m) => m.id === n.model)) n.model = chatModels.find((m) => m.id === settings.selectedModel)?.id ?? chatModels[0]?.id ?? '';
+    setS(n); saveShareSettings(n);
+    // Lotus's own chats use the shared model while sharing is on.
+    if (n.enabled && n.model && settings.selectedModel !== n.model) onUpdateSettings({ selectedModel: n.model });
+    setTimeout(() => void refreshShare(), 400);
+  };
+  const allow = async () => {
+    setFwBusy(true);
+    try { setFw(await rpc<FirewallStatus>('share_firewall_allow')); } catch { /* shown by the check */ } finally { setFwBusy(false); }
+  };
+  const newKey = () => void confirmAlert({ title: 'Make a new key?', message: 'The other computer stops getting in until you paste the new key into it.', confirm: 'New Key' }).then((ok) => { if (ok) save({ key: newShareKey() }); });
+  const state = st?.enabled ? st.state : 'off';
+  const ctxs = SHARE_CTX_CHOICES.includes(s.ctx) ? SHARE_CTX_CHOICES : [...SHARE_CTX_CHOICES, s.ctx].sort((a, b) => a - b);
+  return (
+    <Section title="Share chat with my network" hint="Another computer on your network or on Tailscale (a clinic server, a second PC) can use Lotus's chat model the way it would use OpenAI. While this is on, Lotus keeps the model loaded, and its own chats use the same model.">
+      <div className="flex items-center justify-between gap-4">
+        <span className="text-[13px]">Share chat with my network</span>
+        <Toggle checked={s.enabled} disabled={!builtin && !s.enabled} onChange={(v) => save({ enabled: v })} ariaLabel="Share chat with my network" />
+      </div>
+      {!builtin && <Banner tone="info">Sharing uses Lotus's own chat engine. Pick Lotus as the chat engine in Settings → Engines first.</Banner>}
+      {s.enabled && !chatModels.length && <Banner tone="warn">There is no chat model to share yet. Download one above, in the model library.</Banner>}
+      {s.enabled && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[12px] w-24 shrink-0 text-[var(--color-text-muted)]">Model</span>
+            <div className="flex-1 min-w-0"><Select aria-label="Model to share" value={s.model} onChange={(e) => save({ model: e.target.value })}>
+              {chatModels.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
+            </Select></div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[12px] w-24 shrink-0 text-[var(--color-text-muted)]">Port</span>
+            <div className="w-28"><TextInput aria-label="Port to share on" inputMode="numeric" value={String(s.port)} onChange={(e) => { const n = Number(e.target.value.replace(/\D/g, '')); if (n >= 1024 && n <= 65535) save({ port: n }); else setS({ ...s, port: n }); }} /></div>
+            <span className="inline-flex items-center gap-2 ml-3 text-[12px] text-[var(--color-text-muted)]">Context</span>
+            <div className="w-36"><Select aria-label="Context to share" value={String(s.ctx)} onChange={(e) => save({ ctx: Number(e.target.value) })}>
+              {ctxs.map((c) => <option key={c} value={c}>{ctxText(c)}</option>)}
+            </Select></div>
+          </div>
+          {state === 'ready' && <p className="text-[12px] text-[var(--color-text-muted)]" role="status">Running: {prettyModelName(st!.model) || st!.model}, {ctxText(st!.ctx)}, port {st!.port}.{st!.restarts ? ` Started again ${st!.restarts === 1 ? 'once' : `${st!.restarts} times`} after it stopped on its own.` : ''}</p>}
+          {state === 'starting' && <p className="text-[12px] text-[var(--color-text-muted)]" role="status">Loading the model…</p>}
+          {state === 'paused' && <Banner tone="warn">Paused while images are made. Sharing starts again by itself when they are done.</Banner>}
+          {state === 'error' && st?.error && <Banner tone="error">{st.error} Lotus keeps trying.</Banner>}
+          <p className="text-[12px] text-[var(--color-text-muted)] leading-snug pt-1">In the other computer's app, use one of these as the server address (OpenAI-compatible) and the key as its API key.</p>
+          {(st?.addresses ?? []).map((a) => <CopyRow key={a.ip} label={a.kind === 'tailscale' ? 'Tailscale' : 'This network'} shown={a.url} value={a.url} />)}
+          {st && !st.addresses.length && <p className="text-[12px] text-[var(--color-text-muted)]">No network address found. Connect this computer to Wi-Fi, Ethernet or Tailscale.</p>}
+          <CopyRow label="Key" shown={s.key ? `${s.key.slice(0, 8)}…${s.key.slice(-4)}` : '—'} value={s.key} extra={<Btn size="sm" variant="ghost" onClick={newKey}>New Key</Btn>} />
+          {fw?.windows && (
+            <div className="pt-2 space-y-1.5">
+              {fw.blocked
+                ? <Banner tone="error">Windows Firewall blocks llama-server, so other computers can't get in. Open Windows Security → Firewall &amp; network protection → Allow an app through firewall, and tick Private for llama-server.</Banner>
+                : fw.allowed
+                  ? <p className="text-[12px] text-[var(--color-text-muted)]">Windows Firewall lets other computers on private networks in on port {s.port}.</p>
+                  : <div className="flex items-start justify-between gap-4">
+                      <span className="text-[12px] text-[var(--color-text-muted)] leading-snug">Windows Firewall may stop the other computer. When Windows asks about llama-server, tick Private networks and click Allow. Or let Lotus add a rule for port {s.port} on private networks (Windows asks for permission once).</span>
+                      <Btn size="sm" loading={fwBusy} onClick={() => void allow()}>Allow Through Firewall</Btn>
+                    </div>}
+              {fw.error && <p className="text-[12px] text-[var(--color-text-muted)]">{fw.error}</p>}
+            </div>
+          )}
+          <InfoNote title="The other computer comes first">While sharing is on, Chat, Work and Tasks use only this model, with at most its context.{st?.pausesImages ? ' Making images on this graphics card pauses sharing until they are done, and Lotus asks before it does.' : ''} Sharing stops when Lotus is closed; turn on Start with Windows to keep it available.</InfoNote>
+        </div>
+      )}
+    </Section>
+  );
+};
+
 export const ModelsSettingsPanel: React.FC<P> = (p) => (
   <div>
     <PresetsSection {...p} />
     <CloudSection {...p} />
     <LocalApiSection />
+    <ShareSection {...p} />
   </div>
 );

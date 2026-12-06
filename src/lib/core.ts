@@ -26,6 +26,8 @@ export type CoreEvent =
   | { type: 'pro'; status: unknown }
   /** MCP tool servers started, stopped or failed (Settings → Advanced). */
   | { type: 'mcp' }
+  /** 0.42: chat shared with the network started, stopped, paused or failed (lib/share.ts). */
+  | { type: 'share'; status: unknown }
   /** 0.22: the Video editor's jobs (core/src/video/editService.ts). */
   | { type: 'video'; jobId: string; projectId: string; op: string; state: string };
 

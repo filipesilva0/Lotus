@@ -8,6 +8,22 @@ import type { ImageProfile, LoraUse } from '../models/imageProfiles';
 import type { ComfyBatch } from './comfyService';
 import type { GuideKind } from '../images/guides';
 import { IMAGE_TOOLS, isImageTool } from '../images/tools';
+import { refreshShare, shareNow } from '../lib/share';
+import { confirmAlert } from '../components/common/Alerts';
+
+/**
+ * 0.42: while chat is shared with the network, making images on a graphics card under 16 GB stops the
+ * shared model until they are done. Ask first: 'none' = nothing to pause, 'yes' / 'no' = the answer.
+ */
+let agreedAt = 0;
+async function agreeToPauseSharing(): Promise<'none' | 'yes' | 'no'> {
+  await refreshShare();
+  const s = shareNow();
+  if (!s?.enabled || !s.pausesImages) return 'none';
+  // One answer covers a whole job (hires fix, grids and batches run several passes in a row).
+  if (Date.now() - agreedAt < 60_000) return 'yes';
+  return (await confirmAlert({ title: 'Pause sharing to make images?', message: "This pauses the clinic's AI until the images are done. Sharing starts again by itself afterwards, also if the images fail or you stop them.", confirm: 'Make Images', cancel: 'Not Now' })) ? 'yes' : 'no';
+}
 
 export interface BuiltinImageInput {
   prompt: string; negative?: string; width: number; height: number; seed?: number; count?: number;
@@ -31,6 +47,9 @@ const asRef = async (r: Blob | string) => (typeof r === 'string' ? r : { data: a
 export type BuiltinBatch = ComfyBatch & { items: { blob: Blob; url: string; file: string }[]; dir?: string };
 
 export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInput, o: { signal: AbortSignal; onStep?: (step: number, total: number, preview?: string) => void; onNote?: (text: string) => void }): Promise<BuiltinBatch> {
+  const sharing = await agreeToPauseSharing();
+  if (sharing === 'no') throw new Error('No images were made: the chat shared with your network keeps running.');
+  if (sharing === 'yes') agreedAt = Date.now();
   const genId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const off = onCoreEvent((e) => {
     if (e.type === 'builtin-image' && e.genId === genId) o.onStep?.(e.step, e.total, e.preview);
@@ -52,6 +71,8 @@ export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInpu
       steps: i.steps, cfg: i.cfg, sampler: i.sampler, scheduler: i.scheduler, loras: i.loras ?? [], refs, strength: i.strength, dir: i.dir,
       start: i.start ? await asRef(i.start) : undefined, mask: i.mask ? await asRef(i.mask) : undefined, seamless: i.seamless === true,
       guide: i.guide ? { kind: i.guide.kind, image: await asRef(i.guide.image), strength: i.guide.strength, file: i.guide.file } : undefined,
+      // The core pauses the chat shared with the network only when the person said yes above.
+      pauseShare: sharing === 'yes',
     });
     const items = await Promise.all(r.images.map(async (m) => { const blob = await loadMedia(m.path); return { blob, url: URL.createObjectURL(blob), file: m.path }; }));
     return { items, seed: r.seed, promptId: genId, generationTimeSec: r.sec, dir: r.dir };
@@ -61,6 +82,7 @@ export async function builtinGenerate(profile: ImageProfile, i: BuiltinImageInpu
   } finally {
     off();
     o.signal.removeEventListener('abort', onAbort);
+    if (sharing === 'yes') agreedAt = Date.now();
   }
 }
 

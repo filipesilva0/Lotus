@@ -376,7 +376,8 @@ export class AgentService {
           planFirst: planFirstFor(s.planFirst, { work: !!workDir, unattended: a.unattended }), trusted,
           warm: a.warm,
           // 0.21: whether the built-in model can see pictures (it has a vision projector).
-          vision: s.backend === 'builtin' ? !!this.o.builtins?.installed().find((m) => m.id === a.model)?.mmproj : undefined,
+          // 0.42: while chat is shared with the network the shared model answers, whatever was picked.
+          vision: s.backend === 'builtin' ? !!this.o.builtins?.installed().find((m) => m.id === (this.o.builtins?.chatModelFor(a.model) ?? a.model))?.mmproj : undefined,
         }, {
           llm,
           registry: this.registry,
