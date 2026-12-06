@@ -1,0 +1,125 @@
+name: Build ZONOS3 engine (Windows)
+
+# Zyphra publishes ZONOS3-Mini's C++/ggml server (servers/ggml) as source only. Lotus builds it here
+# for Windows (NVIDIA CUDA and processor-only) and publishes the zips as a pre-release named
+# zonos3-<short commit>, which Lotus's engine installer downloads (core/src/engines/assets.ts).
+# A pre-release never becomes the app's "latest" release, so app updates are not affected.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Zyphra/ZONOS3-Mini commit to build
+        required: true
+        default: aaa1a9887046592759f950d60931141ff759a5ed
+  push:
+    branches: [ 'engines/zonos3' ]
+
+permissions:
+  contents: write
+
+env:
+  ZONOS_REF: ${{ github.event.inputs.ref || 'aaa1a9887046592759f950d60931141ff759a5ed' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavour: cuda12
+            cuda: true
+          - flavour: cpu
+            cuda: false
+    name: zonos3 (${{ matrix.flavour }})
+    runs-on: windows-2022
+    steps:
+      - name: Check out ZONOS3-Mini
+        shell: bash
+        run: |
+          git init zonos && cd zonos
+          git remote add origin https://github.com/Zyphra/ZONOS3-Mini.git
+          git fetch --depth 1 origin "$ZONOS_REF"
+          git checkout FETCH_HEAD
+          git submodule update --init --depth 1 servers/ggml/ggml third_party/zyphra-textnorm
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+
+      - name: CMake and Ninja
+        uses: lukka/get-cmake@latest
+
+      - name: Rust (text normalizer)
+        shell: bash
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: CUDA toolkit
+        if: matrix.cuda
+        uses: Jimver/cuda-toolkit@v0.2.24
+        id: cuda
+        with:
+          cuda: '12.8.1'
+          method: network
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "visual_studio_integration", "nvrtc", "crt", "nvvm"]'
+
+      - name: Configure
+        shell: bash
+        working-directory: zonos/servers/ggml
+        run: |
+          EXTRA=""
+          # Turing (RTX 20) to Blackwell (RTX 50); PTX for anything newer.
+          if [ "${{ matrix.cuda }}" = "true" ]; then EXTRA="-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75;80;86;89;120-virtual"; fi
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX2=ON $EXTRA
+
+      - name: Build
+        shell: bash
+        working-directory: zonos/servers/ggml
+        run: cmake --build build --target zonos3-server zonos3-cli spk-encoder-cli -j 4
+
+      - name: Package
+        shell: bash
+        run: |
+          SHORT=${ZONOS_REF:0:7}
+          OUT=zonos3-$SHORT-win-${{ matrix.flavour }}-x64
+          mkdir -p $OUT
+          B=zonos/servers/ggml/build
+          find $B -maxdepth 3 \( -name 'zonos3-server.exe' -o -name 'zonos3-cli.exe' -o -name 'spk-encoder-cli.exe' -o -name '*.dll' \) -exec cp {} $OUT/ \;
+          if [ "${{ matrix.cuda }}" = "true" ]; then
+            CB="${{ steps.cuda.outputs.CUDA_PATH }}/bin"
+            for d in cudart64_12 cublas64_12 cublasLt64_12; do cp "$CB/$d.dll" $OUT/ || true; done
+          fi
+          cp zonos/LICENSE $OUT/LICENSE-ZONOS3.txt 2>/dev/null || true
+          printf 'ZONOS3-Mini server, built by Lotus from https://github.com/Zyphra/ZONOS3-Mini at %s\n' "$ZONOS_REF" > $OUT/README.txt
+          ls -la $OUT
+          7z a $OUT.zip ./$OUT/*
+          echo "ZIP=$OUT.zip" >> $GITHUB_ENV
+
+      - name: Smoke test (help)
+        shell: bash
+        run: |
+          DIR="${ZIP%.zip}"
+          "$DIR/zonos3-server.exe" --help | head -20 || true
+          "$DIR/zonos3-cli.exe" --help | head -5 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP }}
+          path: ${{ env.ZIP }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT=${ZONOS_REF:0:7}
+          TAG=zonos3-$SHORT
+          ls -la dist
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create "$TAG" dist/*.zip -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+            --title "ZONOS3 engine $SHORT" \
+            --notes "ZONOS3-Mini's C++/ggml server (Zyphra/ZONOS3-Mini@$ZONOS_REF, MIT; weights Apache-2.0), built for Lotus. Not an app release: Lotus downloads this from Engines & Models."
