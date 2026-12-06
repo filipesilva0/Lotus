@@ -6,7 +6,6 @@
 // footage and on its timeline by itself.
 // Pure (tested in core/test/v043-video-create.test.ts).
 
-import type { AgentStep } from '../lib/agent';
 import type { VideoProposal } from '../chat/videoProposal';
 import { cleanScenes, type Scene, type VideoBrief, type VideoShape } from '../work/videoBrief';
 
@@ -117,23 +116,26 @@ export interface Make {
   inputs?: string[];
 }
 
+/** The parts of a Work step (src/lib/agent.ts AgentStep) this file reads; kept here so the core's type check doesn't load browser code. */
+export interface MakeStep { id: string; runId: string; label: string; status: 'waiting' | 'running' | 'done' | 'error' | 'denied'; detail?: string; ask?: string }
+
 export type MakeState = 'starting' | 'running' | 'waiting' | 'finishing' | 'done' | 'failed' | 'stopped';
 
-export interface MakeStatus {
+export interface MakeStatus<S extends MakeStep = MakeStep> {
   state: MakeState;
   /** What it is doing now, in words. */
   now?: string;
   /** Steps finished so far, and the step list (for the card). */
-  steps: { label: string; status: AgentStep['status']; detail?: string }[];
+  steps: { label: string; status: MakeStep['status']; detail?: string }[];
   /** A step waiting for the user's OK. */
-  ask?: AgentStep;
+  ask?: S;
   error?: string;
 }
 
-interface WorkLike { messages: { role: 'user' | 'assistant'; content: string; steps?: AgentStep[]; error?: string; pending?: boolean; ended?: number; stopped?: boolean; interrupted?: boolean }[] }
+interface WorkLike<S extends MakeStep> { messages: { role: 'user' | 'assistant'; content: string; steps?: S[]; error?: string; pending?: boolean; ended?: number; stopped?: boolean; interrupted?: boolean }[] }
 
 /** How a make is going, from its Work job. `running`: the job is running now. */
-export function makeStatus(m: Make, item: WorkLike | undefined, running: boolean): MakeStatus {
+export function makeStatus<S extends MakeStep>(m: Make, item: WorkLike<S> | undefined, running: boolean): MakeStatus<S> {
   if (m.state === 'done') return { state: 'done', steps: [] };
   if (m.state === 'failed') return { state: 'failed', steps: [], error: m.error };
   if (m.state === 'stopped') return { state: 'stopped', steps: [] };
