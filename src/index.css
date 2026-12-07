@@ -361,3 +361,28 @@ input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; marg
 @keyframes island-morph-in { from { opacity: 0; filter: blur(4px); transform: translateY(-2px) scale(.985); } to { opacity: 1; filter: blur(0); transform: none; } }
 .island-morph-in { animation: island-morph-in .28s cubic-bezier(.2,.8,.2,1) both; transform-origin: top center; }
 @media (prefers-reduced-motion: reduce) { .island-morph-in { animation: none; } }
+
+/* 0.45: the start-up flower (components/common/LotusBloom.tsx). Each petal opens from a closed bud
+   at the base, one after another, then the real artwork fades in over them. Only transform and
+   opacity move, so slow PCs keep up. Reduce Motion: the finished flower fades in, nothing moves. */
+.lotus-bloom { position: relative; width: min(46vmin, 380px); aspect-ratio: 1; transition: opacity .26s ease, transform .26s cubic-bezier(.4,0,.2,1); }
+.lotus-bloom > svg, .lotus-bloom > img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lotus-bloom-petal { opacity: 0; animation: lotus-petal-open .64s cubic-bezier(.22,.8,.28,1) both; will-change: transform, opacity; }
+@keyframes lotus-petal-open {
+  0% { opacity: 0; transform: rotate(var(--fold)) scale(.34, .22); }
+  35% { opacity: 1; }
+  72% { opacity: 1; transform: rotate(var(--lean)) scale(1.025); }
+  100% { opacity: 1; transform: none; }
+}
+.lotus-bloom-art { opacity: 0; animation: lotus-art-in .36s ease-out both; user-select: none; pointer-events: none; }
+@keyframes lotus-art-in { from { opacity: 0; } to { opacity: 1; } }
+.lotus-bloom.is-breathing { animation: lotus-breathe 3.2s ease-in-out infinite; }
+@keyframes lotus-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.025); } }
+.lotus-bloom.is-leaving { opacity: 0; transform: scale(1.05); animation: none; }
+.lotus-bloom.is-reduced .lotus-bloom-petal { animation: none; opacity: 0; }
+.lotus-bloom.is-reduced .lotus-bloom-art { animation-duration: .4s; }
+@media (prefers-reduced-motion: reduce) {
+  .lotus-bloom-petal { animation: none; opacity: 0; }
+  .lotus-bloom.is-breathing { animation: none; }
+  .lotus-bloom.is-leaving { transform: none; }
+}
