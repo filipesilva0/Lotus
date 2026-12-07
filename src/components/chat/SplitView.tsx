@@ -1,3 +1,4 @@
+import { ScrollFade } from '../common/PromptBox';
 // 0.29.0 Two chats side by side: one typing box, two conversations, each with its own model. Each side
 // remembers only its own replies, so the two conversations can go different ways.
 import React, { useEffect, useRef } from 'react';
@@ -34,7 +35,7 @@ export const SplitView: React.FC<{
     ? 'Both run on this PC. If your graphics card has room for both models they answer together; otherwise the right side answers after the left.'
     : 'Cloud answers arrive at once; an answer on this PC runs next to them.';
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+    <div className="flex-1 min-h-0 overflow-y-auto px-6 pt-5 pb-10">
       <div className="max-w-[1180px] mx-auto space-y-4">
         <div className="grid grid-cols-2 gap-2.5 sticky top-0 z-10">
           {[0, 1].map((k) => <Side key={k} t={targets[k]} label={labels[k]} canContinue={!isStreaming && rows.length > 0} onContinue={() => onContinue(k as 0 | 1)} />)}
@@ -64,6 +65,7 @@ export const SplitView: React.FC<{
         ))}
         <div ref={end} />
       </div>
+      <ScrollFade />
     </div>
   );
 };

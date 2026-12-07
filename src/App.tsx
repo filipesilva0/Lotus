@@ -577,7 +577,7 @@ export default function App() {
         updateAvailable={updates.state.kind === 'available'}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden mb-2 mr-2 rounded-[12px] bg-[var(--color-bg-panel)] shadow-[0_0_0_0.5px_var(--sep),var(--shadow-1)]">
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden rounded-tl-[12px] bg-[var(--color-bg-panel)] shadow-[0_0_0_0.5px_var(--sep),var(--shadow-1)]">
         {/* No toolbar row on any page (T71, Filipe): each page's sections live in its sidebar. */}
         <h1 className="sr-only">{VIEW_TITLES[currentView]}</h1>
         <EnginesContext.Provider value={enginesCtx}>

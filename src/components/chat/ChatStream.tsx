@@ -1,3 +1,4 @@
+import { ScrollFade } from '../common/PromptBox';
 import { ReplyHeader } from '../common/ReplyHeader';
 import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Brain, BrainCircuit, Globe, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, FileText, Loader2, Pencil, RefreshCw, ThumbsDown, ThumbsUp, Wrench, User, AlertCircle, PanelRight, MoreHorizontal, Undo2, GitBranch, RotateCcw, X, AlertTriangle, GraduationCap } from 'lucide-react';
@@ -107,7 +108,7 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
   const jump = (id: string) => document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+    <div className="flex-1 min-h-0 overflow-y-auto px-6 pt-5 pb-10">
       {/* 0.29: a chat with compared answers gets room for two or three columns. */}
       <div className={cx('mx-auto space-y-5', shown.some((m) => m.compare) ? 'max-w-[1180px]' : 'max-w-[760px]')}>
         {(session.branchOf || points.length > 0 || children.length > 0) && (
@@ -312,6 +313,7 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
         )}
         <div ref={end} />
       </div>
+      <ScrollFade />
     </div>
   );
 };

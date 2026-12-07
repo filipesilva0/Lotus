@@ -74,7 +74,7 @@ async function currentWindow(): Promise<Win | null> {
 const keepFocus = (e: React.MouseEvent) => e.preventDefault();
 
 const navBtn =
-  'w-8 h-7 inline-flex items-center justify-center rounded-[6px] text-[var(--color-text-muted)] transition-colors duration-100 ' +
+  'w-7 h-6 inline-flex items-center justify-center rounded-[6px] text-[var(--color-text-muted)] transition-colors duration-100 ' +
   'hover:bg-[var(--hover)] hover:text-[var(--color-text-main)] active:bg-[var(--pressed)] ' +
   'disabled:opacity-35 disabled:pointer-events-none focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)]';
 
@@ -120,7 +120,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, canGoForward, onB
 
   return (
     <div ref={barRef} data-tauri-drag-region data-os={os}
-      className={`material-titlebar relative z-40 shrink-0 flex items-center select-none text-[var(--color-text-main)] ${mac ? 'h-[38px] pl-[84px]' : 'h-10 pl-2'}`} role="banner">
+      className={`material-titlebar relative z-40 shrink-0 flex items-center select-none text-[var(--color-text-main)] ${mac ? 'h-[38px] pl-[84px]' : 'h-8 pl-1.5'}`} role="banner">
       {!bare && <div className="flex items-center gap-0.5">
         <button type="button" className={`tip ${navBtn}`} onMouseDown={keepFocus} onClick={onBack} disabled={!canGoBack} aria-label="Back" data-tip={`Back (${tipKeys('Alt+Left', '⌘[')})`} data-tip-side="below">
           <Symbol glyph={ArrowLeft} size={16} />
@@ -145,7 +145,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, canGoForward, onB
               onMouseDown={keepFocus}
               onClick={() => setOpen((o) => (o === i ? null : i))}
               onMouseEnter={() => { if (open !== null && open !== i) setOpen(i); }}
-              className={`h-7 px-2.5 rounded-[6px] text-[13px] transition-colors duration-100 focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)] ${open === i ? 'bg-[var(--pressed)] text-[var(--color-text-main)]' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]'}`}>
+              className={`h-6 px-2.5 rounded-[6px] text-[13px] transition-colors duration-100 focus:outline-none focus-visible:outline-[3px] focus-visible:outline-[var(--ring)] ${open === i ? 'bg-[var(--pressed)] text-[var(--color-text-main)]' : 'text-[var(--color-text-muted)] hover:bg-[var(--hover)] hover:text-[var(--color-text-main)]'}`}>
               {m.label}
             </button>
             {open === i && <Dropdown items={m.items} onSelect={select} />}
