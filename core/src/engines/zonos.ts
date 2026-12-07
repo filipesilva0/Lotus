@@ -186,6 +186,9 @@ export class Zonos {
       let referenceB64: string | undefined;
       if (o.reference) {
         if (!existsSync(o.reference)) throw new Error('This voice\'s recording is missing. Record it again in Voice → Voices.');
+        // The server reads every recording (WAV too) through FFmpeg; without it the request fails with a
+        // vague "could not decode" (seen on the real build, 7 Dec 2026).
+        if (!start.ffmpeg) throw new Error(zonosFailure('ffmpeg'));
         referenceB64 = Buffer.from(readFileSync(o.reference)).toString('base64');
       }
       const file = !referenceB64 ? ZONOS_VOICE_FILES[Math.max(0, Math.min(ZONOS_VOICE_FILES.length - 1, o.speaker ?? 0))] : undefined;

@@ -3,7 +3,7 @@
 // model and lists these as built-in speakers; the number of a speaker is its place in this list, so
 // only add to the end. Pure: shared by the library (the app) and the core.
 
-/** Paths relative to the voices folder, as on Hugging Face (26 voices, 10 languages, 4 Dec 2026). */
+/** Paths relative to the voices folder, as on Hugging Face (27 voices, 10 languages; checked against the real server on 7 Dec 2026). */
 export const ZONOS_VOICE_FILES = [
   'English/Savannah_en-American_F_1.mp3', 'English/Imogen_en-British_F_1.wav', 'English/Rupert_en-British_M_1.wav',
   'English/Cillian_en-Irish_M_1.wav', 'English/Jett_en-energetic_M_1.wav', 'English/Thaddeus_en-announcervoice_M_1.mp3',
@@ -17,6 +17,7 @@ export const ZONOS_VOICE_FILES = [
   'Korean/Seoyeon_ko_F_1.wav', 'Korean/Minjun_ko_M_1.wav',
   'Hindi/Ananya_hi_F_1.wav', 'Hindi/Arjun_hi_M_1.wav',
   'Telugu/Sravya_te_F_1.wav', 'Telugu/Chaitanya_te_M_1.wav',
+  'English/Wyatt_en-American_M_1.ogg',
 ] as const;
 
 const FOLDER_LANG: Record<string, string> = { English: 'en', Portuguese: 'pt', Spanish: 'es', French: 'fr', German: 'de', Italian: 'it', 'Mandarin Chinese': 'zh', Korean: 'ko', Hindi: 'hi', Telugu: 'te' };

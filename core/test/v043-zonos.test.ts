@@ -52,17 +52,18 @@ describe('requests', () => {
 });
 
 describe('voices', () => {
-  test('26 default voices with plain names and their language', () => {
-    expect(ZONOS_VOICE_FILES.length).toBe(26);
+  test('27 default voices with plain names and their language', () => {
+    expect(ZONOS_VOICE_FILES.length).toBe(27);
     expect(ZONOS_SPEAKERS[9]).toEqual({ id: 9, name: 'Leonor · Portuguese, female' });
     expect(zonosVoiceName('English/Imogen_en-British_F_1.wav')).toBe('Imogen · English (British), female');
     expect(zonosVoiceLang('Mandarin Chinese/Meilin_zh-energetic_F_1.wav')).toBe('zh');
+    expect(zonosVoiceName(ZONOS_VOICE_FILES[26])).toBe('Wyatt · English (American), male');
   });
   test('the catalog entry runs on the zonos engine and lists the voices', () => {
     const e = entryById('zonos3-mini')!;
     expect(builtinEngineOf(e)).toBe('zonos');
     expect(e.voice?.clones).toBe(true);
-    expect(e.voice?.speakers?.length).toBe(26);
+    expect(e.voice?.speakers?.length).toBe(27);
     expect(e.builtin?.files?.some((f) => f.hfFolder?.folder === 'gguf/voices')).toBe(true);
   });
 });
@@ -106,6 +107,9 @@ describe('the server', () => {
     const spawn = (() => ({ exited: new Promise(() => undefined), stdout: null, stderr: null, kill() { /* */ } })) as unknown as typeof Bun.spawn;
     const z = new Zonos({ logDir: join(dir, 'logs'), fetch: fetchFn, spawn, idleMs: 50 });
     await expect(z.speak({ exe, modelDir: model, gpu: false }, { text: 'x', speaker: 0 })).rejects.toThrow(/exceeds 32768/);
+    // Copying a recording needs FFmpeg (the server decodes every recording with it).
+    const ref = join(dir, 'me.wav'); writeFileSync(ref, 'RIFF');
+    await expect(z.speak({ exe, modelDir: model, gpu: false, ffmpeg: null }, { text: 'x', reference: ref })).rejects.toThrow(/FFmpeg/);
     z.stop();
   });
 });
