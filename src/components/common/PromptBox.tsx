@@ -184,6 +184,16 @@ export const PromptDock: React.FC<{ children: React.ReactNode; className?: strin
   </div>
 );
 
+/**
+ * 0.46: put last in a page's scrolling column, right above a PromptDock. Text that runs under the
+ * typing box fades out softly instead of being cut by a hard, invisible line (Filipe's screenshot).
+ * It sits on the scroll area's bottom edge, takes no room and doesn't catch clicks. The column needs
+ * pb-10 so that, scrolled to the end, the fade lies over empty space and the last line stays crisp.
+ */
+export const ScrollFade: React.FC = () => (
+  <div aria-hidden className="pointer-events-none sticky -bottom-10 -mx-6 -mb-10 h-10 bg-gradient-to-t from-[var(--color-bg-panel)] to-transparent" />
+);
+
 /** A short line above the box: problems in red (read out at once), anything else muted. */
 export const PromptNotice: React.FC<{ tone?: 'error' | 'info'; children: React.ReactNode }> = ({ tone = 'info', children }) => (
   <p role={tone === 'error' ? 'alert' : 'status'} className={cx('mb-2 px-1 text-[12px] leading-snug', tone === 'error' ? 'text-[var(--c-red)]' : 'text-[var(--color-text-muted)]')}>{children}</p>
