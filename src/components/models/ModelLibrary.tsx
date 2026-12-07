@@ -117,7 +117,7 @@ export const ModelLibrary: React.FC<{
   const entries = useMemo(() => LIBRARY.filter((e) => {
     if (kind !== 'all' && e.kind !== kind) return false;
     if (!availableOn(e, engineFor(e.kind, settings))) return false;
-    // 0.43: Lotus builds the ZONOS3 engine for Windows only.
+    // 0.44: Lotus builds the ZONOS3 engine for Windows only.
     if (builtinEngineOf(e) === 'zonos' && b.machine && b.machine.os !== 'windows') return false;
     if (needle && !`${e.title} ${e.maker} ${e.tags.join(' ')} ${KIND_LABEL[e.kind]}`.toLowerCase().includes(needle)) return false;
     if (onlyFits && b.machine && fitOf(e, vram, unified, ram) === 'too-big') return false;
@@ -288,7 +288,7 @@ export const EnginesRow: React.FC<{ kind: KindFilter; settings: LotusSettings }>
   if ((kind === 'all' || kind === 'image') && settings.imageEngine !== 'comfyui') want.add('sd');
   if (kind === 'video') { want.add('sd'); want.add('ffmpeg'); }
   if ((kind === 'all' || kind === 'voice' || kind === 'dictation') && settings.voiceEngine !== 'voicebox') want.add('sherpa');
-  // 0.43: ZONOS3 (Windows builds only): shown once installed, or where Lotus has a build for this computer.
+  // 0.44: ZONOS3 (Windows builds only): shown once installed, or where Lotus has a build for this computer.
   if ((kind === 'all' || kind === 'voice') && settings.voiceEngine !== 'voicebox' && (b.machine?.os === 'windows' || b.engines.some((e) => e.id === 'zonos' && e.installed))) want.add('zonos');
   // 0.21: FFmpeg for videos in Work mode (only on the All tab; it runs no models).
   if (kind === 'all') want.add('ffmpeg');

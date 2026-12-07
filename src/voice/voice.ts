@@ -37,7 +37,7 @@ export function builtinVoicePrefs(): { on: boolean; voice: string; speaker: numb
 }
 
 const builtinReady = (engine: 'sherpa' | 'zonos') => builtinsNow().engines.some((e) => e.id === engine && e.installed);
-/** Whether a downloaded voice model runs on ZONOS3 (0.43). */
+/** Whether a downloaded voice model runs on ZONOS3 (0.44). */
 export const isZonosModel = (id: string) => {
   const m = builtinsNow().models.find((x) => x.id === id);
   return builtinEngineOf({ kind: 'voice', voice: entryById(m?.entryId ?? id)?.voice }) === 'zonos';
@@ -51,7 +51,7 @@ export async function builtinSpeech(text: string, o: { voice?: string; speaker?:
   if (!builtinsNow().loaded) await refreshBuiltins();
   const voice = o.voice ?? p.voice;
   if (!voice) throw new Error('No voice is downloaded yet. Get one in Settings → Models.');
-  // 0.43: ZONOS3-Mini voices run in their own engine, and speak the language they're given.
+  // 0.44: ZONOS3-Mini voices run in their own engine, and speak the language they're given.
   const zonos = isZonosModel(voice);
   if (zonos && !builtinReady('zonos')) throw new Error('ZONOS3 voices need the ZONOS3 engine. Install it in Settings → Models (Lotus Engines).');
   if (!zonos && !builtinReady('sherpa')) throw new Error('Lotus\'s voice engine isn\'t installed yet. Get it in Settings → Models.');

@@ -44,7 +44,7 @@ const pc = (os: Platform['os'], arch: Platform['arch'] = 'x64', gpu: Platform['g
 
 describe('FFmpeg engine', () => {
   test('is the fourth Lotus Engine, LGPL', () => {
-    expect(BUILTIN_ORDER).toEqual(['llama', 'sd', 'sherpa', 'ffmpeg', 'zonos']); // 0.43: ZONOS3 after it
+    expect(BUILTIN_ORDER).toEqual(['llama', 'sd', 'sherpa', 'ffmpeg', 'zonos']); // 0.44: ZONOS3 after it
     expect(RUNTIMES.ffmpeg.licence).toBe('LGPL-2.1');
     expect(RUNTIMES.ffmpeg.exes).toEqual([['ffmpeg'], ['ffprobe']]);
   });

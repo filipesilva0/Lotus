@@ -1,4 +1,4 @@
-// 0.43: ZONOS3-Mini voices (Zyphra) on Lotus's own build of its C++ server.
+// 0.44: ZONOS3-Mini voices (Zyphra) on Lotus's own build of its C++ server.
 import { describe, expect, test } from 'bun:test';
 import { pickAssets, pickRelease, releaseAccepted, ZONOS3_TAG, type Asset, type Release } from '../src/engines/assets';
 import { pickSpeakerId, zonosFailure, zonosLang, zonosRequest, zonosSpeakerId, Zonos } from '../src/engines/zonos';
@@ -15,8 +15,8 @@ describe('the engine build', () => {
     expect(pickAssets('zonos', ZIPS, { os: 'macos', arch: 'arm64', gpu: 'apple' })).toBeNull();
   });
   test('only zonos3-* releases of the Lotus repo count (the app releases share it)', () => {
-    const rels: Release[] = [{ tag: 'v0.43.0', assets: [asset('Lotus_0.43.0_x64_en-US.msi')] }, { tag: ZONOS3_TAG, assets: ZIPS }];
-    expect(releaseAccepted('zonos', 'v0.43.0')).toBe(false);
+    const rels: Release[] = [{ tag: 'v0.44.0', assets: [asset('Lotus_0.44.0_x64_en-US.msi')] }, { tag: ZONOS3_TAG, assets: ZIPS }];
+    expect(releaseAccepted('zonos', 'v0.44.0')).toBe(false);
     expect(pickRelease('zonos', rels, { os: 'windows', arch: 'x64', gpu: 'nvidia' })?.release.tag).toBe(ZONOS3_TAG);
   });
 });

@@ -1,4 +1,4 @@
-// ZONOS3-Mini (0.43): Zyphra's multilingual voice model with voice cloning (code MIT, weights Apache-2.0,
+// ZONOS3-Mini (0.44): Zyphra's multilingual voice model with voice cloning (code MIT, weights Apache-2.0,
 // https://github.com/Zyphra/ZONOS3-Mini). Lotus runs Zyphra's own C++/ggml server (zonos3-server),
 // which Lotus builds for Windows (.github/workflows/build-zonos3.yml) and installs as the `zonos`
 // engine, with the model's GGUF files in Models/voice/zonos3-mini (library.ts `zonos3-mini`).

@@ -4,7 +4,7 @@
 //   stable-diffusion.cpp  leejet/stable-diffusion.cpp  images (sd-cli)
 //   sherpa-onnx           k2-fsa/sherpa-onnx           speech: Kokoro and Piper voices, Whisper dictation
 //   ffmpeg                BtbN/FFmpeg-Builds           video (0.21): understand, voice over and put videos together.
-//   zonos3                filipesilva0/Lotus           voice (0.43): ZONOS3-Mini's C++ server (Zyphra, MIT). Zyphra
+//   zonos3                filipesilva0/Lotus           voice (0.44): ZONOS3-Mini's C++ server (Zyphra, MIT). Zyphra
 //                         publishes it as source only, so Lotus builds it (.github/workflows/build-zonos3.yml)
 //                         and publishes pre-releases named zonos3-<commit>. Windows only for now.
 //                         LGPL builds only (no x264/x265, which are GPL); no macOS builds, so Macs use Homebrew's.
@@ -51,7 +51,7 @@ export const RUNTIMES: Record<BuiltinId, RuntimeSpec> = {
     accepts: (tag) => /^v1\./.test(tag), fallbackTag: 'v1.13.8', pinNote: 'This version can\'t pronounce Kokoro or Piper voices. Update to the version Lotus uses.' },
   // 0.21: the LGPL build, so nothing GPL comes with it. Its "latest" release is rebuilt every day.
   ffmpeg: { id: 'ffmpeg', name: 'FFmpeg', repo: 'BtbN/FFmpeg-Builds', role: 'Video', licence: 'LGPL-2.1', exes: [['ffmpeg'], ['ffprobe']] },
-  // 0.43: Lotus's own builds of ZONOS3-Mini's server. The app's own releases share the repo, so only
+  // 0.44: Lotus's own builds of ZONOS3-Mini's server. The app's own releases share the repo, so only
   // zonos3-* tags count, and the tested build is fetched by name when it is older than the newest 20.
   zonos: { id: 'zonos', name: 'ZONOS3', repo: 'filipesilva0/Lotus', role: 'Voice (ZONOS3-Mini)', licence: 'MIT', exes: [['zonos3-server']],
     accepts: (tag) => /^zonos3-[0-9a-f]{7}$/.test(tag), fallbackTag: ZONOS3_TAG, pinNote: 'This build of ZONOS3 is not one Lotus knows.' },

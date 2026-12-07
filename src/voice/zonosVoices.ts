@@ -1,4 +1,4 @@
-// ZONOS3-Mini's default voices (0.43): the clips in gguf/voices of Zyphra/ZONOS3-Mini on Hugging Face,
+// ZONOS3-Mini's default voices (0.44): the clips in gguf/voices of Zyphra/ZONOS3-Mini on Hugging Face,
 // each with its reference codes and speaker embedding beside it. Lotus downloads the folder with the
 // model and lists these as built-in speakers; the number of a speaker is its place in this list, so
 // only add to the end. Pure: shared by the library (the app) and the core.

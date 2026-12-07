@@ -603,7 +603,7 @@ export class Builtins {
         const b = before;
         const onProgress = (x: { done: number; total: number }) => this.progress(job)({ done: b + x.done, total: Math.max(total, b + x.total) });
         if (f.hfFolder) {
-          // 0.43: a whole folder of a Hugging Face repo (ZONOS3-Mini's default voices), subfolders included.
+          // 0.44: a whole folder of a Hugging Face repo (ZONOS3-Mini's default voices), subfolders included.
           job.step = `Downloading ${e.title}`; this.emit();
           const walk = async (folder: string): Promise<{ path: string; size?: number }[]> => {
             const out: { path: string; size?: number }[] = [];
@@ -1336,7 +1336,7 @@ export class Builtins {
     return out;
   }
 
-  // ── Voice (ZONOS3, 0.43) ─────────────────────────────────────────────
+  // ── Voice (ZONOS3, 0.44) ─────────────────────────────────────────────
   private zonosServer: Zonos | null = null;
   /** The ZONOS3 server (made on first use: `d` isn't set yet while fields are made). */
   get zonos(): Zonos { return (this.zonosServer ??= new Zonos({ logDir: join(this.enginesDir, ENGINE_DIR.zonos), log: (s) => this.d.log?.(s), fetch: this.d.fetch })); }

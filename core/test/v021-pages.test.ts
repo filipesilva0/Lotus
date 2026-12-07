@@ -17,7 +17,7 @@ const allSource = walk(SRC).map((p) => ({ p, s: readFileSync(p, 'utf8') }));
 
 describe('rail pages', () => {
   test('Automate (Tasks) and Assistant are two pages, in rail order, with Engines & Models last', () => {
-    // 0.43: grouped as talk (Chat, Work), create (Images, Video, Voice), organise (Automate, Assistant).
+    // 0.44: grouped as talk (Chat, Work), create (Images, Video, Voice), organise (Automate, Assistant).
     expect(PAGES.map((p) => p.id)).toEqual(['chat', 'work', 'images', 'video', 'voice', 'tasks', 'assistant', 'engines']);
     expect(PAGES.map((p) => p.group)).toEqual(['talk', 'talk', 'create', 'create', 'create', 'organise', 'organise', 'foot']);
     expect(WORKSPACES.map((p) => p.id)).not.toContain('engines');

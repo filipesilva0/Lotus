@@ -21,7 +21,7 @@ export type { Tier };
 
 /** A file to fetch. `path` is relative to Lotus Studio/Models and uses forward slashes. */
 export interface LibFile { url: string; path: string; gb: number; /** Unpack this .tar.bz2/.tar.gz/.zip into `path` (a folder). */ archive?: boolean;
-  /** 0.43: every file in this folder of a Hugging Face repo (and its subfolders) goes into `path` (a folder); `url` is unused. */
+  /** 0.44: every file in this folder of a Hugging Face repo (and its subfolders) goes into `path` (a folder); `url` is unused. */
   hfFolder?: { repo: string; folder: string } }
 
 /**
@@ -464,7 +464,7 @@ export const VOICE_MODELS: LibEntry[] = [
       { url: SHERPA('vocoder-models', 'vocos_24khz.onnx'), path: 'voice/zipvoice/vocos_24khz.onnx', gb: 0.05 },
     ] },
     voice: { engine: 'zipvoice', languages: ['en', 'zh'], clones: true, needsReferenceText: true } },
-  // 0.43: ZONOS3-Mini (Zyphra): 27 ready voices in 10 languages, and it copies a voice from a recording in
+  // 0.44: ZONOS3-Mini (Zyphra): 27 ready voices in 10 languages, and it copies a voice from a recording in
   // any of 40+ languages (Portuguese is Brazilian). Runs in its own engine (`zonos`, Windows), on the
   // graphics card when there is an NVIDIA one; the model is small (Q4/Q8 backbone, about 1.2 GB).
   { id: 'zonos3-mini', kind: 'voice', title: 'ZONOS3-Mini (many languages, voice cloning)', maker: 'Zyphra', licence: 'Apache-2.0', tags: ['Cloning', '40+ languages'], vramGb: 2, diskGb: 1.2,
@@ -583,7 +583,7 @@ export function suggest(kind: ModelKind, vramGb: number | undefined, unified = f
 }
 
 /** Can this entry be installed for that engine? */
-/** Which of Lotus's own engines runs a catalog model (0.43: ZONOS3-Mini has its own). */
+/** Which of Lotus's own engines runs a catalog model (0.44: ZONOS3-Mini has its own). */
 export function builtinEngineOf(e: Pick<LibEntry, 'kind' | 'voice'>): 'llama' | 'sd' | 'sherpa' | 'zonos' {
   if (e.voice?.engine === 'zonos') return 'zonos';
   return e.kind === 'chat' ? 'llama' : e.kind === 'image' || e.kind === 'video' ? 'sd' : 'sherpa';

@@ -7,7 +7,7 @@ export interface PageDef {
   glyph: typeof Server;
   /** Longer name for the rail's tip and screen readers, when the label is short. */
   title?: string;
-  /** The rail draws a thin line between groups (0.43): talk, create, organise, and the foot. */
+  /** The rail draws a thin line between groups (0.44): talk, create, organise, and the foot. */
   group: 'talk' | 'create' | 'organise' | 'foot';
 }
 
@@ -25,12 +25,12 @@ export interface PageDef {
 export const PAGES: PageDef[] = [
   { id: 'chat', label: 'Chat', glyph: MessageSquare, group: 'talk' },
   { id: 'work', label: 'Work', glyph: Briefcase, group: 'talk' },
-  // 0.43: the pages that make things sit together: Images (Generate, Panorama 360, Gallery),
+  // 0.44: the pages that make things sit together: Images (Generate, Panorama 360, Gallery),
   // Video (Edit, Generate, Paint-out) and Voice.
   { id: 'images', label: 'Images', glyph: ImageIcon, group: 'create' },
   { id: 'video', label: 'Video', glyph: Clapperboard, group: 'create' },
   { id: 'voice', label: 'Voice', glyph: AudioLines, group: 'create' },
-  // 0.43: Tasks is now Automate (the board, automations, phone and activity). Its id stays 'tasks',
+  // 0.44: Tasks is now Automate (the board, automations, phone and activity). Its id stays 'tasks',
   // so saved views, the island and older builds still land here.
   { id: 'tasks', label: 'Automate', glyph: Workflow, title: 'Automate: board, automations, phone and activity', group: 'organise' },
   { id: 'assistant', label: 'Assistant', glyph: Sparkles, group: 'organise' },

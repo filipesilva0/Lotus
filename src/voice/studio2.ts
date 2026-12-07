@@ -337,7 +337,7 @@ export const ENGINE_LANGUAGES: Record<string, string[]> = {
   zipvoice: ['English', 'Chinese'],
   'pocket-tts': ['English'],
   kokoro: ['English'],
-  // 0.43: ZONOS3-Mini speaks 40+ languages (Portuguese is Brazilian); these are the ones Lotus translates to.
+  // 0.44: ZONOS3-Mini speaks 40+ languages (Portuguese is Brazilian); these are the ones Lotus translates to.
   'zonos3-mini': ['English', 'Portuguese', 'Spanish', 'French', 'German', 'Italian', 'Dutch', 'Polish', 'Russian', 'Ukrainian', 'Turkish', 'Arabic', 'Hindi', 'Chinese', 'Japanese', 'Korean'],
 };
 /** GPT-SoVITS language codes. */
