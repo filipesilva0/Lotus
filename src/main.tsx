@@ -38,7 +38,7 @@ class CrashScreen extends React.Component<{ children: React.ReactNode }, { faile
 // 0.45: the start-up screen is the frosted window with the Lotus flower in the middle, no text.
 // The very first launch shows the window at once and the flower unfolds petal by petal; the app
 // waits for it to finish. Later launches stay hidden while loading as before, and only if loading
-// is slow does the finished flower fade in and breathe until Lotus is ready (no waiting added).
+// is slow does the finished flower fade in and stay until Lotus is ready (no waiting added).
 const root = createRoot(document.getElementById('root')!);
 const firstLaunch = !introSeen();
 const reduced = prefersReducedMotion();
