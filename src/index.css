@@ -361,3 +361,24 @@ input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; marg
 @keyframes island-morph-in { from { opacity: 0; filter: blur(4px); transform: translateY(-2px) scale(.985); } to { opacity: 1; filter: blur(0); transform: none; } }
 .island-morph-in { animation: island-morph-in .28s cubic-bezier(.2,.8,.2,1) both; transform-origin: top center; }
 @media (prefers-reduced-motion: reduce) { .island-morph-in { animation: none; } }
+
+/* 0.45: the start-up flower (components/common/LotusBloom.tsx). Each petal opens from a closed bud
+   at the base, one after another, slowing smoothly to rest (no bounce), then the real artwork fades in
+   over them. Only transform and opacity move, so slow PCs keep up. Once open, nothing scales again:
+   the end is a plain fade, so the flower stays sharp. Reduce Motion: the finished flower fades in. */
+.lotus-bloom { position: relative; width: min(46vmin, 380px); aspect-ratio: 1; transition: opacity .28s ease; }
+.lotus-bloom > svg, .lotus-bloom > img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lotus-bloom-petal { opacity: 0; animation: lotus-petal-open .7s cubic-bezier(.16,1,.3,1) both; }
+@keyframes lotus-petal-open {
+  0% { opacity: 0; transform: rotate(var(--fold)) scale(.34, .22); }
+  30% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+.lotus-bloom-art { opacity: 0; animation: lotus-art-in .52s cubic-bezier(.4,0,.2,1) both; user-select: none; pointer-events: none; }
+@keyframes lotus-art-in { from { opacity: 0; } to { opacity: 1; } }
+.lotus-bloom.is-leaving { opacity: 0; }
+.lotus-bloom.is-reduced .lotus-bloom-petal { animation: none; opacity: 0; }
+.lotus-bloom.is-reduced .lotus-bloom-art { animation-duration: .4s; }
+@media (prefers-reduced-motion: reduce) {
+  .lotus-bloom-petal { animation: none; opacity: 0; }
+}
