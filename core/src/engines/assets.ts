@@ -4,18 +4,24 @@
 //   stable-diffusion.cpp  leejet/stable-diffusion.cpp  images (sd-cli)
 //   sherpa-onnx           k2-fsa/sherpa-onnx           speech: Kokoro and Piper voices, Whisper dictation
 //   ffmpeg                BtbN/FFmpeg-Builds           video (0.21): understand, voice over and put videos together.
+//   zonos3                filipesilva0/Lotus           voice (0.44): ZONOS3-Mini's C++ server (Zyphra, MIT). Zyphra
+//                         publishes it as source only, so Lotus builds it (.github/workflows/build-zonos3.yml)
+//                         and publishes pre-releases named zonos3-<commit>. Windows only for now.
 //                         LGPL builds only (no x264/x265, which are GPL); no macOS builds, so Macs use Homebrew's.
 //
 // Names seen on the releases pages on 16 Nov 2026 (llama.cpp b11669, sd.cpp master-995-fd21ecf,
 // sherpa-onnx v1.13.7). whisper.cpp stopped publishing binaries (v1.9.5 has only source), which is why
 // speech uses sherpa-onnx, which runs the same Whisper models plus Kokoro and Piper voices.
 
-export type BuiltinId = 'llama' | 'sd' | 'sherpa' | 'ffmpeg';
+export type BuiltinId = 'llama' | 'sd' | 'sherpa' | 'ffmpeg' | 'zonos';
 export type Os = 'windows' | 'macos' | 'linux';
 export type Arch = 'x64' | 'arm64';
 export type Gpu = 'nvidia' | 'amd' | 'intel' | 'apple' | 'none';
 
 export interface Platform { os: Os; arch: Arch; gpu: Gpu }
+
+/** The ZONOS3 build Lotus was tested with (Zyphra/ZONOS3-Mini commit aaa1a98, 4 Dec 2026). */
+export const ZONOS3_TAG = 'zonos3-aaa1a98';
 export interface Asset { name: string; url: string; size: number }
 export interface Release { tag: string; assets: Asset[] }
 
@@ -45,8 +51,12 @@ export const RUNTIMES: Record<BuiltinId, RuntimeSpec> = {
     accepts: (tag) => /^v1\./.test(tag), fallbackTag: 'v1.13.8', pinNote: 'This version can\'t pronounce Kokoro or Piper voices. Update to the version Lotus uses.' },
   // 0.21: the LGPL build, so nothing GPL comes with it. Its "latest" release is rebuilt every day.
   ffmpeg: { id: 'ffmpeg', name: 'FFmpeg', repo: 'BtbN/FFmpeg-Builds', role: 'Video', licence: 'LGPL-2.1', exes: [['ffmpeg'], ['ffprobe']] },
+  // 0.44: Lotus's own builds of ZONOS3-Mini's server. The app's own releases share the repo, so only
+  // zonos3-* tags count, and the tested build is fetched by name when it is older than the newest 20.
+  zonos: { id: 'zonos', name: 'ZONOS3', repo: 'filipesilva0/Lotus', role: 'Voice (ZONOS3-Mini)', licence: 'MIT', exes: [['zonos3-server']],
+    accepts: (tag) => /^zonos3-[0-9a-f]{7}$/.test(tag), fallbackTag: ZONOS3_TAG, pinNote: 'This build of ZONOS3 is not one Lotus knows.' },
 };
-export const BUILTIN_ORDER: BuiltinId[] = ['llama', 'sd', 'sherpa', 'ffmpeg'];
+export const BUILTIN_ORDER: BuiltinId[] = ['llama', 'sd', 'sherpa', 'ffmpeg', 'zonos'];
 
 /** What to download: the engine itself, plus CUDA runtime libraries for NVIDIA builds on Windows. */
 export interface Pick { main: Asset; extra: Asset[]; flavour: string }
@@ -99,6 +109,14 @@ function wishes(id: BuiltinId, p: Platform): [string, RegExp, RegExp?][] {
     if (!t) return [];
     const ext = os === 'windows' ? 'zip' : 'tar\\.xz';
     return [['LGPL', new RegExp(`^ffmpeg-n[\\d.]+-latest-${t}-lgpl-[\\d.]+\\.${ext}$`)], ['LGPL', new RegExp(`^ffmpeg-master-latest-${t}-lgpl\\.${ext}$`)]];
+  }
+  if (id === 'zonos') {
+    // Lotus's own builds: CUDA 12 for NVIDIA cards (the CUDA libraries are inside the zip), else the processor.
+    if (os !== 'windows' || arch !== 'x64') return [];
+    const out: [string, RegExp, RegExp?][] = [];
+    if (gpu === 'nvidia') out.push(['NVIDIA (CUDA 12)', /^zonos3-[0-9a-f]{7}-win-cuda12-x64\.zip$/]);
+    out.push(['Processor', /^zonos3-[0-9a-f]{7}-win-cpu-x64\.zip$/]);
+    return out;
   }
   // sherpa-onnx: static Release builds carry no extra libraries; speech runs fine on the processor.
   if (os === 'windows') return arch === 'x64' ? [['Processor', /^sherpa-onnx-v[\d.]+-win-x64-static-MT-Release\.tar\.bz2$/]] : [['Processor', /^sherpa-onnx-v[\d.]+-win-arm64-static-MT-Release\.tar\.bz2$/]];

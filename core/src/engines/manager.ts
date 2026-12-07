@@ -28,7 +28,8 @@ import { ENGINE_KEY, guardEngine, releaseEngine } from './engineKey';
 import { SttServers } from './sttServer';
 import { newShareKey, readShare, SHARE_KEY, SHARE_PAUSE_NEEDED, shareAddresses, shareKeyOk, type ShareSettings, type ShareStatus } from './share';
 import { GSV_KEY, installGsv, type GsvInstallDeps, type GsvSaved } from './gsvInstall';
-import { entryById, hfRepoOf, listQuants, parseCustomSource, pickGguf, profileForEntry, quantFolder, suggestQuant, type LibEntry, type ModelKind, type QuantOption } from '../../../src/models/library';
+import { Zonos } from './zonos';
+import { builtinEngineOf, entryById, hfRepoOf, listQuants, parseCustomSource, pickGguf, profileForEntry, quantFolder, suggestQuant, type LibEntry, type ModelKind, type QuantOption } from '../../../src/models/library';
 
 /** Every size of a Hugging Face GGUF model (0.28, hf_inspect). */
 export interface HfInspect { repo: string; quants: QuantOption[]; mmprojBytes: number; vision: boolean; licence?: string; suggested?: string; noGguf: boolean; safetensors: boolean }
@@ -42,7 +43,7 @@ import { parseTurns, type SpeakerTurn } from '../../../src/voice/studio2';
 import { guideOnCpu, sdcppGuideCpu, sdcppHasGuides } from '../../../src/images/guides';
 import { missingFor, sdcppArgs, sdcppHasMask, sdcppHasUpscale, sdcppProgress, sdcppSeamless, sdcppStepReader, sizeFor, type ImageFolder, type Slot, type ImageProfile, type LoraUse, type SdRun } from '../../../src/models/imageProfiles';
 
-export const ENGINE_DIR: Record<BuiltinId, string> = { llama: 'llama.cpp', sd: 'stable-diffusion.cpp', sherpa: 'sherpa-onnx', ffmpeg: 'ffmpeg' };
+export const ENGINE_DIR: Record<BuiltinId, string> = { llama: 'llama.cpp', sd: 'stable-diffusion.cpp', sherpa: 'sherpa-onnx', ffmpeg: 'ffmpeg', zonos: 'zonos3' };
 export const IMAGE_FOLDERS: ImageFolder[] = ['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'loras', 'controlnet'];
 export const PROFILES_KEY = 'lotus.imageProfiles.v1';
 
@@ -365,6 +366,7 @@ export class Builtins {
       job.step = 'Finding the latest release…'; this.emit();
       const found = pickRelease(id, await this.releases(id, signal), m);
       if (!found && id === 'ffmpeg') throw new Error(m.os === 'macos' ? 'FFmpeg has no ready-made build for Macs here. Install it with Homebrew (brew install ffmpeg) and Lotus will use it.' : `FFmpeg has no ready-made build for ${m.os} on ${m.arch}. Install FFmpeg yourself and Lotus will use it.`);
+      if (!found && id === 'zonos') throw new Error('ZONOS3 runs on Windows PCs for now (Lotus builds it for Windows only). Use the other voices on this computer.');
       if (!found) throw new Error(`${spec.name} has no ready-made build for ${m.os === 'macos' ? 'this Mac' : `${m.os} on ${m.arch}`}. Use ${id === 'llama' ? 'Ollama' : id === 'sd' ? 'ComfyUI' : 'Voicebox'} instead (Settings → Engines).`);
       const { release, pick } = found;
       const root = join(this.enginesDir, ENGINE_DIR[id]);
@@ -406,6 +408,7 @@ export class Builtins {
   removeEngine(id: BuiltinId) {
     if (id === 'llama' && this.shareSettings()) throw new Error('Lotus is sharing chat with your network using llama.cpp. Turn sharing off in Settings → Models first.');
     if (id === 'llama') this.stopChat();
+    if (id === 'zonos') this.zonos.stop();
     const state = this.engines();
     const r = state[id];
     if (r) removeTree(join(this.enginesDir, ENGINE_DIR[id]));
@@ -599,7 +602,23 @@ export class Builtins {
       for (const f of files) {
         const b = before;
         const onProgress = (x: { done: number; total: number }) => this.progress(job)({ done: b + x.done, total: Math.max(total, b + x.total) });
-        if (f.archive) {
+        if (f.hfFolder) {
+          // 0.44: a whole folder of a Hugging Face repo (ZONOS3-Mini's default voices), subfolders included.
+          job.step = `Downloading ${e.title}`; this.emit();
+          const walk = async (folder: string): Promise<{ path: string; size?: number }[]> => {
+            const out: { path: string; size?: number }[] = [];
+            for (const x of await this.hfFiles(f.hfFolder!.repo, signal, folder)) out.push(...(x.dir ? await walk(x.path) : [x]));
+            return out;
+          };
+          const all = await walk(f.hfFolder.folder);
+          if (!all.length) throw new DownloadError(`Hugging Face lists no files in ${f.hfFolder.repo}/${f.hfFolder.folder}.`);
+          for (const x of all) {
+            const rel = x.path.slice(f.hfFolder.folder.length).replace(/^\/+/, '');
+            const url = `${this.d.hfBase ?? 'https://huggingface.co'}/${f.hfFolder.repo}/resolve/main/${x.path.split('/').map(encodeURIComponent).join('/')}`;
+            await download(url, join(this.modelsDir, f.path, rel), { fetch: this.d.fetch, signal, expect: x.size });
+          }
+          kept.push(f.path);
+        } else if (f.archive) {
           const folder = join(this.modelsDir, f.path);
           dir = f.path;
           if (existsSync(folder) && listFiles(folder, /\.onnx$/i, 3).length) { kept.push(f.path); before += f.gb * 1e9; continue; }
@@ -1288,7 +1307,8 @@ export class Builtins {
   }
 
   /** Speaks text with a built-in voice; returns the WAV file's path. `ref` = a reference recording for cloning models. */
-  async speak(voiceId: string, text: string, o: { speaker?: number; speed?: number; signal?: AbortSignal; ref?: { audio: string; text?: string; steps?: number } } = {}): Promise<string> {
+  async speak(voiceId: string, text: string, o: { speaker?: number; speed?: number; signal?: AbortSignal; ref?: { audio: string; text?: string; steps?: number }; language?: string } = {}): Promise<string> {
+    if (this.isZonosVoice(voiceId)) return this.speakZonos(voiceId, text, o);
     const exe = this.exe('sherpa', 'sherpa-onnx-offline-tts');
     const dir = this.voiceDir(voiceId);
     const out = join(this.enginesDir, ENGINE_DIR.sherpa, 'out', `${now().toString(36)}.wav`);
@@ -1313,6 +1333,31 @@ export class Builtins {
     }
     await this.runTool(exe, args, o.signal);
     if (!existsSync(out)) throw new Error('The built-in voice engine finished without making any audio.');
+    return out;
+  }
+
+  // ── Voice (ZONOS3, 0.44) ─────────────────────────────────────────────
+  private zonosServer: Zonos | null = null;
+  /** The ZONOS3 server (made on first use: `d` isn't set yet while fields are made). */
+  get zonos(): Zonos { return (this.zonosServer ??= new Zonos({ logDir: join(this.enginesDir, ENGINE_DIR.zonos), log: (s) => this.d.log?.(s), fetch: this.d.fetch })); }
+
+  /** Whether a downloaded voice model runs on ZONOS3 (the catalog's zonos3-mini). */
+  isZonosVoice(voiceId: string): boolean {
+    const m = this.manifest()[voiceId];
+    return builtinEngineOf({ kind: 'voice', voice: entryById(m?.entryId ?? voiceId)?.voice }) === 'zonos';
+  }
+
+  /** Speaks with ZONOS3: a default voice (`speaker`) or the voice in `ref.audio`. Returns the WAV file's path. */
+  async speakZonos(voiceId: string, text: string, o: { speaker?: number; speed?: number; signal?: AbortSignal; ref?: { audio: string }; language?: string }): Promise<string> {
+    const exe = this.exe('zonos', 'zonos3-server');
+    const modelDir = this.voiceDir(voiceId);
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 4000);
+    if (!clean) throw new Error('There is nothing to say.');
+    const gpu = /cuda/i.test(this.engines().zonos?.flavour ?? '');
+    const wav = await this.zonos.speak({ exe, modelDir, gpu, ffmpeg: this.videoTool('ffmpeg') }, { text: clean, speaker: o.speaker, reference: o.ref?.audio, speed: o.speed, language: o.language, signal: o.signal });
+    const out = join(this.enginesDir, ENGINE_DIR.zonos, 'out', `${now().toString(36)}.wav`);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, wav);
     return out;
   }
 

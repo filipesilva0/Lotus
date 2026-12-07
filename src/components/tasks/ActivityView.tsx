@@ -1,4 +1,4 @@
-// Tasks → Activity (roadmap phase 2): every run of Lotus's agent, from Chat, Work, the island, voice
+// Automate → Activity (roadmap phase 2): every run of Lotus's agent, from Chat, Work, the island, voice
 // calls, tasks and routines, with each step it took and its real result. Kept by the core in lotus.db
 // (agent_runs / agent_steps, the last 2000 runs).
 
@@ -142,7 +142,7 @@ export const ActivityView: React.FC<{ focus?: { ref: string; label: string } | n
                 <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)]">{detail.model}{detail.mode ? ` · ${detail.mode === 'native' ? 'native tool calls' : 'text tool calls'}` : ''}{took(detail) ? ` · ${took(detail)}` : ''}</p>
               </Section>
               <Section title={`Steps${detail.steps.length ? ` · ${detail.steps.length}` : ''}`}>
-                {detail.steps.length ? <AgentSteps steps={detail.steps.map((s) => (s.status === 'waiting' ? { ...s, status: 'running', detail: 'Waiting for your permission (answer it in the chat, on the Tasks page or on the island)' } : s)) as never} />
+                {detail.steps.length ? <AgentSteps steps={detail.steps.map((s) => (s.status === 'waiting' ? { ...s, status: 'running', detail: 'Waiting for your permission (answer it in the chat, on the Automate page or on the island)' } : s)) as never} />
                   : <p className="text-[13px] text-[var(--color-text-muted)]">No tool steps: Lotus only wrote a reply.</p>}
               </Section>
               {detail.unverified.length > 0 && (

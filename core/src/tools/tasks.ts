@@ -1,4 +1,4 @@
-// task.add / task.list / task.move: the Tasks page's board (lotus.db `tasks` since phase 2), with the same rules
+// task.add / task.list / task.move: the Automate page's board (lotus.db `tasks` since phase 2), with the same rules
 // the board uses (tasks/kanban.ts). Changes reach open windows like any other saved change, so the
 // board updates while you watch.
 
@@ -38,7 +38,7 @@ const line = (t: Task) => `${t.id} · ${t.title} · ${colName(t.status)} · ${t.
 
 export const taskAdd: Tool = {
   name: 'task.add', label: 'Adding a task', risk: 'write',
-  description: 'Add a task to the user\'s task board (the Tasks page). Use for to-dos, reminders and anything to do later.',
+  description: 'Add a task to the user\'s task board (the Automate page). Use for to-dos, reminders and anything to do later.',
   parameters: { type: 'object', properties: {
     title: { type: 'string', description: 'Short task title in the language the user wrote in, e.g. "Buy milk" or "Ligar à mãe".' },
     description: { type: 'string', description: 'Details (optional).' },

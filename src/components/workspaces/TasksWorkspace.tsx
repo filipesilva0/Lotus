@@ -102,7 +102,7 @@ export const TasksWorkspace: React.FC<{ settings: LotusSettings; ollamaUp: boole
 
   return (
     <div className="flex-1 min-h-0 flex bg-[var(--color-bg-panel)] overflow-hidden">
-      <SidebarPane label="Tasks">
+      <SidebarPane label="Automate">
         <div className="p-3"><Btn variant="primary" className="w-full" icon={<Plus className="w-3.5 h-3.5" />} onClick={newTask}>New Task</Btn></div>
         <nav className="px-2 space-y-0.5" aria-label="Tasks sections">
           {SECTIONS.map((t) => { const on = tab === t.id || (t.id === 'automations' && tab === 'routines'); return <button key={t.id} type="button" aria-current={on ? 'page' : undefined} onClick={() => setTab(t.id === 'automations' ? autoKind : t.id)} className={navBtn(on)}>{t.icon}{t.label}</button>; })}

@@ -6,7 +6,7 @@ import { Banner, Btn, Card, cx } from '../common/ui';
 import { confirmAlert } from '../common/Alerts';
 import { Tip } from '../common/Tip';
 import { cancelJob, fmtSize, installCustomModel, installEngine, installModel, jobFor, removeEngine, removeModel, useBuiltins, type BuiltinId, type Job } from '../../lib/builtins';
-import { availableOn, entryMatches, hfRepoOf, MODEL_FILTER_LABEL, type ModelFilter, picksFor, CLASS_LABEL, fitOf, FIT_LABEL, KIND_LABEL, LIBRARY, LICENCE_BADGE, licenceUse, machineClass, type Fit, type LibEntry, type ModelKind } from '../../models/library';
+import { availableOn, builtinEngineOf, entryMatches, hfRepoOf, MODEL_FILTER_LABEL, type ModelFilter, picksFor, CLASS_LABEL, fitOf, FIT_LABEL, KIND_LABEL, LIBRARY, LICENCE_BADGE, licenceUse, machineClass, type Fit, type LibEntry, type ModelKind } from '../../models/library';
 import type { ImageFolder } from '../../models/imageProfiles';
 import { ollamaClient, type OllamaModel } from '../../services/ollamaService';
 import { voicebox } from '../../services/voicebox';
@@ -21,7 +21,6 @@ import type { LotusSettings } from '../../types/lotus';
  */
 
 export type KindFilter = 'all' | ModelKind;
-const ENGINE_OF: Record<ModelKind, BuiltinId> = { chat: 'llama', image: 'sd', voice: 'sherpa', dictation: 'sherpa', video: 'sd' };
 
 /** Which engine a kind of model goes to, from Settings → Engines. */
 export function engineFor(kind: ModelKind, s: Pick<LotusSettings, 'llmBackend' | 'imageEngine' | 'voiceEngine'>): 'builtin' | 'ollama' | 'comfyui' | 'voicebox' {
@@ -95,7 +94,7 @@ export const ModelLibrary: React.FC<{
       }
       // Lotus's own engine for this kind is fetched first when it isn't installed yet (images for
       // ComfyUI only need the files).
-      const engine = ENGINE_OF[e.kind];
+      const engine: BuiltinId = builtinEngineOf(e);
       if (eng === 'builtin' && !b.engines.find((x) => x.id === engine)?.installed && !jobFor(b, `engine:${engine}`)) await installEngine(engine);
       await installModel(e.id);
     } catch (err) { setError((err as Error).message); }
@@ -118,6 +117,8 @@ export const ModelLibrary: React.FC<{
   const entries = useMemo(() => LIBRARY.filter((e) => {
     if (kind !== 'all' && e.kind !== kind) return false;
     if (!availableOn(e, engineFor(e.kind, settings))) return false;
+    // 0.44: Lotus builds the ZONOS3 engine for Windows only.
+    if (builtinEngineOf(e) === 'zonos' && b.machine && b.machine.os !== 'windows') return false;
     if (needle && !`${e.title} ${e.maker} ${e.tags.join(' ')} ${KIND_LABEL[e.kind]}`.toLowerCase().includes(needle)) return false;
     if (onlyFits && b.machine && fitOf(e, vram, unified, ram) === 'too-big') return false;
     if (!personal && licenceUse(e.licence) === 'non-commercial') return false;
@@ -287,6 +288,8 @@ export const EnginesRow: React.FC<{ kind: KindFilter; settings: LotusSettings }>
   if ((kind === 'all' || kind === 'image') && settings.imageEngine !== 'comfyui') want.add('sd');
   if (kind === 'video') { want.add('sd'); want.add('ffmpeg'); }
   if ((kind === 'all' || kind === 'voice' || kind === 'dictation') && settings.voiceEngine !== 'voicebox') want.add('sherpa');
+  // 0.44: ZONOS3 (Windows builds only): shown once installed, or where Lotus has a build for this computer.
+  if ((kind === 'all' || kind === 'voice') && settings.voiceEngine !== 'voicebox' && (b.machine?.os === 'windows' || b.engines.some((e) => e.id === 'zonos' && e.installed))) want.add('zonos');
   // 0.21: FFmpeg for videos in Work mode (only on the All tab; it runs no models).
   if (kind === 'all') want.add('ffmpeg');
   const list = b.engines.filter((e) => want.has(e.id));

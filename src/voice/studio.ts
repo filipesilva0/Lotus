@@ -80,7 +80,8 @@ export function voiceOptions(models: VoiceModel[], mine: MyVoice[], o: { proLock
     return { id: v.id, name: v.name.replace(/^(Piper|Kokoro)\s*·\s*/, ''), detail: m ? `Your voice · ${voiceLabel(m.title).engine}` : 'Your voice', mine: true, ready: !why, why,
       model: v.model, speaker: v.speaker ?? 0, reference: v.reference, referenceText: v.referenceText, steps: v.steps, speed: v.speed, effects: v.effects, delivery: v.delivery, personality: v.personality, language: v.language };
   });
-  const presets = models.filter((m) => !m.clones).flatMap((m) => (m.speakers.length ? m.speakers : [{ id: 0, name: m.title }]).map((s): VoiceOption => {
+  // 0.44: a cloning model with voices of its own (ZONOS3-Mini) lists those too.
+  const presets = models.filter((m) => !m.clones || m.speakers.length > 0).flatMap((m) => (m.speakers.length ? m.speakers : [{ id: 0, name: m.title }]).map((s): VoiceOption => {
     const l = voiceLabel(m.title);
     return { id: `preset:${m.id}:${s.id}`, name: m.speakers.length > 1 ? speakerLabel(s.name) : l.name, detail: l.engine, mine: false, ready: true, model: m.id, speaker: s.id };
   }));

@@ -1,4 +1,4 @@
-import { MessageSquare, Image as ImageIcon, AudioLines, Server, Briefcase, SquareKanban, Sparkles, Clapperboard } from 'lucide-react';
+import { MessageSquare, Image as ImageIcon, AudioLines, Server, Briefcase, Workflow, Sparkles, Clapperboard } from 'lucide-react';
 import type { ViewMode } from '../../types/lotus';
 
 export interface PageDef {
@@ -7,6 +7,8 @@ export interface PageDef {
   glyph: typeof Server;
   /** Longer name for the rail's tip and screen readers, when the label is short. */
   title?: string;
+  /** The rail draws a thin line between groups (0.44): talk, create, organise, and the foot. */
+  group: 'talk' | 'create' | 'organise' | 'foot';
 }
 
 /**
@@ -21,15 +23,18 @@ export interface PageDef {
  * the assistant itself (memory, soul, skills, plugins).
  */
 export const PAGES: PageDef[] = [
-  { id: 'chat', label: 'Chat', glyph: MessageSquare },
-  { id: 'work', label: 'Work', glyph: Briefcase },
-  { id: 'images', label: 'Images', glyph: ImageIcon },
-  { id: 'voice', label: 'Voice', glyph: AudioLines },
-  // 0.21: narrated videos from your video, your pictures or an idea (runs as a Work job).
-  { id: 'video', label: 'Video', glyph: Clapperboard },
-  { id: 'tasks', label: 'Tasks', glyph: SquareKanban },
-  { id: 'assistant', label: 'Assistant', glyph: Sparkles },
-  { id: 'engines', label: 'Engines & Models', glyph: Server },
+  { id: 'chat', label: 'Chat', glyph: MessageSquare, group: 'talk' },
+  { id: 'work', label: 'Work', glyph: Briefcase, group: 'talk' },
+  // 0.44: the pages that make things sit together: Images (Generate, Panorama 360, Gallery),
+  // Video (Edit, Generate, Paint-out) and Voice.
+  { id: 'images', label: 'Images', glyph: ImageIcon, group: 'create' },
+  { id: 'video', label: 'Video', glyph: Clapperboard, group: 'create' },
+  { id: 'voice', label: 'Voice', glyph: AudioLines, group: 'create' },
+  // 0.44: Tasks is now Automate (the board, automations, phone and activity). Its id stays 'tasks',
+  // so saved views, the island and older builds still land here.
+  { id: 'tasks', label: 'Automate', glyph: Workflow, title: 'Automate: board, automations, phone and activity', group: 'organise' },
+  { id: 'assistant', label: 'Assistant', glyph: Sparkles, group: 'organise' },
+  { id: 'engines', label: 'Engines & Models', glyph: Server, group: 'foot' },
 ];
 
 /** The pages listed at the top of the rail (everything but Engines & Models, which sits at its foot). */
@@ -48,6 +53,7 @@ export function pageFromName(v: unknown): ViewMode | null {
   if (typeof v !== 'string') return null;
   if (PAGES.some((p) => p.id === v)) return v as ViewMode;
   if (v === 'builder') return 'work';
+  if (v === 'automate') return 'tasks';
   if (v === 'research') return 'chat';
   if (v === 'skills' || v === 'memory' || v === 'soul' || v === 'plugins' || v === 'library') return 'assistant';
   return null;

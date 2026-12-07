@@ -19,6 +19,7 @@ import { deleteMedia, loadMedia, rpc, saveMedia, type SavedMedia } from '../lib/
 import { builtinsNow, refreshBuiltins } from '../lib/builtins';
 import { playThroughLoop, stopPlayback } from './echo';
 import { GSV_ID, gsvSpeech } from './gptsovits';
+import { builtinEngineOf, entryById } from '../models/library';
 import { proUnlocked } from '../lib/pro';
 import { pauseStart, pauseStep, turnStart, turnStep } from './turnRules';
 
@@ -35,7 +36,12 @@ export function builtinVoicePrefs(): { on: boolean; voice: string; speaker: numb
   return { on: engineChoice(kv.getItem('lotus.settings.v1')).voiceEngine === 'builtin', voice, speaker: typeof s.builtinSpeaker === 'number' ? s.builtinSpeaker : 0, dictation, language: LANG[String(s.whisperLanguage ?? '')] ?? '' };
 }
 
-const builtinReady = (engine: 'sherpa') => builtinsNow().engines.some((e) => e.id === engine && e.installed);
+const builtinReady = (engine: 'sherpa' | 'zonos') => builtinsNow().engines.some((e) => e.id === engine && e.installed);
+/** Whether a downloaded voice model runs on ZONOS3 (0.44). */
+export const isZonosModel = (id: string) => {
+  const m = builtinsNow().models.find((x) => x.id === id);
+  return builtinEngineOf({ kind: 'voice', voice: entryById(m?.entryId ?? id)?.voice }) === 'zonos';
+};
 
 /** Speaks with the built-in engine; returns the saved audio (the caller decides whether to keep it). */
 export async function builtinSpeech(text: string, o: { voice?: string; speaker?: number; speed?: number; reference?: string; referenceText?: string; steps?: number; /** 0.32: the language to speak in (GPT-SoVITS). */ language?: string } = {}): Promise<SavedMedia> {
@@ -44,9 +50,13 @@ export async function builtinSpeech(text: string, o: { voice?: string; speaker?:
   if (o.voice === GSV_ID) return gsvSpeech(text, { reference: o.reference, referenceText: o.referenceText, speed: o.speed, language: o.language || p.language || undefined });
   if (!builtinsNow().loaded) await refreshBuiltins();
   const voice = o.voice ?? p.voice;
-  if (!builtinReady('sherpa')) throw new Error('Lotus\'s voice engine isn\'t installed yet. Get it in Settings → Models.');
   if (!voice) throw new Error('No voice is downloaded yet. Get one in Settings → Models.');
-  return rpc<SavedMedia>('tts_builtin', { voice, text, speaker: o.speaker ?? p.speaker, speed: o.speed ?? 1, reference: o.reference, referenceText: o.referenceText, steps: o.steps });
+  // 0.44: ZONOS3-Mini voices run in their own engine, and speak the language they're given.
+  const zonos = isZonosModel(voice);
+  if (zonos && !builtinReady('zonos')) throw new Error('ZONOS3 voices need the ZONOS3 engine. Install it in Settings → Models (Lotus Engines).');
+  if (!zonos && !builtinReady('sherpa')) throw new Error('Lotus\'s voice engine isn\'t installed yet. Get it in Settings → Models.');
+  const language = zonos ? o.language || p.language || undefined : undefined;
+  return rpc<SavedMedia>('tts_builtin', { voice, text, speaker: o.speaker ?? p.speaker, speed: o.speed ?? 1, reference: o.reference, referenceText: o.referenceText, steps: o.steps, language });
 }
 
 /**

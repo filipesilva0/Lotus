@@ -324,7 +324,7 @@ describe('effects and engines', () => {
   });
 
   test('one list of engines, each sized for the PC it runs on', () => {
-    expect(VOICE_ENGINES.map((e) => e.id)).toEqual(['kokoro', 'piper', 'pocket-tts', 'zipvoice', 'gptsovits', 'voicebox', 'system']);
+    expect(VOICE_ENGINES.map((e) => e.id)).toEqual(['kokoro', 'piper', 'pocket-tts', 'zipvoice', 'zonos3-mini', 'gptsovits', 'voicebox', 'system']);
     for (const e of VOICE_ENGINES) expect(licenceUse(e.licence)).not.toBe('non-commercial');
     const gsv = VOICE_ENGINES.find((e) => e.id === 'gptsovits')!;
     const kokoro = VOICE_ENGINES[0];

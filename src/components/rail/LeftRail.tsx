@@ -86,7 +86,12 @@ export const LeftRail: React.FC<LeftRailProps> = ({ currentView, onSelectView, o
       </div>
 
       <nav className="flex flex-col gap-1 px-3" aria-label="Workspaces">
-        {WORKSPACES.map((n) => item(n.id, n.glyph, n.label, n.title))}
+        {WORKSPACES.map((n, i) => (
+          <React.Fragment key={n.id}>
+            {i > 0 && WORKSPACES[i - 1].group !== n.group && <span aria-hidden="true" className="mx-2.5 my-1 h-px bg-[var(--sep)]" />}
+            {item(n.id, n.glyph, n.label, n.title)}
+          </React.Fragment>
+        ))}
       </nav>
 
       <div className="mt-auto flex flex-col gap-1 px-3 pb-3">

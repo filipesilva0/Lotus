@@ -296,7 +296,7 @@ export class PhoneService {
         }
         case 'automations': {
           const list = this.o.automations.list();
-          return list.length ? `Your automations:\n${list.map((a) => `• ${a.name}${a.enabled ? '' : ' (off)'}${a.trigger.kind === 'phone' ? ` — send “${a.trigger.word} …”` : ''}`).join('\n')}\n\nRun one with /run <name>.` : 'No automations yet. Make them in Lotus → Tasks → Automations.';
+          return list.length ? `Your automations:\n${list.map((a) => `• ${a.name}${a.enabled ? '' : ' (off)'}${a.trigger.kind === 'phone' ? ` — send “${a.trigger.word} …”` : ''}`).join('\n')}\n\nRun one with /run <name>.` : 'No automations yet. Make them in Lotus → Automate → Automations.';
         }
         case 'run': {
           const words = rest.trim();
@@ -326,7 +326,7 @@ export class PhoneService {
     return this.chat(app, t, signal, who, extra);
   }
 
-  /** The chat models the bots can use (the picker in Tasks → Phone). */
+  /** The chat models the bots can use (the picker in Automate → Phone). */
   async modelList(): Promise<string[]> { return (await this.o.models?.()) ?? []; }
   chatModel(): string { return this.o.board.chatModel(); }
 
@@ -487,7 +487,7 @@ export class PhoneService {
       catch (e) { errors.push(`Discord: ${msg(e)}`); }
     }
     if (sent) return null;
-    return errors.join(' · ') || 'No phone is set up yet. Pair Telegram or Discord in Tasks → Phone.';
+    return errors.join(' · ') || 'No phone is set up yet. Pair Telegram or Discord in Automate → Phone.';
   }
 
   async test(): Promise<string | null> { return this.send('Lotus here: your phone is connected.'); }
@@ -594,7 +594,7 @@ export class PhoneService {
         return;
       }
       if (p === 'wrong') { await reply('That code isn’t right.'); return; }
-      if (!s.guests) { await reply('Send the 6-digit pairing code shown in Lotus (Tasks → Phone) to connect.'); return; }
+      if (!s.guests) { await reply('Send the 6-digit pairing code shown in Lotus (Automate → Phone) to connect.'); return; }
     }
     if (!owner && !s.guests) { this.block('telegram'); return; }
     const who: PhoneWho = owner ? { owner: true, name: s.telegram.who ?? 'you', key: 'owner' } : { owner: false, name: m.from.first_name || (m.from.username ? `@${m.from.username}` : 'someone'), key: `tg:${m.from.id}` };
@@ -790,7 +790,7 @@ export class PhoneService {
         return;
       }
       if (p === 'wrong') { await reply('That code isn’t right.'); return; }
-      if (!s.guests) { await reply('Send the 6-digit pairing code shown in Lotus (Tasks → Phone) to connect.'); return; }
+      if (!s.guests) { await reply('Send the 6-digit pairing code shown in Lotus (Automate → Phone) to connect.'); return; }
     }
     if (!owner && !s.guests) { this.block('discord'); return; }
     const who: PhoneWho = owner ? { owner: true, name: s.discord.who ?? 'you', key: 'owner' } : { owner: false, name: d.member?.nick || d.author.global_name || d.author.username || 'someone', key: `dc:${d.author.id}` };

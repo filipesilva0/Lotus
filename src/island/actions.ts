@@ -15,7 +15,7 @@ export const ACTIONS: IslandAction[] = [
   { id: 'focus', label: 'Focus', hint: 'Start a focus timer' },
   { id: 'work', label: 'Work', hint: 'Open Work' },
   { id: 'video', label: 'Video', hint: 'Open Video' },
-  { id: 'tasks', label: 'Tasks', hint: 'Open the task board' },
+  { id: 'tasks', label: 'Automate', hint: 'Open the board, automations and phone' },
   // 0.26
   { id: 'screen', label: 'Screen', hint: 'Ask Lotus about what is on your screen (turn it on in Settings first)' },
   { id: 'translate', label: 'Translate', hint: 'Translate what you copied (or press Ctrl+Alt+L on selected text)' },
