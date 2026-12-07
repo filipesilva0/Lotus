@@ -31,9 +31,36 @@ export interface VideoBrief {
   /** (0.35) Bringing a picture to life: loop smoothly, and also save a GIF. */
   loop?: boolean;
   gif?: boolean;
+  /**
+   * (0.43) The script, one scene each, when it was already planned (in Chat, or typed on the Video
+   * page): what the voice says, and what the scene shows. Lotus uses them as they are.
+   */
+  scenes?: Scene[];
+}
+
+/** (0.43) One planned scene: the words the voice says, and (optional) what the picture shows. */
+export interface Scene { say: string; show?: string }
+
+const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+const tidy = (t: string, n: number) => t.replace(/^\s*(?:[-*•]|\d+[.)]|scene\s*\d+\s*[:.-])\s*/i, '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** (0.43) Planned scenes, cleaned: strings or {say, show}; no numbering or bullets, no empty ones, at most 30. */
+export function cleanScenes(list: unknown): Scene[] {
+  if (!Array.isArray(list)) return [];
+  const out: Scene[] = [];
+  for (const x of list) {
+    const o = x && typeof x === 'object' ? x as Record<string, unknown> : null;
+    const say = tidy(o ? str(o.say ?? o.line ?? o.voice ?? o.voiceover ?? o.narration ?? o.text) : str(x), 300);
+    const show = o ? tidy(str(o.show ?? o.shot ?? o.visual ?? o.picture ?? o.scene), 400) : '';
+    if (say || show) out.push(show ? { say, show } : { say });
+    if (out.length >= 30) break;
+  }
+  return out;
 }
 
 const voiceStep = (v: VideoBrief['voice']) => (v ? `Use the voice ${v.id} (${v.name}); I chose it.` : 'Call voice.list and pick the best voice for this (language first, then tone); tell me which one and why.');
+
+const sceneList = (l: Scene[], indent = '') => l.map((x, i) => `${indent}${i + 1}. ${x.say ? `Voice: "${x.say}"` : 'No words'}${x.show ? ` Shows: ${x.show}` : ''}`).join('\n');
 
 export function videoRequest(b: VideoBrief): string {
   const about = b.brief.trim();
@@ -57,7 +84,8 @@ export function videoRequest(b: VideoBrief): string {
     ].join('\n');
   }
   const secs = b.seconds ?? 30;
-  const lines = Math.max(3, Math.round(secs / 5));
+  const planned = cleanScenes(b.scenes);
+  const lines = planned.length || Math.max(3, Math.round(secs / 5));
   const ai = b.footage === 'ai';
   const keep = b.character ? ` Keep the same character in every shot: pass character ["${b.character}"]${b.who?.trim() ? ` and who "${b.who.trim()}"` : ''} on every call, and write each shot about them.` : '';
   const draft = b.quality === 'draft' ? ' Make it as a quick draft first (quality "draft" on every call) and tell me the seeds, so I can ask for the final later.' : '';
@@ -72,7 +100,9 @@ export function videoRequest(b: VideoBrief): string {
   const scenes = ai ? 'the shot files in order as the scenes' : 'the scenes';
   return [
     `Make a ${secs}-second narrated video, shape ${b.shape}${ai ? ', with new footage filmed by AI' : ''}.${about ? ` It is about: ${about}` : ''}`,
-    `Steps: 1) Write a script of about ${lines} short lines (one per scene, about 2.5 words per second) and save it as script.md. 2) ${voiceStep(b.voice)} 3) video.voiceover with the lines. 4) ${pics} 5) video.make with ${scenes}, voiceover "voiceover.wav" and aspect "${b.shape}".`,
+    `Steps: 1) ${planned.length
+      ? `I already planned the ${lines} scenes: use their words as the script, as they are, one line per scene, and save them as script.md. Make each scene show what I wrote for it.\n${sceneList(planned, '   ')}\n`
+      : `Write a script of about ${lines} short lines (one per scene, about 2.5 words per second) and save it as script.md. `}2) ${voiceStep(b.voice)} 3) video.voiceover with the lines. 4) ${pics} 5) video.make with ${scenes}, voiceover "voiceover.wav" and aspect "${b.shape}".`,
     'Tell me the file name, the voice and what each scene shows.',
   ].join('\n');
 }
@@ -97,5 +127,7 @@ export function videoSummary(b: VideoBrief): string {
   const how = b.footage === 'ai'
     ? `Filmed by AI${b.quality === 'draft' ? ' (quick draft first)' : ''}${b.character ? `, with ${b.who?.trim() || 'the same character'} in every shot` : ''}`
     : b.mode === 'pictures' ? `From my pictures${files ? ` (${files})` : ''}` : 'With a picture for each scene';
-  return [`Make a ${b.seconds ?? 30}-second narrated video, ${shape}.`, about, `${how}. ${voice}`].filter(Boolean).join('\n');
+  const planned = cleanScenes(b.scenes);
+  const script = planned.length ? `The plan, ${planned.length} scene${planned.length === 1 ? '' : 's'}:\n${sceneList(planned)}` : '';
+  return [`Make a ${b.seconds ?? 30}-second narrated video, ${shape}.`, about, `${how}. ${voice}`, script].filter(Boolean).join('\n');
 }

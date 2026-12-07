@@ -39,6 +39,8 @@ export interface ChatMessage {
   install?: { status: 'allowed' | 'denied' | 'failed'; error?: string };
   /** The user's answer to an image the model proposed (0.10.1): Yes started it in Images. */
   imageGen?: { status: 'yes' | 'no' };
+  /** The user's answer to a video the model planned (0.43): Yes started it on the Video page. */
+  videoGen?: { status: 'yes' | 'no' };
   /** Earlier versions when the model rethought its answer (Rethink, 0.9.1), oldest first. */
   drafts?: string[];
   /** The reply was cut short because the user steered or pressed Stop. */

@@ -5,6 +5,7 @@
 // A project lives in its own folder, Lotus Studio/Work/<project id>: the footage, what the editor
 // makes (exports, Shorts, voiceovers) and .edit/project.json with this state.
 
+import type { Make } from './create';
 import { captionLift, PLATFORMS, platformById, type PlatformId } from './platforms';
 
 export type Aspect = '16:9' | '9:16' | '1:1' | '4:5';
@@ -44,6 +45,8 @@ export interface Project {
   guides?: boolean;
   /** Files this project exported or cut into Shorts, newest first. */
   exports: string[];
+  /** (0.43) Videos made from the Create view, newest first. */
+  makes?: Make[];
   updated: number;
 }
 
