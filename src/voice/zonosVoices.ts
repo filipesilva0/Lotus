@@ -26,13 +26,14 @@ const STYLE: Record<string, string> = { American: 'American', British: 'British'
 /** The language a default voice speaks, from its folder ("Portuguese/Leonor…" → "pt"). */
 export const zonosVoiceLang = (file: string): string => FOLDER_LANG[file.split('/')[0]] ?? 'en';
 
-/** "Portuguese/Leonor_pt_F_1.wav" → "Leonor · Portuguese, female". */
+/** "Portuguese/Leonor_pt_F_1.wav" → "Leonor · Brazilian Portuguese, female". */
 export function zonosVoiceName(file: string): string {
   const [folder, name = ''] = file.split('/');
   const parts = name.replace(/\.[a-z0-9]+$/i, '').split('_');
   const style = (parts[1] ?? '').split('-')[1];
   const sex = parts[2] === 'F' ? 'female' : parts[2] === 'M' ? 'male' : '';
-  const lang = folder === 'Mandarin Chinese' ? 'Mandarin' : folder;
+  // Its Portuguese is Brazilian (the server's only Portuguese is pt_br): say so, for European listeners.
+  const lang = folder === 'Mandarin Chinese' ? 'Mandarin' : folder === 'Portuguese' ? 'Brazilian Portuguese' : folder;
   return `${parts[0]} · ${[style ? `${lang} (${STYLE[style] ?? style})` : lang, sex].filter(Boolean).join(', ')}`;
 }
 

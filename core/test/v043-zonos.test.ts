@@ -54,7 +54,7 @@ describe('requests', () => {
 describe('voices', () => {
   test('27 default voices with plain names and their language', () => {
     expect(ZONOS_VOICE_FILES.length).toBe(27);
-    expect(ZONOS_SPEAKERS[9]).toEqual({ id: 9, name: 'Leonor · Portuguese, female' });
+    expect(ZONOS_SPEAKERS[9]).toEqual({ id: 9, name: 'Leonor · Brazilian Portuguese, female' });
     expect(zonosVoiceName('English/Imogen_en-British_F_1.wav')).toBe('Imogen · English (British), female');
     expect(zonosVoiceLang('Mandarin Chinese/Meilin_zh-energetic_F_1.wav')).toBe('zh');
     expect(zonosVoiceName(ZONOS_VOICE_FILES[26])).toBe('Wyatt · English (American), male');

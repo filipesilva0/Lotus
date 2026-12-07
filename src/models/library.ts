@@ -464,11 +464,11 @@ export const VOICE_MODELS: LibEntry[] = [
       { url: SHERPA('vocoder-models', 'vocos_24khz.onnx'), path: 'voice/zipvoice/vocos_24khz.onnx', gb: 0.05 },
     ] },
     voice: { engine: 'zipvoice', languages: ['en', 'zh'], clones: true, needsReferenceText: true } },
-  // 0.43: ZONOS3-Mini (Zyphra): 26 ready voices in 10 languages, and it copies a voice from a recording in
+  // 0.43: ZONOS3-Mini (Zyphra): 27 ready voices in 10 languages, and it copies a voice from a recording in
   // any of 40+ languages (Portuguese is Brazilian). Runs in its own engine (`zonos`, Windows), on the
   // graphics card when there is an NVIDIA one; the model is small (Q4/Q8 backbone, about 1.2 GB).
   { id: 'zonos3-mini', kind: 'voice', title: 'ZONOS3-Mini (many languages, voice cloning)', maker: 'Zyphra', licence: 'Apache-2.0', tags: ['Cloning', '40+ languages'], vramGb: 2, diskGb: 1.2,
-    blurb: 'Natural speech in 40+ languages, Portuguese included, with 26 ready voices. Copies a voice from a few seconds of a recording. Needs the ZONOS3 engine (Windows).',
+    blurb: 'Natural speech in 40+ languages (its Portuguese is Brazilian), with 27 ready voices. Copies a voice from a few seconds of a recording. Needs the ZONOS3 engine (Windows).',
     builtin: { files: [
       { url: HF('Zyphra/ZONOS3-Mini', 'gguf/backbone-ptq.gguf'), path: 'voice/zonos3-mini/backbone-ptq.gguf', gb: 0.66 },
       { url: HF('Zyphra/ZONOS3-Mini', 'gguf/zac-keep2.gguf'), path: 'voice/zonos3-mini/zac-keep2.gguf', gb: 0.45 },
