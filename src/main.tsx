@@ -4,6 +4,8 @@ import './index.css';
 import React from 'react';
 import { initStore } from './lib/store';
 import { installTipDismiss } from './lib/tipDismiss';
+import { LotusBloom, bloomDuration, prefersReducedMotion } from './components/common/LotusBloom';
+import { introSeen, markIntroSeen } from './lib/intro';
 
 if (typeof document !== 'undefined') installTipDismiss();
 
@@ -32,12 +34,47 @@ class CrashScreen extends React.Component<{ children: React.ReactNode }, { faile
 
 // Load Lotus's saved data from the core (lotus.db) before any module reads it, then start the app.
 // App is imported only after that, because some modules read their saved state when they load.
+//
+// 0.45: the start-up screen is the frosted window with the Lotus flower in the middle, no text.
+// The very first launch shows the window at once and the flower unfolds petal by petal; the app
+// waits for it to finish. Later launches stay hidden while loading as before, and only if loading
+// is slow does the finished flower fade in and stay until Lotus is ready (no waiting added).
 const root = createRoot(document.getElementById('root')!);
-const slow = setTimeout(() => root.render(<div className="h-screen w-screen flex items-center justify-center text-[14px] text-[var(--color-text-muted)]">Starting Lotus…</div>), 700);
+const firstLaunch = !introSeen();
+const reduced = prefersReducedMotion();
+let shownAt = 0;
+
+const Startup: React.FC<{ bloom: boolean; leaving?: boolean }> = ({ bloom, leaving }) => {
+  React.useEffect(() => {
+    // Show the window now (it starts hidden to avoid a white flash), so the flower is seen.
+    // The glass follows the system's light or dark look until the app applies the saved setting.
+    void import('./lib/glass').then((g) => g.applyWindowGlass('auto', g.systemPrefersDark())).catch(() => undefined);
+    const raf = requestAnimationFrame(() => void import('./lib/bus').then((b) => b.invokeNative('main_ready')).catch(() => undefined));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <div className="h-screen w-screen flex items-center justify-center" data-tauri-drag-region>
+      <LotusBloom bloom={bloom} leaving={leaving} />
+    </div>
+  );
+};
+
+const showStartup = () => { shownAt = performance.now(); root.render(<Startup bloom={firstLaunch} />); };
+if (firstLaunch) showStartup();
+const slow = firstLaunch ? null : setTimeout(showStartup, 700);
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
 
 void initStore().finally(async () => {
-  clearTimeout(slow);
+  if (slow) clearTimeout(slow);
+  // First launch: let the last petal open (and rest a moment) before the app loads its code,
+  // so the bloom never stutters while that code is read.
+  if (firstLaunch) await wait(bloomDuration(reduced) + 260 - (performance.now() - shownAt));
   const { default: App } = await import('./App.tsx');
+  if (shownAt) {
+    root.render(<Startup bloom={firstLaunch} leaving />);
+    await wait(reduced ? 120 : 260);
+  }
+  if (firstLaunch) markIntroSeen();
   void import('./lib/diagnostics').then((d) => d.installCrashCatcher()).catch(() => undefined);
   void import('./lib/safety').then((s) => s.reloadAfterRestore()).catch(() => undefined); // 0.27
   root.render(<CrashScreen><App /></CrashScreen>);
