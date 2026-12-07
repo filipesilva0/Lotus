@@ -85,7 +85,7 @@ export const DARK_FILL: Partial<Record<ColorPalette, [string, string]>> = { yell
 /** The window surfaces the accent sits on (applyThemeToDocument sets these). */
 export const SURFACES = {
   light: { base: '#E8E8EB', panel: '#FFFFFF' },
-  dark: { base: '#1C1C1E', panel: '#272729' },
+  dark: { base: '#1C1C1E', panel: '#191718' }, // 0.46.1: the page is rgb(25, 23, 24) (Filipe)
 } as const;
 
 /** The accent tokens applyThemeToDocument sets for one palette and appearance. */
