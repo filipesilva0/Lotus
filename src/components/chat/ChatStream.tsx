@@ -15,6 +15,8 @@ import { ChoiceCard } from './ChoiceCard';
 import { parseInstall, type InstallTarget } from '../../chat/install';
 import { parseImageProposal, type ImageProposal } from '../../chat/imageProposal';
 import { ImageProposalCard } from './ImageProposalCard';
+import { parseVideoProposal, type VideoProposal } from '../../chat/videoProposal';
+import { VideoProposalCard } from './VideoProposalCard';
 import { InstallCard } from './InstallCard';
 import { AgentSteps, CheckpointBar, UnverifiedNote } from './AgentSteps';
 import { CodeRun, runnableLang } from './CodeRun';
@@ -35,6 +37,8 @@ interface Props {
   onInstall?: (msgId: string, target: InstallTarget, allow: boolean) => void;
   /** Yes / No on an image the reply proposed (0.10.1). */
   onImage?: (msgId: string, proposal: ImageProposal, yes: boolean) => void;
+  /** 0.43: Yes / No on a video the model planned. */
+  onVideo?: (msgId: string, proposal: VideoProposal, yes: boolean) => void;
   /** Allow / Deny on an agent step that needs permission. */
   onStep?: (msgId: string, step: ChatToolCall, allow: boolean, always?: boolean, change?: string) => void;
   /** 0.25: "Go back to here", leave that view, and "Branch into a new chat". */
@@ -77,7 +81,7 @@ export const ThinkingDrawer: React.FC<{ m: ChatMessage; mode: 'collapsed' | 'exp
   );
 };
 
-export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, reasoningMode, onEdit, onRegenerate, onSwitch, onMemory, onOpenArtifact, onAnswer, onInstall, onImage, onFeedback, onStep, onRewind, onCancelRewind, onBranch, allSessions = [], onOpenChat, onKeep, onSaveSkill }) => {
+export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, reasoningMode, onEdit, onRegenerate, onSwitch, onMemory, onOpenArtifact, onAnswer, onInstall, onImage, onVideo, onFeedback, onStep, onRewind, onCancelRewind, onBranch, allSessions = [], onOpenChat, onKeep, onSaveSkill }) => {
   const modelName = session.model || 'The model';
   const end = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -115,7 +119,8 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
         {shown.map((m, mi) => {
           const user = m.role === 'user';
           const b = m.branch;
-          const img = user ? null : parseImageProposal(m.content);
+          const vid = user ? null : parseVideoProposal(m.content);
+          const img = user || !vid ? null : parseImageProposal(vid.text);
           const inst = user || !img ? null : parseInstall(img.text);
           const parsed = user || !inst ? null : parseChoices(inst.text);
           const body = parsed ? parsed.text : m.content;
@@ -168,6 +173,7 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                           </>)}
                           codeFooter={user || m.isStreaming ? undefined : (lang, code) => (runnableLang(lang) ? <CodeRun lang={lang} code={code} /> : null)} />
                       : m.isStreaming ? <span className="text-[var(--color-text-muted)] animate-pulse">{m.tools?.some((t) => t.status === 'waiting') ? 'Waiting for your answer above…' : m.tools?.find((t) => t.status === 'running')?.label.concat('…') ?? (m.thinking ? `${modelName} is reasoning before it answers…` : `${modelName} is reading your message…`)}</span> : null}
+                    {vid?.pending && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] animate-pulse">Writing the video plan…</p>}
                     {img?.pending && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] animate-pulse">Choosing the image settings…</p>}
                     {inst?.pending && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] animate-pulse">Preparing an install request…</p>}
                     {parsed?.pending && <p className="mt-1.5 text-[12px] text-[var(--color-text-muted)] animate-pulse">Preparing options…</p>}
@@ -193,6 +199,12 @@ export const ChatStream: React.FC<Props> = ({ session, isStreaming, autoScroll, 
                   <ChoiceCard poll={parsed.poll} enabled={!!onAnswer && isLast && !isStreaming}
                     answered={m.pollAnswer ?? (next?.role === 'user' ? next.content : undefined)}
                     onAnswer={(text) => onAnswer?.(m.id, text)} />
+                )}
+
+                {vid && (vid.proposal || vid.problem) && !m.isStreaming && (
+                  <VideoProposalCard proposal={vid.proposal} problem={vid.problem} decision={m.videoGen}
+                    enabled={!!onVideo && !isStreaming && !m.videoGen}
+                    onDecide={(yes) => vid.proposal && onVideo?.(m.id, vid.proposal, yes)} />
                 )}
 
                 {img && (img.proposal || img.problem) && !m.isStreaming && (

@@ -40,6 +40,10 @@ import { useChat } from './hooks/useChat';
 import { useEngines } from './hooks/useEngines';
 import { useGallery, DEFAULT_PARAMS, type ImageParams } from './hooks/useGallery';
 import { setImageChoices } from './chat/imageChoices';
+import { setVideoChoices } from './chat/videoChoices';
+import type { VideoProposal } from './chat/videoProposal';
+import { pickVideoModel, planVideo, videoFamilyFor } from './models/videoModels';
+import { readyVoiceNames } from './voice/useStudio';
 import { pickProfile, proposalParams, type ImageProposal } from './chat/imageProposal';
 import { useUpdates } from './hooks/useUpdates';
 import { WhatsNewAfterUpdate } from './components/common/Changelog';
@@ -316,6 +320,26 @@ export default function App() {
   const gallery = useGallery(comfyUp, builtinImages ? 'builtin' : 'comfyui', readyProfiles);
   // Images Chat may propose (0.10.1): the ready setups (Lotus's engine) or ComfyUI's checkpoints.
   setImageChoices(builtinImages ? readyProfiles.map((p) => ({ name: p.name, family: p.family })) : checkpoints.map((c) => ({ name: c })));
+  // 0.43: what Chat may plan for a video: can this card film AI footage (with which model, how long), and the ready voices.
+  const videoChoiceInfo = useMemo(() => {
+    const m = builtins.machine;
+    const family = m ? videoFamilyFor(m, 'words') : null;
+    const installed = builtins.models.flatMap((x) => { const v = x.entryId ? entryById(x.entryId)?.video : undefined; return v ? [{ title: x.title, family: v.family }] : []; });
+    const usable = m ? pickVideoModel(installed, m, 'words') : null;
+    const fam = usable?.family ?? family;
+    const film = m && fam ? { model: usable?.title ?? LIBRARY.find((e) => e.video?.family === fam)?.title ?? 'Wan', ready: !!usable && engineReady(builtins, 'sd'), minutesFor30s: planVideo(fam, m, { seconds: 30 }).minutes } : null;
+    return { film, voices: readyVoiceNames() };
+  }, [builtins.machine, builtins.models, builtins.engines]); // eslint-disable-line react-hooks/exhaustive-deps
+  setVideoChoices(videoChoiceInfo);
+  // Yes on a video the chat planned: Video opens with the plan in a new video and starts making it.
+  const [pendingVideo, setPendingVideo] = useState<VideoProposal | null>(null);
+  const createVideo = useCallback((p: VideoProposal) => { setPendingVideo(p); setCurrentView('video'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The Video page's "Plan in Chat": a new chat that starts planning (the plan comes back as a "Make it now?" card).
+  const planVideoInChat = useCallback((idea: string) => {
+    const s = chat.newChat({ title: 'Video plan' });
+    setCurrentView('chat');
+    setPendingSend({ sid: s.id, text: `I'd like to make a video${idea.trim() ? `: ${idea.trim()}` : ''}. Help me plan it: the length, the shape and the scenes (what the voice says and what each one shows).` });
+  }, [chat.newChat]); // eslint-disable-line react-hooks/exhaustive-deps
   // Yes on an image the chat proposed: Images opens with its settings, in a new generation, and starts.
   const [pendingImage, setPendingImage] = useState<{ proposal: ImageProposal; from: string } | null>(null);
   const createImage = useCallback((proposal: ImageProposal) => {
@@ -560,7 +584,7 @@ export default function App() {
         <PanelsProvider value={panelsApi}>
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         {currentView === 'chat' && (
-          <ChatWorkspace onCreateImage={createImage} chat={chat} settings={settings} onSettings={(p) => setSettings((s) => ({ ...s, ...p }))} models={models} ollamaUp={ollamaUp}
+          <ChatWorkspace onCreateImage={createImage} onCreateVideo={createVideo} chat={chat} settings={settings} onSettings={(p) => setSettings((s) => ({ ...s, ...p }))} models={models} ollamaUp={ollamaUp}
             onOpenModels={() => openEngines('models')} prefill={prefill} onOpenLibrary={setLibrary}
             research={research} onOpenEngines={() => openEngines('models')} />
         )}
@@ -574,7 +598,9 @@ export default function App() {
           onOpenModels={() => openEngines('models')} onOpenSettings={() => openSettings('tools' as SettingsTab)} onOpenLibrary={setLibrary} />}
 
         {currentView === 'tasks' && <TasksWorkspace settings={settings} ollamaUp={ollamaUp} />}
-        {currentView === 'video' && <VideoWorkspace work={work} settings={settings} onOpenWork={() => setCurrentView('work')} onOpenModels={() => openEngines('models')} />}
+        {currentView === 'video' && <VideoWorkspace work={work} settings={settings} onOpenWork={() => setCurrentView('work')} onOpenModels={() => openEngines('models')}
+          incoming={pendingVideo} onIncomingUsed={() => setPendingVideo(null)}
+          onPlanInChat={planVideoInChat} />}
         {currentView === 'assistant' && <AssistantWorkspace settings={settings} onSettings={(p) => setSettings((s) => ({ ...s, ...p }))} request={assistantRequest} folder={chat.active?.folder} />}
 
         {currentView === 'engines' && <EnginesWorkspace eng={eng} initialTab={enginesTab} />}

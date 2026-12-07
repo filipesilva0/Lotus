@@ -46,12 +46,11 @@ const files = (ed: Ed, kinds: Media['kind'][]) => ed.media.filter((m) => kinds.i
 
 // ── Presets ────────────────────────────────────────────────────────────────
 
-export const PresetsPanel: React.FC<{ ed: Ed; onRecipe: (p: Preset) => void; onAi: (p: Preset) => void }> = ({ ed, onRecipe, onAi }) => {
+export const PresetsPanel: React.FC<{ ed: Ed; onRecipe: (p: Preset) => void; onCreate: () => void }> = ({ ed, onRecipe, onCreate }) => {
   const card = (p: Preset, on: () => void) => (
     <li key={p.id}>
       <button type="button" onClick={on} disabled={!!ed.busy} className="w-full text-left p-2.5 rounded-[9px] bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)] hover:bg-[var(--hover)] disabled:opacity-50">
-        <span className="flex items-center gap-1.5 text-[13px] font-semibold">{p.kind === 'ai' ? <Sparkles className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" /> : <Wand2 className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" />}{p.title}
-          {p.command && <span className="ml-auto text-[10px] font-normal text-[var(--color-text-muted)] font-mono">{p.command}</span>}</span>
+        <span className="flex items-center gap-1.5 text-[13px] font-semibold"><Wand2 className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" />{p.title}</span>
         <span className="block text-[12px] text-[var(--color-text-muted)] leading-snug mt-0.5">{p.detail}{p.hears && !ed.hears ? ' Captions need Whisper.' : ''}</span>
       </button>
     </li>
@@ -62,10 +61,9 @@ export const PresetsPanel: React.FC<{ ed: Ed; onRecipe: (p: Preset) => void; onA
         <H hint="One click: sets the shape and look, then does the work on your footage. You can change anything after.">Quick presets</H>
         <ul className="space-y-1.5">{PRESETS.filter((p) => p.kind === 'recipe').map((p) => card(p, () => onRecipe(p)))}</ul>
       </Section>
-      <Section>
-        <H hint="From the Video plugin. The assistant writes the script, picks the voice and makes it in Work.">Made by AI</H>
-        <ul className="space-y-1.5">{PRESETS.filter((p) => p.kind === 'ai').map((p) => card(p, () => onAi(p)))}</ul>
-      </Section>
+      <p className="text-[12px] text-[var(--color-text-muted)] leading-snug">
+        To make new footage (filmed by AI, from an idea or from your pictures), use <button type="button" onClick={onCreate} className="text-[var(--color-accent-vibrant)] hover:underline">Create</button>.
+      </p>
     </div>
   );
 };
