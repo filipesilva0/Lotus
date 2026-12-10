@@ -55,7 +55,7 @@ const SYSTEM = "You are Lotus, a helpful AI assistant running locally on the use
 if (Number(process.versions.node.split('.')[0]) < 22) { console.error('The coding bench needs Node 22 or newer.'); process.exit(2); }
 
 if (argv.includes('--list') && BUILTIN) {
-  try { const m = JSON.parse(readFileSync(join(BUILTIN, 'Models', 'models.json'), 'utf8')); for (const x of Object.values(m)) if (x.kind === 'chat') console.log(`${x.id}  ${((x.bytes ?? 0) / 1e9).toFixed(1)} GB  ${x.title}`); }
+  try { const m = JSON.parse(readFileSync(join(BUILTIN, 'Models', 'models.json'), 'utf8')); for (const x of Object.values(m.installed ?? m)) if (x.kind === 'chat') console.log(`${x.id}  ${((x.bytes ?? 0) / 1e9).toFixed(1)} GB  ${x.title}`); }
   catch (e) { console.log(`No built-in models found in ${join(BUILTIN, 'Models')}: ${e.message}`); }
   process.exit(0);
 }
@@ -72,7 +72,7 @@ if (!MODELS.length) { console.error('Give at least one --model (see --list), or 
 // ── the Lotus core ───────────────────────────────────────────────────────────
 function findLotusd() {
   const given = opt('lotusd', process.env.LOTUSD ?? '');
-  if (given) return { cmd: given, args: [] };
+  if (given) return { cmd: resolve(given), args: [] };
   const la = process.env.LOCALAPPDATA ?? '', pf = process.env.ProgramFiles ?? 'C:\\Program Files';
   for (const p of [join(la, 'Lotus', 'lotusd.exe'), join(la, 'Programs', 'Lotus', 'lotusd.exe'), join(pf, 'Lotus', 'lotusd.exe')]) if (la && existsSync(p)) return { cmd: p, args: [] };
   const src = join(BENCH, '..', '..', 'core', 'src', 'main.ts');
@@ -145,9 +145,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function ensureBuiltin(model) {
   const root = mkdtempSync(join(tmpdir(), 'lotus-bench-prep-'));
   const studio = join(root, 'Lotus Studio'); mkdirSync(studio, { recursive: true });
-  linkBuiltin(studio);
-  const core = await startCore(join(root, 'data'), studio);
+  let core;
   try {
+    linkBuiltin(studio);
+    core = await startCore(join(root, 'data'), studio);
     const wait = async (jobId, what) => {
       let last = '';
       for (;;) {
@@ -166,7 +167,7 @@ async function ensureBuiltin(model) {
     const have = (await core.rpc('models_installed')).models.some((m) => m.id === model);
     if (!have) await wait((await core.rpc('models_install', { id: model })).jobId, `Downloading ${model}`);
   } finally {
-    await core.stop(); unlinkBuiltin(studio); rmSync(root, { recursive: true, force: true });
+    await core?.stop(); unlinkBuiltin(studio); rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -229,13 +230,13 @@ async function runJob(job, model, python, engineUrl) {
   const data = join(root, 'data'), studio = join(root, 'Lotus Studio');
   const project = join(root, 'projects', job.id.slice(3));
   mkdirSync(data, { recursive: true }); mkdirSync(studio, { recursive: true }); mkdirSync(project, { recursive: true });
-  linkBuiltin(studio);
   lay(job, project);
   fakeJob = job; fakeProject = project;
   const r = { n: job.n, id: job.id, title: job.title, kind: job.kind, lang: job.lang, size: job.size, status: '', solved: false, passed: 0, total: 0, score: 0, checks: [], seconds: 0, steps: 0, tools: {}, failedSteps: 0, turns: 0, asks: 0, helpers: 0, strays: [], unverified: [], reply: '' };
   const workId = `bench-${job.id}`;
   let core;
   try {
+    linkBuiltin(studio);
     core = await startCore(data, studio);
     r.core = core.version;
     await core.kvSet({
@@ -271,6 +272,7 @@ async function runJob(job, model, python, engineUrl) {
     r.status = 'error'; r.reply = `bench error: ${e.message}`;
   } finally {
     await core?.stop();
+    unlinkBuiltin(studio);
   }
   const c = await runChecks(job, project, { python });
   Object.assign(r, { checks: c.checks, passed: c.passed, total: c.total, score: c.score, solved: c.total > 0 && c.passed === c.total });
