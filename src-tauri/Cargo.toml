@@ -31,6 +31,8 @@ drag = "=2.1.1"
 tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# Going back to the previous release compares version numbers (already in the build via the updater).
+semver = "1"
 # Memory, settings and chats now live in the lotusd core (../core, SQLite through Bun), so the app
 # itself no longer links SQLite.
 

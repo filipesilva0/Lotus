@@ -149,6 +149,8 @@ pub fn run() {
             lotusd::core_restart,
             updates::update_check,
             updates::update_install,
+            updates::rollback_check,
+            updates::rollback_install,
         ])
         .on_window_event(|window, event| {
             // Closing the studio keeps Lotus (and the island) running in the tray.
