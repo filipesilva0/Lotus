@@ -44,7 +44,7 @@ export function py(code, { input = '', args = [] } = {}) {
   const r = spawnSync(PY[0], [...PY.slice(1), '-c', pre + code, ...args], { cwd: dir, input, encoding: 'utf8', timeout: 20000, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' } });
   if (r.error) throw new Error(`could not run Python: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`Python failed: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' | ')}`);
-  return r.stdout;
+  return r.stdout.replace(/\r\n/g, '\n'); // Windows Python prints \r\n
 }
 
 /** Run a command in the project folder (a Python script, node, ...). Never throws: look at code/out/err. */
@@ -52,7 +52,7 @@ export function sh(cmd, args = [], { input = '', timeout = 20000 } = {}) {
   const bin = cmd === 'python' ? PY[0] : cmd;
   const pre = cmd === 'python' ? PY.slice(1) : [];
   const r = spawnSync(bin, [...pre, ...args], { cwd: dir, input, encoding: 'utf8', timeout, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' } });
-  return { code: r.status ?? -1, out: r.stdout ?? '', err: (r.stderr ?? '') + (r.error ? r.error.message : '') };
+  return { code: r.status ?? -1, out: (r.stdout ?? '').replace(/\r\n/g, '\n'), err: (r.stderr ?? '') + (r.error ? r.error.message : '') };
 }
 
 /** Start a long-running command (a server); resolves once `ready` matches its output. */
