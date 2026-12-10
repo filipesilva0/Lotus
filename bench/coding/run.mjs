@@ -9,7 +9,7 @@
 //   --lotusd <path>     the Lotus core to test (default: an installed Lotus, else `bun core/src/main.ts`)
 //   --ollama <url>      Ollama address (default http://127.0.0.1:11434)
 //   --server <url>      use a llama.cpp / LM Studio / OpenAI-style server instead of Ollama
-//   --size small|medium|large   the model's size class (default: guessed from Ollama)
+//   --size small|medium|large   the model's size class, once per --model (default: guessed from Ollama)
 //   --ctx <tokens>      context window sent with each run (default 4096: what Work mode sends today)
 //   --think off|low|medium|high  Work's Think setting (default off)
 //   --only 1,5,9        run some jobs only
@@ -151,12 +151,14 @@ function fakeOllama(kind) {
 
 // ── one job ──────────────────────────────────────────────────────────────────
 const sizeOf = (paramSize) => { const b = parseFloat(String(paramSize).replace(/[^\d.]/g, '')); return !b ? '' : b < 6 ? 'small' : b < 16 ? 'medium' : 'large'; };
+// --size can be given once per --model, in the same order (else it is guessed from Ollama).
+const sizeFor = (model) => { const sz = opts('size'); return sz.length > 1 ? sz[MODELS.indexOf(model)] ?? '' : sz[0] ?? ''; };
 async function modelInfo(model) {
-  if (FAKE || SERVER) return { size: opt('size', 'medium'), params: '' };
+  if (FAKE || SERVER) return { size: sizeFor(model) || 'medium', params: '' };
   try {
     const r = await fetch(`${OLLAMA}/api/show`, { method: 'POST', body: JSON.stringify({ model }) }).then((x) => x.json());
-    return { size: opt('size', '') || sizeOf(r.details?.parameter_size) || 'medium', params: r.details?.parameter_size ?? '', quant: r.details?.quantization_level ?? '' };
-  } catch { return { size: opt('size', 'medium'), params: '' }; }
+    return { size: sizeFor(model) || sizeOf(r.details?.parameter_size) || 'medium', params: r.details?.parameter_size ?? '', quant: r.details?.quantization_level ?? '' };
+  } catch { return { size: sizeFor(model) || 'medium', params: '' }; }
 }
 
 /** Files the run left in Work's own artifacts folder instead of the project. */
