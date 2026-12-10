@@ -32,7 +32,15 @@ node bench/coding/run.mjs --list                                   # models Olla
 node bench/coding/run.mjs --model qwen3:8b --lotusd path\to\lotusd.exe --label 0.46.0 --save
 node bench/coding/run.mjs --model qwen3:4b --model qwen3-coder:30b --save   # several in a row
 node bench/coding/run.mjs --model qwen3:8b --only 1,19,28                    # a few jobs
+
+# Lotus's own engine (what users get by default): models by their Models-page id
+node bench/coding/run.mjs --builtin "C:\Users\you\Documents\Lotus Studio" --model qwen3.5-9b --save
 ```
+
+With `--builtin`, each throwaway Lotus core borrows the real `Engines` and `Models` folders (linked, never
+deleted) and sizes the context to free video memory, as the app does. A model not yet downloaded is
+downloaded into that Lotus Studio folder first, so it also appears in the app. Close the Lotus app
+while the bench runs, so the test has the graphics card to itself.
 
 Each job gets a fresh Lotus core with a throwaway data folder, so your real Lotus data is not touched.
 It runs like Work mode does today: the same system prompt, the job's folder attached, the same
@@ -49,7 +57,7 @@ to `scoreboard.json` and rewrites `SCOREBOARD.md`, and says whether it beats the
 - The report also counts time-outs, jobs where the model changed no file, and jobs where it wrote
   files into Work's own folder instead of the project.
 
-Compare runs only within a size class (small ~4B, medium ~8-14B, large 20B+) and with the same jobs.
+Compare runs only within a size class (small ~4B, medium ~8-14B, large 20B+), on the same engine, and with the same jobs.
 
 ## Checking the bench itself
 

@@ -41,7 +41,7 @@ export function toMarkdown(res) {
   return [
     `# Coding bench: ${res.model}`,
     '',
-    `${res.date} · Lotus ${res.label || '?'} · ${res.size} model${res.params ? ` (${res.params}${res.quant ? `, ${res.quant}` : ''})` : ''} · context ${res.ctx} · think ${res.think} · ${res.minutes} min`,
+    `${res.date} · Lotus ${res.label || '?'} · ${res.size} model${res.params ? ` (${res.params}${res.quant ? `, ${res.quant}` : ''})` : ''} · ${res.engine ?? 'ollama'} engine · context ${res.ctx} · think ${res.think} · ${res.minutes} min`,
     '',
     `**Solved ${s.solved} of ${s.ran} jobs** (every hidden check passed) · **score ${s.score}%** (share of checks passed, averaged over jobs)${s.skipped ? ` · ${s.skipped} Python jobs skipped (no Python)` : ''}`,
     '',
@@ -67,8 +67,8 @@ export function loadBoard() {
 export function saveToScoreboard(res) {
   const board = loadBoard();
   const s = res.summary;
-  const entry = { label: res.label, date: res.date, model: res.model, size: res.size, params: res.params, ctx: res.ctx, think: res.think, python: res.python, ran: s.ran, solved: s.solved, score: s.score, minutes: res.minutes, jobs: Object.fromEntries(res.results.filter((r) => r.status !== 'skipped').map((r) => [r.id, Math.round(r.score * 100) / 100])) };
-  const before = bestOf(board.entries.filter((e) => e.size === entry.size && e.ran === entry.ran));
+  const entry = { label: res.label, date: res.date, engine: res.engine ?? 'ollama', model: res.model, size: res.size, params: res.params, ctx: res.ctx, think: res.think, python: res.python, ran: s.ran, solved: s.solved, score: s.score, minutes: res.minutes, jobs: Object.fromEntries(res.results.filter((r) => r.status !== 'skipped').map((r) => [r.id, Math.round(r.score * 100) / 100])) };
+  const before = bestOf(board.entries.filter((e) => e.size === entry.size && e.ran === entry.ran && (e.engine ?? 'ollama') === entry.engine));
   board.entries.push(entry);
   writeFileSync(BOARD, JSON.stringify(board, null, 2) + '\n');
   writeFileSync(join(BENCH, 'SCOREBOARD.md'), boardMarkdown(board));
@@ -80,7 +80,7 @@ export function saveToScoreboard(res) {
 const bestOf = (es) => es.reduce((b, e) => (!b || e.score > b.score || (e.score === b.score && e.solved > b.solved) ? e : b), null);
 
 export function boardMarkdown(board) {
-  const rows = (es) => es.map((e) => `| ${e.date} | ${cell(e.label)} | ${cell(e.model)}${e.params ? ` (${e.params})` : ''} | ${e.solved}/${e.ran} | ${e.score}% | ${e.ctx} | ${e.think} | ${e.minutes} min |`).join('\n');
+  const rows = (es) => es.map((e) => `| ${e.date} | ${cell(e.label)} | ${cell(e.model)}${e.params ? ` (${e.params})` : ''} | ${e.engine ?? 'ollama'} | ${e.solved}/${e.ran} | ${e.score}% | ${e.ctx} | ${e.think} | ${e.minutes} min |`).join('\n');
   const out = [
     '# Coding bench scoreboard', '',
     'Every Lotus release that changes Work mode must beat the best score in each size class below,',
@@ -92,9 +92,9 @@ export function boardMarkdown(board) {
     if (!es.length) continue;
     const best = bestOf(es);
     out.push(`## ${size[0].toUpperCase()}${size.slice(1)} models`, '', `**To beat: ${best.score}% (${best.solved}/${best.ran} solved), ${best.model}, Lotus ${best.label}**`, '',
-      '| Date | Lotus | Model | Solved | Score | Context | Think | Time |', '|---|---|---|---|---|---|---|---|', rows([...es].reverse()), '');
+      '| Date | Lotus | Model | Engine | Solved | Score | Context | Think | Time |', '|---|---|---|---|---|---|---|---|---|', rows([...es].reverse()), '');
   }
   const other = board.entries.filter((e) => !SIZES.includes(e.size));
-  if (other.length) out.push('## Other', '', '| Date | Lotus | Model | Solved | Score | Context | Think | Time |', '|---|---|---|---|---|---|---|---|', rows(other), '');
+  if (other.length) out.push('## Other', '', '| Date | Lotus | Model | Engine | Solved | Score | Context | Think | Time |', '|---|---|---|---|---|---|---|---|---|', rows(other), '');
   return out.join('\n');
 }

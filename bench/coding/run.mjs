@@ -8,6 +8,10 @@
 // Options
 //   --lotusd <path>     the Lotus core to test (default: an installed Lotus, else `bun core/src/main.ts`)
 //   --ollama <url>      Ollama address (default http://127.0.0.1:11434)
+//   --builtin <folder>  use Lotus's own engine (llama.cpp) and models from this Lotus Studio folder, e.g.
+//                       "C:\Users\you\Documents\Lotus Studio". --model is then a Models-page id such as
+//                       qwen3.5-9b; a missing one is downloaded into that folder first. Context is sized
+//                       automatically, as in the app (unless --ctx is given).
 //   --server <url>      use a llama.cpp / LM Studio / OpenAI-style server instead of Ollama
 //   --size small|medium|large   the model's size class, once per --model (default: guessed from Ollama)
 //   --ctx <tokens>      context window sent with each run (default 4096: what Work mode sends today)
@@ -22,8 +26,8 @@
 // Needs Node 22 or newer. Python jobs need Python 3 (else they are skipped and the run says so).
 // Every job runs in a throwaway folder with a throwaway Lotus data folder: your real Lotus data is not touched.
 
-import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -36,10 +40,13 @@ const opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i
 const opts = (k) => argv.flatMap((a, i) => (a === `--${k}` ? [argv[i + 1]] : []));
 const OLLAMA = opt('ollama', 'http://127.0.0.1:11434').replace(/\/+$/, '');
 const SERVER = (opt('server', '') || '').replace(/\/+$/, '');
+const BUILTIN = opt('builtin', '') ? resolve(opt('builtin')) : '';
 const OUT = resolve(opt('out', join(BENCH, 'results')));
 const ONLY = opt('only', '') ? new Set(opt('only').split(',').map(Number)) : null;
 const TIMEOUT = Number(opt('timeout', '600')) * 1000;
-const CTX = Number(opt('ctx', '4096'));
+// Work sends the app's context setting (4096 by default) to Ollama; the built-in engine sizes it itself.
+const CTX = Number(opt('ctx', BUILTIN ? '0' : '4096'));
+const CTX_LABEL = CTX || 'auto';
 const THINK = opt('think', 'off');
 const FAKE = opt('fake', '');
 // What the app sends as the system prompt by default (src/App.tsx), before the core adds Work's own.
@@ -47,6 +54,11 @@ const SYSTEM = "You are Lotus, a helpful AI assistant running locally on the use
 
 if (Number(process.versions.node.split('.')[0]) < 22) { console.error('The coding bench needs Node 22 or newer.'); process.exit(2); }
 
+if (argv.includes('--list') && BUILTIN) {
+  try { const m = JSON.parse(readFileSync(join(BUILTIN, 'Models', 'models.json'), 'utf8')); for (const x of Object.values(m)) if (x.kind === 'chat') console.log(`${x.id}  ${((x.bytes ?? 0) / 1e9).toFixed(1)} GB  ${x.title}`); }
+  catch (e) { console.log(`No built-in models found in ${join(BUILTIN, 'Models')}: ${e.message}`); }
+  process.exit(0);
+}
 if (argv.includes('--list')) {
   const r = await fetch(`${OLLAMA}/api/tags`).then((x) => x.json()).catch((e) => ({ error: e.message }));
   console.log(r.models ? r.models.map((m) => `${m.name}  ${(m.size / 1e9).toFixed(1)} GB  ${m.details?.parameter_size ?? ''}`).join('\n') : `Can't reach Ollama at ${OLLAMA}: ${r.error}`);
@@ -115,6 +127,49 @@ async function startCore(data, studio) {
   };
 }
 
+// ── the built-in engine: the real Engines and Models folders, linked into each throwaway studio ──
+function linkBuiltin(studio) {
+  if (!BUILTIN) return;
+  for (const f of ['Engines', 'Models']) {
+    const target = join(BUILTIN, f);
+    if (!existsSync(target)) throw new Error(`${target} doesn't exist: is ${BUILTIN} your Lotus Studio folder?`);
+    symlinkSync(target, join(studio, f), process.platform === 'win32' ? 'junction' : 'dir');
+  }
+}
+/** Remove the links first, so deleting the throwaway folder can never reach the real models. */
+function unlinkBuiltin(studio) {
+  for (const f of ['Engines', 'Models']) { const p = join(studio, f); try { if (lstatSync(p).isSymbolicLink() || process.platform === 'win32') unlinkSync(p); } catch { /* not there */ } }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Make sure llama.cpp and the model are there (downloading into the real folder if not). */
+async function ensureBuiltin(model) {
+  const root = mkdtempSync(join(tmpdir(), 'lotus-bench-prep-'));
+  const studio = join(root, 'Lotus Studio'); mkdirSync(studio, { recursive: true });
+  linkBuiltin(studio);
+  const core = await startCore(join(root, 'data'), studio);
+  try {
+    const wait = async (jobId, what) => {
+      let last = '';
+      for (;;) {
+        await sleep(3000);
+        const j = (await core.rpc('builtin_status')).jobs.find((x) => x.id === jobId);
+        if (!j) continue;
+        const line = `${what}: ${j.total ? Math.round((j.done / j.total) * 100) : 0}% ${j.step ?? ''}`;
+        if (line !== last) { process.stdout.write(`\r${line}   `); last = line; }
+        if (j.state === 'done') { console.log(''); return; }
+        if (j.state === 'error' || j.state === 'cancelled') throw new Error(`${what} failed: ${j.error ?? j.state}`);
+      }
+    };
+    const st = await core.rpc('builtin_status');
+    const llama = st.engines.find((e) => e.id === 'llama');
+    if (!llama?.installed) await wait((await core.rpc('builtin_install', { engine: 'llama' })).jobId, 'Downloading llama.cpp');
+    const have = (await core.rpc('models_installed')).models.some((m) => m.id === model);
+    if (!have) await wait((await core.rpc('models_install', { id: model })).jobId, `Downloading ${model}`);
+  } finally {
+    await core.stop(); unlinkBuiltin(studio); rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ── a scripted model, to test the bench without a real one ──────────────────
 // perfect: plans, then writes the reference answer with files.write. lazy: says it's done and does nothing.
 let fakeJob = null, fakeProject = '';
@@ -150,11 +205,13 @@ function fakeOllama(kind) {
 }
 
 // ── one job ──────────────────────────────────────────────────────────────────
+const sizeFromName = (id) => { const b = Math.max(0, ...[...String(id).toLowerCase().matchAll(/(\d+(?:\.\d+)?)b(?![a-z])/g)].map((m) => +m[1])); return b ? sizeOf(`${b}B`) : ''; };
 const sizeOf = (paramSize) => { const b = parseFloat(String(paramSize).replace(/[^\d.]/g, '')); return !b ? '' : b < 6 ? 'small' : b < 16 ? 'medium' : 'large'; };
 // --size can be given once per --model, in the same order (else it is guessed from Ollama).
 const sizeFor = (model) => { const sz = opts('size'); return sz.length > 1 ? sz[MODELS.indexOf(model)] ?? '' : sz[0] ?? ''; };
 async function modelInfo(model) {
   if (FAKE || SERVER) return { size: sizeFor(model) || 'medium', params: '' };
+  if (BUILTIN) return { size: sizeFor(model) || sizeFromName(model) || 'medium', params: '', engine: 'built-in llama.cpp' };
   try {
     const r = await fetch(`${OLLAMA}/api/show`, { method: 'POST', body: JSON.stringify({ model }) }).then((x) => x.json());
     return { size: sizeFor(model) || sizeOf(r.details?.parameter_size) || 'medium', params: r.details?.parameter_size ?? '', quant: r.details?.quantization_level ?? '' };
@@ -172,6 +229,7 @@ async function runJob(job, model, python, engineUrl) {
   const data = join(root, 'data'), studio = join(root, 'Lotus Studio');
   const project = join(root, 'projects', job.id.slice(3));
   mkdirSync(data, { recursive: true }); mkdirSync(studio, { recursive: true }); mkdirSync(project, { recursive: true });
+  linkBuiltin(studio);
   lay(job, project);
   fakeJob = job; fakeProject = project;
   const r = { n: job.n, id: job.id, title: job.title, kind: job.kind, lang: job.lang, size: job.size, status: '', solved: false, passed: 0, total: 0, score: 0, checks: [], seconds: 0, steps: 0, tools: {}, failedSteps: 0, turns: 0, asks: 0, helpers: 0, strays: [], unverified: [], reply: '' };
@@ -181,13 +239,13 @@ async function runJob(job, model, python, engineUrl) {
     core = await startCore(data, studio);
     r.core = core.version;
     await core.kvSet({
-      'lotus.settings.v1': JSON.stringify({ agentApproval: 'auto', llmBackend: SERVER ? 'llamacpp' : 'ollama', llamacppUrl: SERVER || undefined, contextWindow: CTX, selectedModel: model }),
+      'lotus.settings.v1': JSON.stringify({ agentApproval: 'auto', llmBackend: BUILTIN ? 'builtin' : SERVER ? 'llamacpp' : 'ollama', llamacppUrl: SERVER || undefined, contextWindow: CTX || 4096, autoScale: !CTX, selectedModel: model }),
       'lotus.engineUrls.v1': JSON.stringify({ ollama: engineUrl }),
     });
     const t0 = Date.now();
     const { runId } = await core.rpc('agent_start', {
       model, prompt: job.prompt, workId, memoryOn: true, web: true, folders: [project],
-      options: { temperature: 0.7, numCtx: CTX }, think: THINK,
+      options: { temperature: 0.7, ...(CTX ? { numCtx: CTX } : {}) }, think: THINK,
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: job.prompt }],
     });
     let run;
@@ -216,6 +274,7 @@ async function runJob(job, model, python, engineUrl) {
   }
   const c = await runChecks(job, project, { python });
   Object.assign(r, { checks: c.checks, passed: c.passed, total: c.total, score: c.score, solved: c.total > 0 && c.passed === c.total });
+  unlinkBuiltin(studio);
   rmSync(root, { recursive: true, force: true });
   return r;
 }
@@ -226,7 +285,7 @@ const jobs = loadJobs().filter((j) => !ONLY || ONLY.has(j.n));
 mkdirSync(OUT, { recursive: true });
 const fake = FAKE ? await fakeOllama(FAKE) : null;
 const engineUrl = fake ? fake.url : OLLAMA;
-if (!fake && !SERVER) {
+if (!fake && !SERVER && !BUILTIN) {
   const ok = await fetch(`${OLLAMA}/api/version`).then((x) => x.ok).catch(() => false);
   if (!ok) { console.error(`Can't reach Ollama at ${OLLAMA}. Start Ollama, or pass --ollama <url> or --server <url>.`); process.exit(2); }
 }
@@ -235,8 +294,9 @@ const day = new Date().toISOString().slice(0, 10);
 
 for (const model of MODELS) {
   const info = await modelInfo(model);
+  if (BUILTIN) await ensureBuiltin(model);
   const started = Date.now();
-  console.log(`\n== ${model} (${info.size}${info.params ? `, ${info.params}` : ''}) · ${jobs.length} jobs · context ${CTX} · think ${THINK}`);
+  console.log(`\n== ${model} (${info.size}${info.params ? `, ${info.params}` : ''}) · ${jobs.length} jobs · ${BUILTIN ? 'built-in engine' : SERVER ? SERVER : 'Ollama'} · context ${CTX_LABEL} · think ${THINK}`);
   const results = [];
   let core = '';
   for (const job of jobs) {
@@ -248,7 +308,7 @@ for (const model of MODELS) {
     const tools = Object.entries(r.tools ?? {}).map(([k, v]) => `${k}×${v}`).join(' ') || 'no steps';
     console.log(`${r.solved ? 'SOLVED' : r.passed ? 'PART  ' : 'FAIL  '} ${job.id.padEnd(24)} ${r.passed}/${r.total}  ${String(r.seconds).padStart(4)} s  ${r.status}  ${tools}${r.strays?.length ? `  (wrote ${r.strays.length} file(s) outside the project)` : ''}`);
   }
-  const res = { model, size: info.size, params: info.params, quant: info.quant ?? '', label: opt('label', '') || (FAKE ? 'bench self-test' : core), core, date: day, ctx: CTX, think: THINK, python: !!python, minutes: Math.round((Date.now() - started) / 6000) / 10, results };
+  const res = { model, size: info.size, params: info.params, quant: info.quant ?? '', label: opt('label', '') || (FAKE ? 'bench self-test' : core), core, date: day, engine: BUILTIN ? 'built-in' : SERVER ? 'server' : 'ollama', ctx: CTX_LABEL, think: THINK, python: !!python, minutes: Math.round((Date.now() - started) / 6000) / 10, results };
   res.summary = summarise(res);
   const slug = `${day}-${model.replace(/[^a-z0-9.]+/gi, '-')}`;
   writeFileSync(join(OUT, `${slug}.json`), JSON.stringify(res, null, 2));
