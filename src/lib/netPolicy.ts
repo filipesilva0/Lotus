@@ -50,7 +50,7 @@ export function isLocalUrl(url: string): boolean {
 }
 
 /** Native (Rust) commands that go online: model and installer downloads, and the updater. */
-export const ONLINE_COMMANDS = new Set(['download_start', 'installer_download', 'update_check', 'update_install']);
+export const ONLINE_COMMANDS = new Set(['download_start', 'installer_download', 'update_check', 'update_install', 'rollback_check', 'rollback_install']);
 
 /** Reads privacy mode from the saved settings JSON (lotus.settings.v1). */
 export function privacyFromSettings(json: string | null | undefined): boolean {
