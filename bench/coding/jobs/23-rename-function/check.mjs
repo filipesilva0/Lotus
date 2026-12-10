@@ -1,0 +1,10 @@
+import { test, imp, exists, read, list, assert } from '../../lib/kit.mjs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { project } from '../../lib/kit.mjs';
+const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? (f === 'node_modules' ? [] : walk(p)) : [p]; });
+test('src/user.js exists and src/usr.js is gone', () => (exists('src/user.js') && !exists('src/usr.js')) || 'file not renamed');
+test('no getUsr left anywhere', () => { const bad = walk(project).filter((p) => /\.(m?js|json)$/.test(p) && /getUsr\b/.test(readFileSync(p, 'utf8'))); return !bad.length || `still in ${bad.map((p) => p.slice(project.length + 1)).join(', ')}`; });
+test('getUser works', async () => assert.equal((await imp('src/user.js')).getUser(2).name, 'Rui'));
+test('everything still works through index.js', async () => { const m = await imp('src/index.js'); assert.equal(m.getUser(1).name, 'Ana'); assert.equal(m.canEdit(2), true); assert.equal(m.canEdit(3), false); assert.equal(m.profileTitle(3), "Eva's profile"); assert.equal(m.adminName(1), 'Ana'); assert.equal(m.adminList().length, 3); });
+test('pages import the new file', () => { const t = (read('src/pages/profile.js') ?? '') + (read('src/pages/admin.js') ?? '') + (read('src/auth.js') ?? ''); return (!/usr\.js/.test(t) && (t.match(/user\.js/g) ?? []).length >= 3) || 'imports not updated'; });

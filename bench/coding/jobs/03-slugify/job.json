@@ -1,0 +1,2 @@
+{ "title": "Make blog links tidy", "lang": "js", "kind": "bug fix", "size": "small",
+  "prompt": "My blog makes web links from post titles with slugify(), but they come out messy. \"Café & Crème Brûlée!\" should become \"cafe-creme-brulee\", and \"  Hello   World  \" should become \"hello-world\". Accents should be turned into plain letters, anything that isn't a letter or number becomes a single dash, and there should be no dashes at the start or end. Please fix it." }

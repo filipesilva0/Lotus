@@ -1,0 +1,10 @@
+import { test, imp, html, assert } from '../../lib/kit.mjs';
+const ok = { name: 'Ana', email: 'ana@example.com', password: 'lotus2025', confirm: 'lotus2025' };
+const V = async (o) => (await imp('validate.js')).validate({ ...ok, ...o });
+test('page has the form and fields', () => { const h = html('index.html'); const ids = ['signup', 'name', 'email', 'password', 'confirm']; const miss = ids.filter((i) => !new RegExp(`id\\s*=\\s*["']${i}["']`, 'i').test(h)); return (!miss.length && /validate\.js/.test(h)) || `missing: ${[...miss, ...(/validate\.js/.test(h) ? [] : ['validate.js'])].join(', ')}`; });
+test('page thanks the user', () => /Thanks for signing up!/.test(html('index.html') + '') || 'no thank-you message');
+test('all good gives {}', async () => assert.deepEqual(await V({}), {}));
+test('name required', async () => { const e = await V({ name: '   ' }); assert.deepEqual(Object.keys(e), ['name']); assert.ok(typeof e.name === 'string' && e.name.length); });
+test('bad emails', async () => { for (const email of ['ana', 'ana@x', 'a na@x.pt', '@x.pt', '']) assert.deepEqual(Object.keys(await V({ email })), ['email'], email); });
+test('weak passwords', async () => { for (const p of ['short1', 'abcdefgh', '12345678']) assert.ok('password' in (await V({ password: p, confirm: p })), p); });
+test('confirm must match', async () => assert.deepEqual(Object.keys(await V({ confirm: 'other123' })), ['confirm']));

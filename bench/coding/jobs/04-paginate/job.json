@@ -1,0 +1,2 @@
+{ "title": "Fix the missing last page", "lang": "js", "kind": "bug fix", "size": "small",
+  "prompt": "My photo gallery splits photos into pages of 10. With 25 photos it only shows 2 pages and the last 5 photos are lost. Fix the paging so every photo shows up." }

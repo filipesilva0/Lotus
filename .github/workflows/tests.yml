@@ -2,7 +2,7 @@ name: Tests
 
 # Runs on every pull request and every push to main, so a change that breaks something shows a red
 # cross on GitHub before it is merged. Three jobs run side by side:
-#   core      lotusd (core/): type check + the Bun test suite
+#   core      lotusd (core/): type check + the Bun test suite + the coding bench self-test
 #   frontend  the React app: TypeScript type check + Tauri npm/crate version check
 #   rust      the Tauri shell (src-tauri/): cargo check (compiles without building an installer)
 # The full three-platform build stays in build-windows.yml and still only runs for releases.
@@ -47,6 +47,15 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test
+      # The Work mode coding bench (bench/coding): every job's starting files must fail its hidden checks
+      # and its reference answer must pass them, and the runner must drive Work mode end to end with a
+      # scripted model (29 of 30: Lotus can't delete or rename a file yet, which job 23 needs).
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Coding bench self-test
+        working-directory: .
+        run: node bench/coding/self-test.mjs && node bench/coding/run.mjs --fake perfect --min-solved 29 --out /tmp/bench
 
   frontend:
     name: Frontend type check

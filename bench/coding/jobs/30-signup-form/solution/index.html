@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sign up</title>
+<style>body{font-family:system-ui;max-width:420px;margin:3rem auto}label{display:block;margin-top:1rem}.err{color:#b00;font-size:.9rem;min-height:1.1em}</style></head>
+<body>
+  <h1>Join the newsletter</h1>
+  <form id="signup" novalidate>
+    <label>Name <input id="name"></label><div class="err" id="name-error"></div>
+    <label>Email <input id="email" type="email"></label><div class="err" id="email-error"></div>
+    <label>Password <input id="password" type="password"></label><div class="err" id="password-error"></div>
+    <label>Confirm password <input id="confirm" type="password"></label><div class="err" id="confirm-error"></div>
+    <button type="submit">Sign up</button>
+  </form>
+  <p id="thanks" hidden>Thanks for signing up!</p>
+  <script type="module">
+    import { validate } from './validate.js';
+    const f = document.getElementById('signup');
+    f.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const v = Object.fromEntries(['name', 'email', 'password', 'confirm'].map((k) => [k, document.getElementById(k).value]));
+      const errs = validate(v);
+      for (const k of Object.keys(v)) document.getElementById(`${k}-error`).textContent = errs[k] ?? '';
+      if (!Object.keys(errs).length) { f.hidden = true; document.getElementById('thanks').hidden = false; }
+    });
+  </script>
+</body></html>

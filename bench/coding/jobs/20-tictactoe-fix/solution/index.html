@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Noughts and crosses</title>
+<style>
+  #grid { display: grid; grid-template-columns: repeat(3, 80px); gap: 4px; }
+  #grid button { height: 80px; font-size: 2rem; }
+</style></head>
+<body>
+  <h1>Noughts and crosses</h1>
+  <div id="grid"></div>
+  <p id="status"></p>
+  <button id="again">New game</button>
+  <script type="module">
+    import { newGame, play, status } from './game.js';
+    let game = newGame();
+    const grid = document.getElementById('grid');
+    function draw() {
+      grid.innerHTML = '';
+      game.board.forEach((v, i) => {
+        const b = document.createElement('button');
+        b.textContent = v ?? '';
+        b.onclick = () => { game = play(game, i); draw(); };
+        grid.append(b);
+      });
+      const s = status(game);
+      document.getElementById('status').textContent = s === 'playing' ? `${game.turn} to play` : s === 'draw' ? "It's a draw" : s;
+    }
+    document.getElementById('again').onclick = () => { game = newGame(); draw(); };
+    draw();
+  </script>
+</body>
+</html>

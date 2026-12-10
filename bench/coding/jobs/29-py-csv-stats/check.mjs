@@ -1,0 +1,14 @@
+import { test, sh, project, assert } from '../../lib/kit.mjs';
+import { writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const d = mkdtempSync(join(tmpdir(), 'stats-'));
+const csv = (name, text) => { const p = join(d, name); writeFileSync(p, text); return p; };
+const run = (p) => sh('python', ['stats.py', p]);
+const parse = (out) => out.trim().split(/\r?\n/).filter(Boolean).map((l) => { const m = /^(.+?): count=(\d+) mean=(\S+) median=(\S+) min=(\S+) max=(\S+)$/.exec(l.trim()); return m ? [m[1], +m[2], +m[3], +m[4], +m[5], +m[6]] : l; });
+test('sample file', () => { const r = run(join(project, 'sales.csv')); assert.equal(r.code, 0, r.err); assert.deepEqual(parse(r.out), [['units', 3, 10.67, 10, 7, 15], ['revenue', 4, 235.12, 215.25, 99.99, 410]]); });
+test('text columns are left out', () => { const r = run(csv('a.csv', 'name,score\nAna,3\nRui,x\n')); assert.equal(r.code, 0, r.err); assert.equal(r.out.trim(), ''); });
+test('negative and decimal numbers', () => { const r = run(csv('b.csv', 't\n-1.5\n2\n0.5\n')); assert.deepEqual(parse(r.out), [['t', 3, 0.33, 0.5, -1.5, 2]]); });
+test('even count median', () => { const r = run(csv('c.csv', 'x,y\n1,a\n2,b\n3,c\n10,d\n')); assert.deepEqual(parse(r.out), [['x', 4, 4, 2.5, 1, 10]]); });
+test('exact line format', () => { const r = run(csv('d.csv', 'n\n2\n4\n')); assert.equal(r.out.trim(), 'n: count=2 mean=3.0 median=3.0 min=2.0 max=4.0'); });
+test('missing file is an error', () => { const r = run(join(d, 'nope.csv')); assert.equal(r.code, 1); assert.match(r.out + r.err, /^Error:/m); });

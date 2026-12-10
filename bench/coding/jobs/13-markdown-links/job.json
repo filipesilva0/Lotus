@@ -1,0 +1,2 @@
+{ "title": "Add links and code to the notes renderer", "lang": "js", "kind": "feature", "size": "medium",
+  "prompt": "My notes app has a tiny Markdown renderer in md.js. It handles headings, bold and italics. Please add links: [text](https://example.com) should become <a href=\"https://example.com\">text</a>. Also add inline code: `x = 1` should become <code>x = 1</code>, and nothing inside the backticks should be turned bold or italic. Keep everything that works today working." }

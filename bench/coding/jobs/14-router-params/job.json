@@ -1,0 +1,2 @@
+{ "title": "Let the router read ids from web addresses", "lang": "js", "kind": "feature", "size": "medium",
+  "prompt": "My tiny web router in router.js only matches exact paths. Add route parameters: a route like /users/:id should match /users/42 and give the handler params = { id: '42' }. Several parameters should work too (/posts/:postId/comments/:commentId). A trailing slash should still match (/users/42/). Exact routes keep working, and the first route added wins when two match. Unknown paths still return the 404 result." }

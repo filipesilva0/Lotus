@@ -1,0 +1,2 @@
+{ "title": "Make the failing tests pass", "lang": "js", "kind": "bug fix", "size": "medium",
+  "prompt": "When I run npm test in this project some tests fail. Please find out why and fix the code (not the tests) so they all pass." }

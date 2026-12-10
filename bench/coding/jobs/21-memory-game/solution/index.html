@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Memory</title>
+<style>#cards{display:grid;grid-template-columns:repeat(4,70px);gap:6px}#cards button{height:70px;font-size:2rem}</style></head>
+<body>
+  <h1>Memory</h1>
+  <p>Moves: <span id="moves">0</span></p>
+  <div id="cards"></div>
+  <button id="new">New game</button>
+  <p id="won" hidden>You won!</p>
+  <script type="module">
+    import { createGame, isWon } from './memory.js';
+    const SYMBOLS = ['🍎', '🍌', '🍇', '🍒', '🥝', '🍋', '🍑', '🍍'];
+    let g;
+    const draw = () => {
+      const el = document.getElementById('cards'); el.innerHTML = '';
+      g.cards.forEach((c, i) => { const b = document.createElement('button'); b.textContent = c.faceUp || c.matched ? c.symbol : '?'; b.onclick = () => { g.flip(i); draw(); }; el.append(b); });
+      document.getElementById('moves').textContent = g.moves;
+      document.getElementById('won').hidden = !isWon(g);
+    };
+    const start = () => { g = createGame(SYMBOLS); draw(); };
+    document.getElementById('new').onclick = start;
+    start();
+  </script>
+</body></html>

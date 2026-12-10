@@ -1,0 +1,2 @@
+{ "title": "Fix Roman numerals", "lang": "py", "kind": "bug fix", "size": "small",
+  "prompt": "roman.py turns numbers into Roman numerals, but 4 comes out as IIII and 9 as VIIII, 40 as XXXX and so on. It should use the proper short forms (IV, IX, XL, XC, CD, CM). Numbers outside 1 to 3999 should raise ValueError. Please fix to_roman." }

@@ -1,0 +1,2 @@
+{ "title": "Put the tax rate in one place", "lang": "js", "kind": "multi-file", "size": "medium",
+  "prompt": "The tax rate 0.2 is typed into several files in this project. Make a config.js that exports TAX_RATE, use it everywhere the rate is needed, and change the rate to 0.23. After this, changing TAX_RATE in config.js alone must change every price. Don't change what the functions are called or what they return apart from the new rate." }

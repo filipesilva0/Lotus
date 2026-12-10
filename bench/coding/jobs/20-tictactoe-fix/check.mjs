@@ -1,0 +1,10 @@
+import { test, imp, html, assert } from '../../lib/kit.mjs';
+const M = () => imp('game.js');
+const B = (s) => s.split('').map((c) => (c === '.' ? null : c));
+test('diagonal win', async () => { const m = await M(); assert.equal(m.winner(B('X..OX.O.X')), 'X'); });
+test('other diagonal win', async () => { const m = await M(); assert.equal(m.winner(B('XXO.O.O..')), 'O'); });
+test('rows still win', async () => { const m = await M(); assert.equal(m.winner(B('OOOXX.X..')), 'O'); });
+test('full board no winner is a draw', async () => { const m = await M(); assert.equal(m.status({ board: B('XOXXOOOXX'), turn: 'O' }), 'draw'); });
+test('playing while not over', async () => { const m = await M(); assert.equal(m.status(m.newGame()), 'playing'); });
+test('moves after a win are ignored', async () => { const m = await M(); let g = m.newGame(); for (const c of [0, 1, 4, 2, 8]) g = m.play(g, c); assert.equal(m.status(g), 'X wins'); const after = m.play(g, 5); assert.equal(after.board[5], null); });
+test('page shows the draw message', () => /It['’]s a draw/i.test(html('index.html') + '') || 'no "It\'s a draw" text on the page');

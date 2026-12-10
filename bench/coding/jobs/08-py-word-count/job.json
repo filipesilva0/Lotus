@@ -1,0 +1,2 @@
+{ "title": "Count words properly", "lang": "py", "kind": "bug fix", "size": "small",
+  "prompt": "words.py is supposed to find the most common words in a text, but it counts \"The\" and \"the\" separately and keeps punctuation, so \"lotus,\" and \"lotus\" are different words. Make it ignore upper/lower case and punctuation (apostrophes inside words like don't should stay). Keep top_words returning (word, count) pairs, most common first, ties in alphabetical order." }

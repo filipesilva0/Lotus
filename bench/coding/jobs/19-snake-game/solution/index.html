@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Snake</title>
+<style>body{font-family:system-ui;display:grid;place-items:center;background:#111;color:#eee}canvas{background:#222}</style></head>
+<body>
+  <h1>Snake</h1>
+  <p>Score: <span id="score">0</span></p>
+  <canvas id="board" width="400" height="400"></canvas>
+  <p id="msg" hidden>Game over! <button id="restart">Play again</button></p>
+  <script type="module">
+    import { createGame } from './snake.js';
+    const W = 20, H = 20, C = 20;
+    const ctx = document.getElementById('board').getContext('2d');
+    let g = createGame(W, H);
+    const keys = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+    addEventListener('keydown', (e) => { if (keys[e.key]) { e.preventDefault(); g.turn(keys[e.key]); } });
+    document.getElementById('restart').onclick = () => { g = createGame(W, H); document.getElementById('msg').hidden = true; };
+    setInterval(() => {
+      g.step();
+      ctx.clearRect(0, 0, W * C, H * C);
+      ctx.fillStyle = '#e44'; if (g.food) ctx.fillRect(g.food.x * C, g.food.y * C, C, C);
+      ctx.fillStyle = '#4e4'; for (const s of g.snake) ctx.fillRect(s.x * C, s.y * C, C - 1, C - 1);
+      document.getElementById('score').textContent = g.score;
+      document.getElementById('msg').hidden = !g.over;
+    }, 120);
+  </script>
+</body>
+</html>
