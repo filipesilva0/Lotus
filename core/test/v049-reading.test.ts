@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codingPrompt, projectNotes, projectOutline, symbolsIn } from '../src/agent/coding';
-import { filesEdit, filesRead, filesSearch, globTest, newReadLog, numberLines, READ_LINES, READS_BEFORE_NUDGE, unnumber } from '../src/tools/files';
+import { filesEdit, filesRead, filesSearch, globTest, looseMatch, newReadLog, numberLines, READ_LINES, READS_BEFORE_NUDGE, unnumber } from '../src/tools/files';
 import type { ToolCtx } from '../src/agent/types';
 
 const dirs: string[] = [];
@@ -167,5 +167,27 @@ describe('the project map and notes', () => {
     const long = put(tmp('longnotes'), { 'AGENTS.md': 'y'.repeat(9000) });
     expect(projectNotes(long).length).toBeLessThan(4200);
     expect(projectNotes(long)).toContain('(cut: read AGENTS.md for the rest)');
+  });
+});
+
+describe('edits that differ only by spaces at line ends (0.49 bench)', () => {
+  test('blank lines are numbered with nothing after the bar', () => {
+    expect(numberLines('a\n\nb').text).toBe('1| a\n2|\n3| b');
+  });
+
+  test('a blank line copied as " " (or trailing spaces) still matches, once', async () => {
+    const d = put(tmp('loose'), { 'models.py': 'class User:\r\n    def __init__(self, name):\r\n        self.name = name\r\n\r\n    def greet(self):\r\n        return "hi"\r\n' });
+    const ctx = ctxFor([d], true);
+    const r = await filesEdit.run({ path: 'models.py', find: '        self.name = name\n \n    def greet(self):  ', replace: '        self.name = name\n        self.email = None\n\n    def greet(self):' }, ctx);
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(d, 'models.py'), 'utf8')).toBe('class User:\r\n    def __init__(self, name):\r\n        self.name = name\r\n        self.email = None\r\n\r\n    def greet(self):\r\n        return "hi"\r\n');
+    // Numbered and with a stray space: both repairs together.
+    const n = await filesEdit.run({ path: 'models.py', find: '5|\n6|     def greet(self):\n7|         return "hi"', replace: '5|\n6|     def greet(self):\n7|         return "hello"' }, ctx);
+    expect(n.ok).toBe(true);
+    expect(readFileSync(join(d, 'models.py'), 'utf8')).toContain('return "hello"');
+    // Twice in the file: never guess.
+    const two = put(tmp('loose2'), { 'a.js': 'x();\n\ny();\nx();\n\ny();\n' });
+    expect((await filesEdit.run({ path: 'a.js', find: 'x();\n \ny();', replace: 'z();' }, ctxFor([two], true))).summary).toBe('Passage not found');
+    expect(looseMatch('a\nb\n', 'zz\nb')).toBeNull();
   });
 });

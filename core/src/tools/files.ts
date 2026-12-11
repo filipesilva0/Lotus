@@ -160,7 +160,9 @@ export function numberLines(text: string, start = 1, end = Infinity): { text: st
   const out: string[] = [];
   let chars = 0, cut = false;
   for (let n = from; n <= to; n++) {
-    const line = `${String(n).padStart(width)}| ${lines[n - 1] ?? ''}`;
+    const body = lines[n - 1] ?? '';
+    // 0.49: an empty line is "12|" with nothing after it (models copied "12| " back as a line holding a space).
+    const line = `${String(n).padStart(width)}|${body ? ` ${body}` : ''}`;
     if (chars + line.length > MAX_READ && out.length) { to = n - 1; cut = true; break; }
     out.push(line);
     chars += line.length + 1;
@@ -174,6 +176,35 @@ export function unnumber(text: string): string | null {
   const filled = lines.filter((l) => l.trim());
   if (!filled.length || !filled.every((l) => /^\s*\d+\| ?/.test(l))) return null;
   return lines.map((l) => l.replace(/^\s*\d+\| ?/, '')).join('\n');
+}
+
+/**
+ * 0.49: where a passage of two or more lines is in a text when spaces at the ends of lines are ignored
+ * (a blank line copied as " " still matches an empty one). The first line may start part-way into a
+ * line (its indentation left out). Only when it is there exactly once. Returns the range to replace.
+ */
+export function looseMatch(text: string, passage: string): { start: number; end: number } | null {
+  const want = passage.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd());
+  while (want.length && !want[0]) want.shift();
+  while (want.length && !want[want.length - 1]) want.pop();
+  if (want.length < 2) return null;
+  const lines = text.split('\n');
+  const starts: number[] = [];
+  let pos = 0;
+  for (const l of lines) { starts.push(pos); pos += l.length + 1; }
+  const clean = lines.map((l) => l.replace(/\r$/, '').trimEnd());
+  let hit = -1;
+  for (let i = 0; i + want.length <= clean.length; i++) {
+    if (!clean[i].endsWith(want[0])) continue;
+    let ok = true;
+    for (let j = 1; j < want.length && ok; j++) ok = clean[i + j] === want[j];
+    if (!ok) continue;
+    if (hit >= 0) return null;
+    hit = i;
+  }
+  if (hit < 0) return null;
+  const last = hit + want.length - 1;
+  return { start: starts[hit] + clean[hit].length - want[0].length, end: starts[last] + clean[last].length };
 }
 
 export const filesRead: Tool = {
@@ -398,6 +429,18 @@ export const filesEdit: Tool = {
     const crlf = !before.includes(find) && before.includes('\r\n') && before.includes(find.replace(/\r?\n/g, '\r\n'));
     const f = crlf ? find.replace(/\r?\n/g, '\r\n') : find, rp = crlf ? repl.replace(/\r?\n/g, '\r\n') : repl;
     const count = before.split(f).length - 1;
+    // 0.49: a passage that differs only by spaces at line ends (seen in the 0.49 bench: a blank line copied
+    // from files.read as " ") still means those lines, when they appear exactly once.
+    if (!count) {
+      const loose = looseMatch(before, f);
+      if (loose) {
+        const eol = before.includes('\r\n') ? '\r\n' : '\n';
+        const out = before.slice(0, loose.start) + rp.replace(/\r?\n/g, eol) + before.slice(loose.end);
+        writeFileSync(r.path, out);
+        changedFile(ctx);
+        return { ok: true, text: `Changed 1 place in ${r.path} (${fmtSize(statSync(r.path).size)}).`, summary: `Edited ${basename(r.path)}`, data: { path: r.path } };
+      }
+    }
     if (!count) return { ok: false, text: `That passage isn't in ${basename(r.path)}. Read the file again with files.read and copy the passage exactly.`, summary: 'Passage not found' };
     if (count > 1 && a.all !== true) return { ok: false, text: `That passage appears ${count} times in ${basename(r.path)}. Include more of the surrounding text so it is unique, or set all to true.`, summary: `Passage appears ${count} times` };
     const after = a.all === true ? before.split(f).join(rp) : before.replace(f, () => rp);
