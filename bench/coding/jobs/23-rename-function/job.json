@@ -1,0 +1,2 @@
+{ "title": "Rename getUsr to getUser everywhere", "lang": "js", "kind": "multi-file", "size": "medium",
+  "prompt": "In this project the function getUsr has a bad name. Rename it to getUser everywhere (where it's defined and every place that uses it), and rename the file src/usr.js to src/user.js, updating the imports. Nothing should be called getUsr afterwards and everything must still work." }

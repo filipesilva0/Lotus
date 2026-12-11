@@ -1,0 +1,2 @@
+{ "title": "Read CSV files with commas in quotes", "lang": "js", "kind": "bug fix", "size": "medium",
+  "prompt": "My contacts importer breaks when a CSV field has a comma inside quotes, like \"Smith, John\". It also should turn two double quotes inside a quoted field (\"\") into one quote. Please fix parseCsv in csv.js so these rows read correctly." }

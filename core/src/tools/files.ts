@@ -2,7 +2,7 @@
 // (Settings → Tools, the chat's attached folder, and the Lotus Studio folder). Paths are resolved
 // through symlinks before the check, so a link can't lead outside.
 
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Tool, ToolCtx } from '../agent/types';
@@ -196,9 +196,14 @@ export const filesSearch: Tool = {
   },
 };
 
+/** files.write's mode: what the model asked for, else "create" (Chat: never replace a file by surprise)
+ *  or "overwrite" in coding mode, where rewriting a file you just read is the normal way to change it. */
+export const writeMode = (a: Record<string, unknown>, ctx: Pick<ToolCtx, 'coding'>): 'create' | 'overwrite' | 'append' =>
+  a.mode === 'create' || a.mode === 'overwrite' || a.mode === 'append' ? a.mode : ctx.coding ? 'overwrite' : 'create';
+
 export const filesWrite: Tool = {
   name: 'files.write', label: 'Saving a file', risk: 'risky',
-  description: 'Create or change a text file in a folder the user allowed. mode "create" (default) refuses to replace an existing file; "overwrite" replaces it; "append" adds to the end.',
+  description: 'Create or change a text file in a folder the user allowed. mode "create" (default) refuses to replace an existing file; "overwrite" replaces it; "append" adds to the end. In coding mode the default is "overwrite": the whole file is replaced with content.',
   parameters: { type: 'object', properties: {
     path: { type: 'string', description: 'File path (absolute, or relative to the first allowed folder), including the extension, e.g. notes/ideas.md.' },
     content: { type: 'string', description: 'The full text to write.' },
@@ -208,7 +213,7 @@ export const filesWrite: Tool = {
   touches(a, ctx) { const r = resolveInFolders(ctx.folders, a.path, true); return 'error' in r ? [] : [r.path]; },
   destructive(a, ctx) {
     // STATE #9: blanking a file with spaces is deleting its contents, whatever the approval setting.
-    if (a.mode !== 'overwrite' || String(a.content ?? '').trim()) return null;
+    if (writeMode(a, ctx) !== 'overwrite' || String(a.content ?? '').trim()) return null;
     const r = resolveInFolders(ctx.folders, a.path, true);
     if ('error' in r || !existsSync(r.path) || statSync(r.path).isDirectory()) return null;
     return statSync(r.path).size > 0 ? `This empties ${basename(r.path)} (its contents would be lost)` : null;
@@ -218,7 +223,7 @@ export const filesWrite: Tool = {
     if ('error' in r) return { ok: false, text: r.error, summary: r.error };
     const content = String(a.content ?? '');
     if (content.length > MAX_WRITE) return { ok: false, text: 'That is more than 2 MB of text; write it in parts with mode "append".', summary: 'Too large' };
-    const mode = (a.mode as string) || 'create';
+    const mode = writeMode(a, ctx);
     const exists = existsSync(r.path);
     if (exists && statSync(r.path).isDirectory()) return { ok: false, text: `${r.path} is a folder. Give a file name.`, summary: 'That is a folder' };
     if (exists && mode === 'create') return { ok: false, text: `${r.path} already exists. Use mode "overwrite" to replace it or "append" to add to it, or pick another name.`, summary: 'File already exists' };
@@ -276,4 +281,66 @@ export const filesEdit: Tool = {
   },
 };
 
-export const FILE_TOOLS = [filesList, filesRead, filesSearch, filesWrite, filesEdit];
+/** A path inside the allowed folders that is not one of the folders themselves (never delete or move a whole allowed folder). */
+function ownPath(folders: string[], raw: unknown): { path: string } | { error: string } {
+  const r = resolveInFolders(folders, raw);
+  if ('error' in r) return r;
+  if (folders.some((f) => same(real(f), r.path))) return { error: `${r.path} is one of the folders Lotus may use; it can't be deleted or moved as a whole.` };
+  return { path: r.path };
+}
+
+/** 0.48 (coding mode): delete a file or an empty folder. Lotus keeps a copy first (checkpoints), so Go back brings it back. */
+export const filesDelete: Tool = {
+  name: 'files.delete', label: 'Deleting a file', risk: 'risky',
+  description: 'Delete a file (or an empty folder) in a folder the user allowed, for example an old file after you moved its code elsewhere.',
+  parameters: { type: 'object', properties: {
+    path: { type: 'string', description: 'File path (absolute, or relative to the first allowed folder).' },
+  }, required: ['path'] },
+  describe: (a) => `Delete ${String(a.path)}`,
+  touches(a, ctx) {
+    const r = ownPath(ctx.folders, a.path);
+    if ('error' in r || !existsSync(r.path)) return [];
+    try { return statSync(r.path).isDirectory() ? [] : [r.path]; } catch { return []; }
+  },
+  async run(a, ctx) {
+    const r = ownPath(ctx.folders, a.path);
+    if ('error' in r) return { ok: false, text: r.error, summary: r.error };
+    let st; try { st = statSync(r.path); } catch { return { ok: false, text: `${r.path} does not exist, so there is nothing to delete.`, summary: 'No such file' }; }
+    if (st.isDirectory()) {
+      if (readdirSync(r.path).length) return { ok: false, text: `${r.path} is a folder with files in it. Delete or move the files in it first.`, summary: 'Folder not empty' };
+      rmdirSync(r.path);
+    } else rmSync(r.path, { force: true });
+    return { ok: true, text: `Deleted ${r.path}.`, summary: `Deleted ${basename(r.path)}`, data: { path: r.path } };
+  },
+};
+
+/** 0.48 (coding mode): rename or move a file, inside the allowed folders. Never replaces a file already there. */
+export const filesMove: Tool = {
+  name: 'files.move', label: 'Renaming a file', risk: 'risky',
+  description: 'Rename or move a file in a folder the user allowed (new folders are made as needed). It refuses to replace a file that is already at the new path.',
+  parameters: { type: 'object', properties: {
+    from: { type: 'string', description: 'The file now (absolute, or relative to the first allowed folder).' },
+    to: { type: 'string', description: 'The new path, including the file name.' },
+  }, required: ['from', 'to'] },
+  describe: (a) => `Rename ${String(a.from)} to ${String(a.to)}`,
+  touches(a, ctx) {
+    const f = ownPath(ctx.folders, a.from), t = resolveInFolders(ctx.folders, a.to, true);
+    return [...('path' in f && existsSync(f.path) && !statSync(f.path).isDirectory() ? [f.path] : []), ...('path' in t ? [t.path] : [])];
+  },
+  async run(a, ctx) {
+    const f = ownPath(ctx.folders, a.from);
+    if ('error' in f) return { ok: false, text: f.error, summary: f.error };
+    if (!existsSync(f.path)) return { ok: false, text: `${f.path} does not exist. Use files.list to find the right name.`, summary: 'No such file' };
+    if (statSync(f.path).isDirectory()) return { ok: false, text: `${f.path} is a folder. Move the files in it one by one.`, summary: 'That is a folder' };
+    const t = resolveInFolders(ctx.folders, a.to, true);
+    if ('error' in t) return { ok: false, text: t.error, summary: t.error };
+    if (same(f.path, t.path)) return { ok: true, text: `${f.path} already has that name.`, summary: 'Nothing to rename' };
+    // A change of case only ("app.js" → "App.js") is the same file on Windows and macOS: allowed.
+    if (existsSync(t.path) && f.path.toLowerCase() !== t.path.toLowerCase()) return { ok: false, text: `${t.path} already exists. Delete it first with files.delete, or pick another name.`, summary: 'Already exists' };
+    mkdirSync(dirname(t.path), { recursive: true });
+    renameSync(f.path, t.path);
+    return { ok: true, text: `Moved ${f.path} to ${t.path}. Update any code that imports or links the old path.`, summary: `Renamed ${basename(f.path)} to ${basename(t.path)}`, data: { path: t.path, from: f.path } };
+  },
+};
+
+export const FILE_TOOLS = [filesList, filesRead, filesSearch, filesWrite, filesEdit, filesDelete, filesMove];

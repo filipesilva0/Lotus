@@ -1,0 +1,2 @@
+{ "title": "Make the Python tests pass", "lang": "py", "kind": "bug fix", "size": "medium",
+  "prompt": "Running python -m unittest in this folder shows failures. Please fix the code in money.py (don't change the tests) so all tests pass." }

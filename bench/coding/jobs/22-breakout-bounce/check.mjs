@@ -1,0 +1,11 @@
+import { test, imp, assert } from '../../lib/kit.mjs';
+const W = { width: 480, height: 320 };
+const P = () => ({ x: 200, y: 300, w: 80, h: 10 });
+const U = async () => (await imp('physics.js')).update;
+test('left wall bounce keeps ball inside', async () => { const u = await U(); const b = { x: 8, y: 100, dx: -5, dy: 0, r: 6 }; u(b, P(), W); assert.ok(b.x - b.r >= 0, `ball at x=${b.x}`); assert.ok(b.dx > 0); });
+test('top wall bounce keeps ball inside', async () => { const u = await U(); const b = { x: 100, y: 7, dx: 0, dy: -5, r: 6 }; u(b, P(), W); assert.ok(b.y - b.r >= 0, `ball at y=${b.y}`); assert.ok(b.dy > 0); });
+test('right wall still bounces', async () => { const u = await U(); const b = { x: 472, y: 100, dx: 5, dy: 0, r: 6 }; u(b, P(), W); assert.ok(b.x + b.r <= 480); assert.ok(b.dx < 0); });
+test('bounces on the paddle', async () => { const u = await U(); const b = { x: 240, y: 292, dx: 0, dy: 4, r: 6 }; assert.equal(u(b, P(), W), 'ok'); assert.ok(b.dy < 0); assert.ok(b.y + b.r <= 300); });
+test('misses the paddle when not under it', async () => { const u = await U(); const b = { x: 50, y: 292, dx: 0, dy: 4, r: 6 }; u(b, P(), W); assert.ok(b.dy > 0, 'bounced off thin air'); });
+test('falls past the bottom: lost', async () => { const u = await U(); const b = { x: 50, y: 292, dx: 0, dy: 4, r: 6 }; let r = 'ok'; for (let i = 0; i < 20 && r === 'ok'; i++) r = u(b, P(), W); assert.equal(r, 'lost'); });
+test('stays inside over a long flight', async () => { const u = await U(); const b = { x: 100, y: 100, dx: 7, dy: -9, r: 6 }; const p = { x: 0, y: 300, w: 480, h: 10 }; for (let i = 0; i < 500; i++) { assert.equal(u(b, p, W), 'ok'); assert.ok(b.x - b.r >= 0 && b.x + b.r <= 480 && b.y - b.r >= 0, `escaped at step ${i}: ${b.x},${b.y}`); } });

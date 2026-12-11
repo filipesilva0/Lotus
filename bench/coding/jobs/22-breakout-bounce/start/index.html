@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Breakout</title></head>
+<body style="background:#111">
+  <canvas id="game" width="480" height="320"></canvas>
+  <script type="module">
+    import { update } from './physics.js';
+    const c = document.getElementById('game'), ctx = c.getContext('2d');
+    const world = { width: c.width, height: c.height };
+    let ball = { x: 240, y: 200, dx: 3, dy: -3, r: 6 };
+    const paddle = { x: 200, y: 300, w: 80, h: 10 };
+    addEventListener('mousemove', (e) => { paddle.x = Math.min(world.width - paddle.w, Math.max(0, e.offsetX - paddle.w / 2)); });
+    (function loop() {
+      if (update(ball, paddle, world) === 'lost') ball = { x: 240, y: 200, dx: 3, dy: -3, r: 6 };
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, 7); ctx.fill();
+      ctx.fillRect(paddle.x, paddle.y, paddle.w, paddle.h);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body></html>

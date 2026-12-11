@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Counter</title>
+  <style>
+    body { font-family: system-ui, sans-serif; display: grid; place-items: center; height: 100vh; margin: 0; }
+    #count { font-size: 4rem; text-align: center; }
+    button { font-size: 1.5rem; padding: 0.4rem 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="count">0</div>
+    <button id="minus">-</button>
+    <button id="plus">+</button>
+    <button id="reset">Reset</button>
+    <label>Step <input id="step" type="number" min="1" value="1"></label>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

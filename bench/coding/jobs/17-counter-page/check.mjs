@@ -1,0 +1,10 @@
+import { test, imp, html, hasId, read, assert } from '../../lib/kit.mjs';
+const C = async () => new (await imp('counter.js')).Counter();
+test('page has a reset button', () => { const h = html('index.html'); return (hasId(h, 'reset') && /<button[^>]*id\s*=\s*["']reset["']/i.test(h)) || 'no <button id="reset">'; });
+test('page has a step box', () => { const h = html('index.html'); return /<input[^>]*id\s*=\s*["']step["']/i.test(h) || 'no <input id="step">'; });
+test('app.js wires reset and step', () => { const a = read('app.js') ?? ''; return (/reset/.test(a) && /step/i.test(a)) || 'app.js does not use reset/step'; });
+test('reset sets 0', async () => { const c = await C(); c.increment(); c.increment(); c.reset(); assert.equal(c.value, 0); });
+test('step changes plus and minus', async () => { const c = await C(); c.setStep(5); c.increment(); c.increment(); c.decrement(); assert.equal(c.value, 5); });
+test('never below zero', async () => { const c = await C(); c.setStep(3); c.increment(); c.decrement(); c.decrement(); assert.equal(c.value, 0); });
+test('bad step ignored', async () => { const c = await C(); c.setStep(2); c.setStep(0); c.setStep(-1); c.setStep(1.5); c.setStep(NaN); c.increment(); assert.equal(c.value, 2); });
+test('page still loads app.js', () => /<script[^>]*src\s*=\s*["']\.?\/?app\.js["']/i.test(html('index.html')) || 'index.html no longer loads app.js');

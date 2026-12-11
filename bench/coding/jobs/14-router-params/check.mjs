@@ -1,0 +1,11 @@
+import { test, imp, assert } from '../../lib/kit.mjs';
+const R = async () => new (await imp('router.js')).Router();
+const echo = ({ params }) => params;
+test('one parameter', async () => assert.deepEqual((await R()).add('GET', '/users/:id', echo).handle('GET', '/users/42'), { id: '42' }));
+test('two parameters', async () => assert.deepEqual((await R()).add('GET', '/posts/:postId/comments/:commentId', echo).handle('GET', '/posts/7/comments/9'), { postId: '7', commentId: '9' }));
+test('trailing slash', async () => assert.deepEqual((await R()).add('GET', '/users/:id', echo).handle('GET', '/users/42/'), { id: '42' }));
+test('query string ignored', async () => assert.deepEqual((await R()).add('GET', '/users/:id', echo).handle('GET', '/users/5?tab=info'), { id: '5' }));
+test('wrong length is 404', async () => assert.equal((await R()).add('GET', '/users/:id', echo).handle('GET', '/users/1/extra').status, 404));
+test('exact route and first wins', async () => { const r = (await R()).add('GET', '/users/me', () => 'me').add('GET', '/users/:id', () => 'id'); assert.equal(r.handle('GET', '/users/me'), 'me'); assert.equal(r.handle('GET', '/users/3'), 'id'); });
+test('method must match', async () => assert.equal((await R()).add('POST', '/users/:id', echo).handle('GET', '/users/1').status, 404));
+test('the app works', async () => assert.deepEqual((await imp('app.js')).app.handle('GET', '/users/12'), { status: 200, body: 'User 12' }));

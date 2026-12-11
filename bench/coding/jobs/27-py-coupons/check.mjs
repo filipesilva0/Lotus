@@ -1,0 +1,11 @@
+import { test, py, assert } from '../../lib/kit.mjs';
+const H = 'import json\nfrom shop.cart import Cart\nfrom shop.pricing import totals\nc = Cart()\nc.add("mug", 10, 2)\n';
+const T = (code) => JSON.parse(py(H + code + '\nt = totals(c)\nprint(json.dumps([t["subtotal"], t["discount"], t["shipping"], t["total"]]))'));
+const near = (got, want) => assert.ok(got.length === want.length && got.every((g, i) => Math.abs(g - want[i]) < 0.005), `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+test('find_coupon ignores case and spaces', () => assert.equal(py('from shop.coupons import find_coupon\nprint(find_coupon("  save10 ") is not None, find_coupon("nope"))').trim(), 'True None'));
+test('no code: same as before', () => near(T(''), [20, 0, 4.99, 24.99]));
+test('SAVE10 takes 10% off', () => near(T('c.apply_coupon("SAVE10")'), [20, 2, 4.99, 22.99]));
+test('FREESHIP removes shipping', () => near(T('c.apply_coupon("freeship")'), [20, 0, 0, 20]));
+test('new code replaces the old', () => near(T('c.apply_coupon("SAVE10")\nc.apply_coupon("FREESHIP")'), [20, 0, 0, 20]));
+test('unknown code raises ValueError', () => assert.equal(py(H + 'try:\n  c.apply_coupon("BOGUS"); print("no error")\nexcept ValueError: print("ValueError")').trim(), 'ValueError'));
+test('free shipping from 50 still works', () => near(JSON.parse(py(H + 'c.add("lamp", 35.5)\nc.apply_coupon("SAVE10")\nt = totals(c)\nprint(json.dumps([t["subtotal"], t["discount"], t["shipping"], t["total"]]))')), [55.5, 5.55, 0, 49.95]));

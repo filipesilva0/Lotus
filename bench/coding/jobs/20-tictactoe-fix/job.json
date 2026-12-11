@@ -1,0 +1,2 @@
+{ "title": "Fix the noughts and crosses winner", "lang": "html", "kind": "web game", "size": "medium",
+  "prompt": "My noughts and crosses (tic-tac-toe) web game doesn't notice when someone wins on a diagonal, and when the board fills up with no winner it just sits there. Fix winner() in game.js so diagonals count, and make status() return 'draw' for a full board with no winner. Also, after the game is over, play() should ignore any more moves. The page should show \"It's a draw\" for a draw." }

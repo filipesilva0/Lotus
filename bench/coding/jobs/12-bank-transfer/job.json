@@ -1,0 +1,2 @@
+{ "title": "Add money transfers to the bank app", "lang": "js", "kind": "feature", "size": "medium",
+  "prompt": "Add a transfer(fromId, toId, amount) method to the Bank class in bank.js. It moves money from one account to the other. It must throw an Error if either account doesn't exist, if the amount isn't more than zero, or if there isn't enough money, and in those cases no balance may change. Each successful transfer should also be recorded in bank.history as { type: 'transfer', from, to, amount }." }

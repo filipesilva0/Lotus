@@ -20,7 +20,9 @@ export type AgentEvent =
   | { kind: 'error'; message: string }
   | { kind: 'ask'; askId: string; question: string; options: string[] }
   | { kind: 'answered'; askId: string; timedOut?: boolean }
-  | { kind: 'helper'; helper: HelperInfo };
+  | { kind: 'helper'; helper: HelperInfo }
+  /** 0.48: this Work run is in coding mode, in this project folder. */
+  | { kind: 'coding'; folder: string };
 
 /** A helper agent of a Work run (0.11.0; core/src/agent/types.ts HelperInfo). */
 export interface HelperInfo {

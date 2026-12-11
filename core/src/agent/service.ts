@@ -41,6 +41,7 @@ import { artifactPng } from '../tools/svgpng';
 import { CODE_TOOLS } from '../tools/code';
 import { GIT_TOOLS } from '../tools/git';
 import { DOC_TOOLS } from '../tools/docs';
+import { CODING_MAX_TURNS, CODING_ONLY, CODING_TOOLS, codingFolder, codingPrompt } from './coding';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -62,6 +63,9 @@ const WORK_ONLY = new Set(['plan.set', 'plan.check', 'artifact.write', 'artifact
 export function openCommand(path: string, platform: string = process.platform): string[] {
   return platform === 'win32' ? ['explorer.exe', path] : platform === 'darwin' ? ['open', path] : ['xdg-open', path];
 }
+
+/** What the user said in a conversation (the newest prompt and their messages), for choosing tools. */
+const saidIn = (a: { prompt?: string; messages?: StartArgs['messages'] }) => [a.prompt ?? '', ...(a.messages ?? []).filter((m) => m.role === 'user').map((m) => withoutNotes(m.content))].join('\n');
 
 /** A work id from the UI, as a safe folder name. */
 export const workFolderName = (id: string) => String(id ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
@@ -176,6 +180,8 @@ export interface StartArgs {
   ref?: string;
   /** 0.36: only read the conversation into the engine's memory (Chat, while the user types): no reply, no run history. */
   warm?: boolean;
+  /** 0.48: Work's coding mode: true always (with a folder), false never; absent = Lotus decides (coding.ts). */
+  coding?: boolean;
 }
 
 /** Where a run came from when the caller didn't say. */
@@ -218,18 +224,26 @@ export class AgentService {
     return [...new Set(all)];
   }
 
-  toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId' | 'folders'> & { prompt?: string; messages?: StartArgs['messages'] }): Tool[] {
+  /** 0.48: the project folder this run codes in (Work's coding mode), or null. */
+  codingFolderFor(a: Pick<StartArgs, 'workId' | 'folders' | 'coding' | 'prompt' | 'messages'>): string | null {
+    return codingFolder({ workId: a.workId, folders: a.folders, allowed: this.folders(a.folders), studio: this.o.studio, force: a.coding, said: saidIn(a) });
+  }
+
+  toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId' | 'folders'> & { prompt?: string; messages?: StartArgs['messages']; coding?: boolean }): Tool[] {
     const s = readAgentSettings(this.o.db);
     // 0.36: tools picked by what the user said look at the whole conversation, not only the newest message:
     // once a chat talks about faces or git the tools stay, so the tool list (read before the conversation)
     // stays the same from one message to the next and the engine keeps it read.
-    const said = [a.prompt ?? '', ...(a.messages ?? []).filter((m) => m.role === 'user').map((m) => withoutNotes(m.content))].join('\n');
+    const said = saidIn(a);
     // 0.27: privacy mode leaves out tool servers you added (they may go online on their own).
     const mcp = s.privacy ? [] : this.mcp?.tools() ?? [];
     for (const t of mcp) this.registry.add(t);
     const planInChat = s.planFirst === 'always';
     return [...ALL_TOOLS, ...mcp].filter((t) => {
       if (a.only && !a.only.includes(t.name)) return false;
+      // 0.48: a coding run gets the coding tools only (its own MCP servers too); the rest never gets delete/rename.
+      if (a.coding && !CODING_TOOLS.has(t.name) && !mcp.includes(t)) return false;
+      if (CODING_ONLY.has(t.name) && !a.coding) return false;
       if (s.privacy && ONLINE_TOOL(t.name)) return false;
       if (planInChat && (t.name === 'plan.set' || t.name === 'plan.check') && !a.workId) return true;
       if (t.name.startsWith('memory.') && !a.memoryOn) return false;
@@ -305,15 +319,19 @@ export class AgentService {
     try { const m = JSON.parse(kvGet(this.o.db, 'lotus.engineUrls.v1') || '{}'); if (m.ollama) ollama = String(m.ollama).replace(/\/+$/, ''); } catch { /* default */ }
     let serverAuth: string | null = null;
     try { const keys = JSON.parse(kvGet(this.o.db, 'lotus.engineAuth.v1') || '{}'); auth = authHeader(keys.ollama); serverAuth = authHeader(keys.llamacpp); } catch { /* none */ }
-    const folders = this.folders(a.folders);
-    const tools = this.toolsFor(a);
+    const project = a.warm ? null : this.codingFolderFor(a);
+    // 0.48: in coding mode the project comes first, so relative paths start there.
+    const folders = this.folders(project ? [project, ...(a.folders ?? [])] : a.folders);
+    const tools = this.toolsFor({ ...a, coding: !!project });
     const messages = a.messages.map((m) => ({ ...m }));
     const workDir = a.workId ? this.workDir(a.workId) ?? undefined : undefined;
     if (workDir) {
       mkdirSync(workDir, { recursive: true });
-      if (messages[0]?.role === 'system') messages[0] = { ...messages[0], content: `${messages[0].content}${WORK_PROMPT}` };
-      else messages.unshift({ role: 'system', content: WORK_PROMPT.trim() });
+      const extra = project ? codingPrompt(project) : WORK_PROMPT;
+      if (messages[0]?.role === 'system') messages[0] = { ...messages[0], content: `${messages[0].content}${extra}` };
+      else messages.unshift({ role: 'system', content: extra.trim() });
     }
+    if (project) emit({ kind: 'coding', folder: project });
     if (tools.some((t) => t.name.startsWith('computer.')) && messages[0]?.role === 'system') {
       messages[0] = { ...messages[0], content: `${messages[0].content}\n\nYou can see and use the user's computer (computer.*). Always take a screenshot before clicking and after each action to check it worked. Prefer browser.* tools for websites.` };
     }
@@ -341,7 +359,7 @@ export class AgentService {
       this.asks.set(key, finish);
       emit({ kind: 'ask', askId, question, options });
     });
-    if (tools.some((t) => t.name.startsWith('files.')) && messages[0]?.role === 'system') {
+    if (!project && tools.some((t) => t.name.startsWith('files.')) && messages[0]?.role === 'system') {
       // The user's attached folder (Chat's or Work's Choose Folder) comes first: open files there with the
       // tools as needed instead of expecting them in the conversation (0.9.1).
       const attached = (a.folders ?? []).map((f) => resolve(String(f))).find((f) => folders.includes(f));
@@ -372,7 +390,7 @@ export class AgentService {
           llm.ready = async () => { llm.url = await b.ensureChat(a.model, want); return llm.url; };
         }
         const out = await runAgent({
-          runId, model: a.model, messages, tools, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: workDir ? 24 : undefined, think: a.think ?? false,
+          runId, model: a.model, messages, tools, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: project ? CODING_MAX_TURNS : workDir ? 24 : undefined, think: a.think ?? false, coding: !!project,
           planFirst: planFirstFor(s.planFirst, { work: !!workDir, unattended: a.unattended }), trusted,
           warm: a.warm,
           // 0.21: whether the built-in model can see pictures (it has a vision projector).
@@ -381,7 +399,7 @@ export class AgentService {
         }, {
           llm,
           registry: this.registry,
-          ctx: { db: this.o.db, studio: this.o.studio, builtins: this.o.builtins, proUnlocked: this.o.proUnlocked, board: this.board, folders, kvSet: this.kvSet, kvGet: (k) => kvGet(this.o.db, k), fetch: fetchFn, memoryOn: !!a.memoryOn, chatId: a.chatId && a.chatId !== 'island' ? a.chatId : undefined, workDir, ask,
+          ctx: { db: this.o.db, studio: this.o.studio, builtins: this.o.builtins, proUnlocked: this.o.proUnlocked, board: this.board, folders, coding: !!project, kvSet: this.kvSet, kvGet: (k) => kvGet(this.o.db, k), fetch: fetchFn, memoryOn: !!a.memoryOn, chatId: a.chatId && a.chatId !== 'island' ? a.chatId : undefined, workDir, ask,
             delegate: workDir ? (goal, context, name) => this.helper(runId, ++helperSeq, { ...helperBase, goal, context, name }) : undefined,
             deploy: workDir ? (jobs, context) => {
               // Several helpers at once. Lotus's own engine serves one request at a time (and may reload the
@@ -402,7 +420,7 @@ export class AgentService {
         });
         if (a.warm) return;
         // 0.21: in Work, long code in the answer is saved as files (cards under the answer), not shown inline.
-        if (workDir && out.content && !ctrl.signal.aborted) {
+        if (workDir && !project && out.content && !ctrl.signal.aborted) {
           try {
             const moved = await moveCodeToFiles(out.content, workDir);
             moved.saved.forEach((f, k) => {

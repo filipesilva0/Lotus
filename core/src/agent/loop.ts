@@ -43,6 +43,8 @@ export interface AgentRequest {
   canThink?: boolean;
   /** 0.36: only read the conversation into the engine's memory (no reply): Chat does this while the user types. */
   warm?: boolean;
+  /** 0.48: Work's coding mode: long turns (whole files fit in one call) and a check that the project really changed. */
+  coding?: boolean;
 }
 
 export interface AgentDeps {
@@ -109,6 +111,14 @@ export const APPROVAL_WAIT_MS = { value: 15 * 60_000 };
 /** A turn stops after this many tokens (thinking included) unless the user set a limit, so a model that
  *  rambles or loops can't hold the chat forever. */
 const TURN_TOKENS = 4096;
+/** 0.48: a coding turn may write a whole source file in one call (4096 cut big files off mid-way, and the
+ *  file was saved broken). The engine still stops at the end of its context window. */
+export const CODING_TURN_TOKENS = 16384;
+/** 0.48: tools that change the project, for coding mode's "nothing changed yet" check. */
+export const CHANGE_TOOLS = new Set(['files.write', 'files.edit', 'files.delete', 'files.move']);
+/** 0.48: told once when a coding run is about to finish without having changed a single file (the
+ *  0.46 coding bench's most common failure: the model explained the fix and stopped). */
+export const NO_CHANGE_NOTE = "(Lotus check) You are about to finish, but no file in the project has changed yet. If the user asked for a fix, a change or something new, do it now: read the file, then change it with files.edit (or files.write for a whole file). Only if the request needed no change at all (a question), answer again in plain words.";
 const short = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOutcome> {
@@ -148,7 +158,7 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   const thinking = plan.analyse > 0 || plan.reviews > 0;
   const reasoning = plan.native || (thinking && (caps.includes('thinking') || d.llm.backend === 'llamacpp')) ? true : think;
   /** Tokens one turn may use: the user's limit, or room for the model's own thinking and the answer. */
-  const turnTokens = d.llm.numPredict ?? plan.turnTokens ?? TURN_TOKENS;
+  const turnTokens = d.llm.numPredict ?? Math.max(plan.turnTokens ?? TURN_TOKENS, req.coding ? CODING_TURN_TOKENS : 0);
   /** Lotus's note for the newest user message (the system prompt stays as it is, so the engine keeps it read). */
   const noteOnLastUser = (note: string) => {
     for (let k = messages.length - 1; k >= 0; k--) {
@@ -200,6 +210,7 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   let failedSearches = 0;
   let searchDown = '';
   let sourcesNudged = false;
+  let changeNudged = false;
   /** Web addresses that really came back from a tool (or that the user gave), for "no invented references". */
   const seen = new SeenSources();
   seen.add(urlsIn(req.messages.map((m) => m.content).join('\n')));
@@ -299,6 +310,14 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
         shown = keep;
         messages.push({ role: 'assistant', content: result.content });
         messages.push({ role: 'user', content: '(Lotus check) Your reply mentions references, sources or citations, but no web search or page in this work returned any sources. Answer again without claiming references, and say plainly that it was written without sources.' });
+        continue;
+      }
+      if (req.coding && !changeNudged && turn < maxTurns - 1 && !steps.some((s) => s.status === 'done' && CHANGE_TOOLS.has(s.tool))) {
+        changeNudged = true;
+        d.emit({ kind: 'reset', keep: keep.length });
+        shown = keep;
+        messages.push({ role: 'assistant', content: result.content });
+        messages.push({ role: 'user', content: NO_CHANGE_NOTE });
         continue;
       }
       if (missing.length && !nudged && turn < maxTurns - 1 && req.tools.length) {

@@ -263,8 +263,9 @@ export async function chatTurn(o: ChatOpts, messages: WireMsg[], tools: WireTool
       if (res.status === 401 || res.status === 403) throw new Error(`The server at ${o.url} wants an access key, or the one saved is wrong. Enter it under the server's address in Settings → Engines.`);
       const need = /exceed_context_size|exceeds the available context/i.test(text) ? Number(/"n_prompt_tokens"\s*:\s*(\d+)/.exec(text)?.[1]) || 0 : 0;
       if (need && o.growCtx) {
-        // Room for the prompt plus a reply, rounded up to a whole 4K.
-        const ctx = Math.ceil((need + Math.max(2048, o.numPredict ?? 0)) / 4096) * 4096;
+        // Room for the prompt plus a reply, rounded up to a whole 4K. 0.48: at most 8K for the reply: a grown
+        // context is kept even when it is more than the card holds, and coding turns allow 16K tokens.
+        const ctx = Math.ceil((need + Math.max(2048, Math.min(o.numPredict ?? 0, 8192))) / 4096) * 4096;
         const url = await o.growCtx(ctx);
         return chatTurn({ ...o, url, growCtx: undefined }, messages, tools, on0);
       }

@@ -1,0 +1,10 @@
+import { test, imp, assert } from '../../lib/kit.mjs';
+const S = async () => new (await imp('store.js')).Store();
+const ids = (s) => s.getState().shapes.map((x) => x.id);
+test('undo and redo', async () => { const s = await S(); s.addShape({ id: 'a', kind: 'box', x: 0, y: 0 }); s.addShape({ id: 'b', kind: 'box', x: 1, y: 1 }); s.undo(); assert.deepEqual(ids(s), ['a']); s.redo(); assert.deepEqual(ids(s), ['a', 'b']); });
+test('undo a move', async () => { const s = await S(); s.addShape({ id: 'a', kind: 'box', x: 0, y: 0 }); s.moveShape('a', 5, 6); s.undo(); assert.equal(s.getState().shapes[0].x, 0); });
+test('new change clears redo', async () => { const s = await S(); s.addShape({ id: 'a', kind: 'box', x: 0, y: 0 }); s.undo(); s.addShape({ id: 'c', kind: 'box', x: 0, y: 0 }); assert.equal(s.canRedo(), false); s.redo(); assert.deepEqual(ids(s), ['c']); });
+test('canUndo / canRedo', async () => { const s = await S(); assert.equal(s.canUndo(), false); assert.equal(s.canRedo(), false); s.addShape({ id: 'a', kind: 'box', x: 0, y: 0 }); assert.equal(s.canUndo(), true); s.undo(); assert.equal(s.canRedo(), true); assert.equal(s.canUndo(), false); });
+test('nothing to undo does nothing', async () => { const s = await S(); s.undo(); s.redo(); assert.deepEqual(s.getState(), { shapes: [] }); });
+test('at most 50 undo steps', async () => { const s = await S(); for (let i = 0; i < 60; i++) s.addShape({ id: `s${i}`, kind: 'dot', x: i, y: i }); let n = 0; while (s.canUndo() && n < 100) { s.undo(); n++; } assert.equal(n, 50); assert.equal(ids(s).length, 10); });
+test('state is not shared with history', async () => { const s = await S(); s.addShape({ id: 'a', kind: 'box', x: 0, y: 0 }); s.getState().shapes[0].x = 99; s.addShape({ id: 'b', kind: 'box', x: 0, y: 0 }); s.undo(); assert.equal(s.getState().shapes[0].x, 0); });

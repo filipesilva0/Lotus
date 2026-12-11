@@ -1,0 +1,2 @@
+{ "title": "Add Kelvin to the temperature tool", "lang": "py", "kind": "feature", "size": "medium",
+  "prompt": "convert.py is a command-line tool: python convert.py 100 --from c --to f prints 212.0. It only knows Celsius (c) and Fahrenheit (f). Add Kelvin (k) both ways, so any of c, f, k converts to any other. Results are rounded to 2 decimals. A temperature below absolute zero should print an error starting with \"Error:\" and exit with code 1. Keep the convert(value, from_unit, to_unit) function working the same way for code that imports it." }

@@ -1,0 +1,7 @@
+{
+  "title": "Make a Snake game",
+  "lang": "html",
+  "kind": "web game",
+  "size": "large",
+  "prompt": "Make me a Snake game that runs in the browser, in this folder. Put the page in index.html (with a <canvas id=\"board\"> and a score shown in an element with id=\"score\"), and the game rules in snake.js as a module the page uses, so they can be tested on their own. snake.js must export createGame(width, height) returning a game object with: snake (array of {x, y}, head first, starting length 3 in the middle of the board, moving right), food ({x, y}, never on the snake), score (0), over (false) (snake and food are plain properties that other code can read and replace), and functions step() (moves one cell; eating food grows the snake by 1, adds 1 to score and places new food; hitting a wall or itself sets over to true and nothing moves after that) and turn(dir) with dir 'up','down','left','right' (turning straight back into itself is ignored). Arrow keys control the snake on the page, and the page shows a Game over message with a way to restart."
+}

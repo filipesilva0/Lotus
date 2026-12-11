@@ -1,0 +1,2 @@
+{ "title": "Stop stock going below zero", "lang": "py", "kind": "bug fix", "size": "small",
+  "prompt": "In my stock program you can remove more items than there are, and the stock goes negative. remove() should raise a ValueError when there aren't enough (and leave the stock as it was). Also, adding or removing zero or a negative amount should raise ValueError. Please fix inventory.py." }

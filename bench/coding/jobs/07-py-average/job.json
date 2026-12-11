@@ -1,0 +1,2 @@
+{ "title": "Stop the grades script crashing", "lang": "py", "kind": "bug fix", "size": "small",
+  "prompt": "My grades.py crashes with ZeroDivisionError when a student has no marks yet. average() should return None for an empty list, and report() should then say \"no marks yet\" for that student instead of a number. Please fix it." }

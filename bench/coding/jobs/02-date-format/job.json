@@ -1,0 +1,2 @@
+{ "title": "Fix dates showing the wrong month", "lang": "js", "kind": "bug fix", "size": "small",
+  "prompt": "The dates in my diary app show the wrong month. Christmas 2025 shows as 25/00/2025 instead of 25/12/2025, and 1 March shows as 01/02. Can you fix formatDate?" }

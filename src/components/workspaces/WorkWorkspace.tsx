@@ -7,7 +7,7 @@ import { Starters } from '../common/Starters';
 import { documentText, READABLE } from '../../lib/docText';
 import { WORK_STARTERS } from '../../data/starters';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, AudioLines, Brain, Check, ChevronRight, Copy, Download, ExternalLink, FileText, FolderOpen, Image as ImageIcon, Mic, MonitorSmartphone, BookOpen, Puzzle, Pencil, Pin, PinOff, Plus, PanelRightClose, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { AlertCircle, AudioLines, Brain, Check, CodeXml, ChevronRight, Copy, Download, ExternalLink, FileText, FolderOpen, Image as ImageIcon, Mic, MonitorSmartphone, BookOpen, Puzzle, Pencil, Pin, PinOff, Plus, PanelRightClose, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { Work, WorkAttachment, WorkItem, WorkMsg, agentProgress, helpersOf, planOf } from '../../work/store';
 import { interruptedNote, stoppedNote } from '../../work/interrupted';
 import { splitThink } from '../../work/think';
@@ -281,6 +281,12 @@ const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'co
   return (
     <div className="min-w-0">
       <ReplyHeader live={live} mood={live ? 'thinking' : m.error ? 'sad' : undefined} />
+      {m.coding && (
+        // 0.48: Work switched to coding mode for this reply: it works in the project folder with coding tools.
+        <p className="mb-1.5 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)]" title={`Coding mode: Lotus reads and changes the files in ${m.coding}`}>
+          <CodeXml className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" aria-hidden="true" />Coding<span className="font-normal text-[var(--color-text-muted)] truncate max-w-[220px]">· {folderName(m.coding)}</span>
+        </p>
+      )}
       <div className="min-w-0">
         <ThinkingDrawer m={{ id: m.id, role: 'assistant', content: m.content, timestamp: '', thinking: [m.thinking, thought].filter(Boolean).join('\n\n') || undefined, thinkingMs: m.thinkingMs, isStreaming: live && m.thinkingMs === undefined } as ChatMessage} mode={reasoning} />
         {agents.length > 0 && <AgentsPanel agents={agents} steps={steps} live={live} interrupted={m.interrupted} onDecide={onDecide} />}

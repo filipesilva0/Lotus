@@ -1,0 +1,2 @@
+{ "title": "Fix the shopping cart total", "lang": "js", "kind": "bug fix", "size": "small",
+  "prompt": "My little shop script gives the wrong total when someone buys more than one of the same thing. For example 3 mugs at 4.50 should be 13.50 but it says 4.50. Please fix it." }
