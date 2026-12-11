@@ -191,6 +191,53 @@ export function dedentOne(text: string): string | null {
   return [lines[0], ...lines.slice(1).map((l) => (l.startsWith(' ') ? l.slice(1) : l))].join('\n');
 }
 
+const indentOf = (l: string) => l.length - l.trimStart().length;
+
+/**
+ * 0.49: a passage whose every line is indented by the same amount more or less than in the file (seen in
+ * the 0.49 bench: a method copied at the top level, a block 2 spaces short). Matches whole lines, ignoring
+ * line-end spaces, only where it fits exactly one place; `shift` is how many characters to add (or take
+ * off) at the start of each line of the replacement.
+ */
+export function shiftMatch(text: string, passage: string): { start: number; end: number; shift: number; pad: string } | null {
+  const want = passage.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd());
+  while (want.length && !want[0]) want.shift();
+  while (want.length && !want[want.length - 1]) want.pop();
+  if (!want.length) return null;
+  const base = Math.min(...want.filter(Boolean).map(indentOf));
+  const flat = want.map((l) => l.slice(base));
+  const lines = text.split('\n');
+  const starts: number[] = [];
+  let pos = 0;
+  for (const l of lines) { starts.push(pos); pos += l.length + 1; }
+  const clean = lines.map((l) => l.replace(/\r$/, '').trimEnd());
+  let hit: { i: number; indent: string } | null = null;
+  for (let i = 0; i + flat.length <= clean.length; i++) {
+    if (!clean[i]) continue;
+    const win = clean.slice(i, i + flat.length);
+    if (win.some((l, j) => !l !== !flat[j])) continue;
+    const at = Math.min(...win.filter(Boolean).map(indentOf));
+    if (!win.every((l, j) => !l || l.slice(at) === flat[j])) continue;
+    if (hit) return null;
+    hit = { i, indent: win.find(Boolean)!.slice(0, at) };
+  }
+  if (!hit) return null;
+  const last = hit.i + flat.length - 1;
+  return { start: starts[hit.i], end: starts[last] + clean[last].length, shift: hit.indent.length - base, pad: hit.indent };
+}
+
+/** The replacement moved by `shift` characters of indentation (added from `pad`, or taken off). */
+export function reindent(text: string, shift: number, pad: string): string {
+  if (!shift) return text;
+  const add = shift > 0 ? (pad[0] ?? ' ').repeat(shift) : '';
+  return text.replace(/\r\n/g, '\n').split('\n').map((l) => {
+    if (!l.trim()) return l;
+    if (shift > 0) return add + l;
+    const cut = Math.min(-shift, indentOf(l));
+    return l.slice(cut);
+  }).join('\n');
+}
+
 export function looseMatch(text: string, passage: string): { start: number; end: number } | null {
   const want = passage.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd());
   while (want.length && !want[0]) want.shift();
@@ -451,6 +498,16 @@ export const filesEdit: Tool = {
         writeFileSync(r.path, before.slice(0, at.start) + tr.replace(/\r?\n/g, eol) + before.slice(at.end));
         changedFile(ctx);
         return { ok: true, text: `Changed 1 place in ${r.path} (${fmtSize(statSync(r.path).size)}).`, summary: `Edited ${basename(r.path)}`, data: { path: r.path } };
+      }
+      // The whole passage indented more or less than in the file: match it at the file's indentation and
+      // move the replacement by the same amount.
+      const moved = shiftMatch(before, find);
+      if (moved) {
+        // Replace from the start of the first line: the replacement is re-indented to fit there.
+        const fixed = reindent(repl.replace(/^(?:[ \t]*\r?\n)+/, ''), moved.shift, moved.pad);
+        writeFileSync(r.path, before.slice(0, moved.start) + fixed.replace(/\r?\n/g, eol).replace(/\s+$/, '') + before.slice(moved.end));
+        changedFile(ctx);
+        return { ok: true, text: `Changed 1 place in ${r.path} (${fmtSize(statSync(r.path).size)}). (Your passage was indented differently from the file; Lotus matched it and indented your new text the same way as the file.)`, summary: `Edited ${basename(r.path)}`, data: { path: r.path } };
       }
     }
     if (!count) return { ok: false, text: `That passage isn't in ${basename(r.path)}. Read the file again with files.read and copy the passage exactly.`, summary: 'Passage not found' };

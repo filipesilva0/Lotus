@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codingPrompt, projectNotes, projectOutline, symbolsIn } from '../src/agent/coding';
-import { filesEdit, filesRead, filesSearch, globTest, looseMatch, dedentOne, newReadLog, numberLines, READ_LINES, READS_BEFORE_NUDGE, unnumber } from '../src/tools/files';
+import { filesEdit, filesRead, filesSearch, globTest, looseMatch, dedentOne, reindent, shiftMatch, newReadLog, numberLines, READ_LINES, READS_BEFORE_NUDGE, unnumber } from '../src/tools/files';
 import type { ToolCtx } from '../src/agent/types';
 
 const dirs: string[] = [];
@@ -203,5 +203,28 @@ describe('a passage whose later lines keep the space after "N|" (0.49b bench)', 
     expect(dedentOne('a\n b\nc')).toBeNull();
     // A passage that really isn't there still fails.
     expect((await filesEdit.run({ path: 'counter.js', find: '  constructor() {\n     this.nope = 1;', replace: 'x' }, ctx)).summary).toBe('Passage not found');
+  });
+});
+
+describe('a passage indented differently from the file (0.49c bench)', () => {
+  test('the whole passage shifted is matched, and the replacement moves the same way', async () => {
+    const py = put(tmp('shiftpy'), { 'models.py': 'class M:\n    pass\n\n\ndef to_dict(m):\n    return {"name": m.name}\n', 'cli.py': 'def main():\n    p = make()\n    p.add_argument("--from")\n    p.add_argument("--to")\n    return p\n' });
+    const ctx = ctxFor([py], true);
+    // Four spaces too many on every line.
+    expect((await filesEdit.run({ path: 'models.py', find: '    def to_dict(m):\n        return {"name": m.name}', replace: '    def to_dict(m):\n        return {"name": m.name, "email": m.email}' }, ctx)).ok).toBe(true);
+    expect(readFileSync(join(py, 'models.py'), 'utf8')).toBe('class M:\n    pass\n\n\ndef to_dict(m):\n    return {"name": m.name, "email": m.email}\n');
+    // Four spaces short.
+    expect((await filesEdit.run({ path: 'cli.py', find: 'p.add_argument("--from")\np.add_argument("--to")', replace: 'p.add_argument("--from", required=True)\np.add_argument("--to", required=True)' }, ctx)).ok).toBe(true);
+    expect(readFileSync(join(py, 'cli.py'), 'utf8')).toBe('def main():\n    p = make()\n    p.add_argument("--from", required=True)\n    p.add_argument("--to", required=True)\n    return p\n');
+    // One space too many on every line, line 1 included.
+    const html = put(tmp('shifthtml'), { 'index.html': '<body>\n  <main>\n    <div id="n">0</div>\n  </main>\n</body>\n' });
+    expect((await filesEdit.run({ path: 'index.html', find: '   <main>\n     <div id="n">0</div>', replace: '   <main>\n     <div id="n">0</div>\n     <button>+</button>' }, ctxFor([html], true))).ok).toBe(true);
+    expect(readFileSync(join(html, 'index.html'), 'utf8')).toBe('<body>\n  <main>\n    <div id="n">0</div>\n    <button>+</button>\n  </main>\n</body>\n');
+    // Two places it could be: never guess.
+    const two = put(tmp('shift2'), { 'a.py': 'def a():\n    x = 1\n    y = 2\n\ndef b():\n    x = 1\n    y = 2\n' });
+    expect((await filesEdit.run({ path: 'a.py', find: 'x = 1\ny = 2', replace: 'z = 3' }, ctxFor([two], true))).summary).toBe('Passage not found');
+    expect(reindent('a\n  b\n\nc', 2, '    ')).toBe('  a\n    b\n\n  c');
+    expect(reindent('    a\n      b', -4, '')).toBe('a\n  b');
+    expect(shiftMatch('x\n', 'nope')).toBeNull();
   });
 });
