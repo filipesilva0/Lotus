@@ -26,11 +26,11 @@ export const NotesText: React.FC<{ text: string }> = ({ text }) => {
   return <div className="text-[12.5px] leading-relaxed text-[var(--color-text-muted)]">{out}</div>;
 };
 
-/** Settings → Updates: what's new in this version, then the earlier ones. */
+/** Settings → Updates: what's new in this version, then only the version before it (user, 2026-12-10). */
 export const Changelog: React.FC<{ version: string | null }> = ({ version }) => {
   const here = CHANGELOG.find((e) => e.version === version) ?? (version ? undefined : CHANGELOG[0]);
-  // Older versions than this one (a development build shows them all).
-  const earlier = CHANGELOG.filter((e) => e !== here && (!version || compareVersions(e.version, version) > 0)).slice(0, 12);
+  // The one version before this one: the one "Go back" installs.
+  const earlier = CHANGELOG.filter((e) => e !== here && (!version || compareVersions(e.version, version) > 0)).slice(0, 1);
   if (!CHANGELOG.length) return null;
   return (
     <section aria-label="Changelog" className="space-y-2">
@@ -40,7 +40,7 @@ export const Changelog: React.FC<{ version: string | null }> = ({ version }) => 
         <div className="pt-1 space-y-1">
           {earlier.map((e) => (
             <details key={e.version} className="group rounded-[8px] px-2 -mx-2 open:bg-[var(--hover)]">
-              <summary className="cursor-pointer py-1.5 text-[12.5px] font-medium text-[var(--color-text-main)]">Lotus {e.version}</summary>
+              <summary className="cursor-pointer py-1.5 text-[12.5px] font-medium text-[var(--color-text-main)]">Previous version: Lotus {e.version}</summary>
               <div className="pb-2"><NotesText text={e.text} /></div>
             </details>
           ))}
@@ -66,7 +66,7 @@ export const WhatsNewAfterUpdate: React.FC<{ version: string | null; onOpenUpdat
   const close = () => setShow([]);
   return (
     <Modal open onClose={close} wide title={`Lotus is up to date: ${version}`}
-      footer={<>{onOpenUpdates && <Btn variant="ghost" onClick={() => { close(); onOpenUpdates(); }}>All versions</Btn>}<Btn variant="primary" onClick={close}>Got it</Btn></>}>
+      footer={<>{onOpenUpdates && <Btn variant="ghost" onClick={() => { close(); onOpenUpdates(); }}>Updates</Btn>}<Btn variant="primary" onClick={close}>Got it</Btn></>}>
       <div className="space-y-5">
         {show.map((e) => (
           <section key={e.version}>
