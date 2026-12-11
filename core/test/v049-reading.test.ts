@@ -55,6 +55,11 @@ describe('files.read', () => {
     expect(third.text).not.toContain('1| export');
     expect(third.text).toContain("Don't read it again");
     expect(third.summary).toContain('already read');
+    // The fourth time it gets the text back, with a firm next step (a model that lost it must not loop).
+    const fourth = await filesRead.run({ path: 'cart.js' }, ctx);
+    expect(fourth.text).toContain('1| export const total');
+    expect(fourth.text).toContain('Your next step must be a change');
+    expect((await filesRead.run({ path: 'cart.js' }, ctx)).text).toContain('1| export const total');
     // Edited (by the run): reading it again is right, and the numbers copied from files.read are taken off.
     const e = await filesEdit.run({ path: 'cart.js', find: '1| export const total = () => 0;', replace: '1| export const total = (items) => items.length;' }, ctx);
     expect(e.ok).toBe(true);

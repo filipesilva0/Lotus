@@ -302,7 +302,9 @@ export const filesRead: Tool = {
       const key = `${r.path}|${st.mtimeMs}|${st.size}|${range}`;
       const times = (log.seen.get(key) ?? 0) + 1;
       log.seen.set(key, times);
-      if (times >= 3) {
+      // The third time: a short note (the text is in its earlier steps). From the fourth, the text again with a
+      // firm next step: the 0.49d bench showed Qwen 3 Coder 30B asking 26 times when it never got it back.
+      if (times === 3) {
         const note = readingNote(ctx);
         return { ok: true, text: `You have already read ${basename(r.path)} lines ${range} ${times - 1} times and it has not changed since: its text is in your earlier steps. Don't read it again. Use what you read: change the file with files.edit, read a different part with start_line and end_line, or answer.${note ? `\n\n${note}` : ''}`, summary: `${summary} (already read)`, data: { path: r.path } };
       }
@@ -310,7 +312,9 @@ export const filesRead: Tool = {
     const head = all.length === 0 ? `${r.path} is empty (0 lines).`
       : `${r.path} (${whole ? `${part.total} lines` : `lines ${range} of ${part.total}`}; the "N| " at the start of each line is its number, not part of the file):`;
     const more = part.to < part.total ? `\n… (${part.total - part.to} more lines: call files.read with start_line ${part.to + 1})` : '';
-    const again = log && (log.seen.get(`${r.path}|${st.mtimeMs}|${st.size}|${range}`) ?? 0) === 2 ? '\n(Lotus) You had read this already and it has not changed. Work from it now instead of reading it again.' : '';
+    const times = log?.seen.get(`${r.path}|${st.mtimeMs}|${st.size}|${range}`) ?? 0;
+    const again = times === 2 ? '\n(Lotus) You had read this already and it has not changed. Work from it now instead of reading it again.'
+      : times >= 4 ? `\n(Lotus) You have now read this exact part ${times} times and it has not changed. Its whole text is right above: do not read it again. Your next step must be a change: files.edit (copy the lines from above, without the "N|" numbers) or files.write with the whole new file. If no change is needed, answer now.` : '';
     const note = readingNote(ctx);
     return { ok: true, text: `${head}${all.length ? `\n${part.text}` : ''}${more}${again}${note ? `\n\n${note}` : ''}`, summary, data: { path: r.path } };
   },
