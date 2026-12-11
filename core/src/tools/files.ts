@@ -124,14 +124,68 @@ export const filesList: Tool = {
   },
 };
 
+/** 0.49: how many lines one files.read returns at most (and never more than MAX_READ characters). */
+export const READ_LINES = 600;
+/** 0.49: after this many reads and searches in a row without a change, a coding run is told to act. */
+export const READS_BEFORE_NUDGE = 14;
+
+/**
+ * 0.49: what a coding run has read so far. The Qwen 3 Coder 30B bench runs read the same few files
+ * 29-39 times and one ran out of time: a file that has not changed since it was read twice is not
+ * sent again, and a run that only reads and searches is told to make the change.
+ */
+export interface ReadLog { seen: Map<string, number>; sinceChange: number; nudges: number }
+export const newReadLog = (): ReadLog => ({ seen: new Map(), sinceChange: 0, nudges: 0 });
+/** A file was changed (written, edited, moved or deleted): reading it again is the right thing now. */
+export const changedFile = (ctx: Pick<ToolCtx, 'reading'>) => { if (ctx.reading) ctx.reading.sinceChange = 0; };
+
+/** A note added to a read or search result when a run has only been reading for a while (null: none). */
+function readingNote(ctx: Pick<ToolCtx, 'reading'>): string | null {
+  const log = ctx.reading;
+  if (!log) return null;
+  log.sinceChange++;
+  if (log.sinceChange < READS_BEFORE_NUDGE * (log.nudges + 1)) return null;
+  log.nudges++;
+  return `(Lotus) You have read and searched ${log.sinceChange} times without changing a file. You have seen enough: if the request needs a change, make it now with files.edit or files.write; if it is a question, answer it now.`;
+}
+
+/** Lines start-end of a text, numbered like "12| code" (the number is not part of the file). */
+export function numberLines(text: string, start = 1, end = Infinity): { text: string; from: number; to: number; total: number; cut: boolean } {
+  const lines = text.split(/\r?\n/);
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  const total = lines.length;
+  const from = Math.min(Math.max(1, Math.floor(start) || 1), Math.max(1, total));
+  let to = Math.min(total, Number.isFinite(end) ? Math.max(from, Math.floor(end)) : total, from + READ_LINES - 1);
+  const width = String(to).length;
+  const out: string[] = [];
+  let chars = 0, cut = false;
+  for (let n = from; n <= to; n++) {
+    const line = `${String(n).padStart(width)}| ${lines[n - 1] ?? ''}`;
+    if (chars + line.length > MAX_READ && out.length) { to = n - 1; cut = true; break; }
+    out.push(line);
+    chars += line.length + 1;
+  }
+  return { text: out.join('\n'), from, to, total, cut };
+}
+
+/** "12| code" lines copied from files.read, back to the file's own text (null when they aren't numbered). */
+export function unnumber(text: string): string | null {
+  const lines = text.split(/\r?\n/);
+  const filled = lines.filter((l) => l.trim());
+  if (!filled.length || !filled.every((l) => /^\s*\d+\| ?/.test(l))) return null;
+  return lines.map((l) => l.replace(/^\s*\d+\| ?/, '')).join('\n');
+}
+
 export const filesRead: Tool = {
   name: 'files.read', label: 'Reading a file', risk: 'read',
-  description: 'Read a text file (notes, code, Markdown, CSV, JSON…) in a folder the user allowed.',
+  description: 'Read a text file (notes, code, Markdown, CSV, JSON…) in a folder the user allowed. In coding mode every line starts with its number ("12| "), which is not part of the file; read part of a long file with start_line and end_line.',
   parameters: { type: 'object', properties: {
     path: { type: 'string', description: 'File path (absolute, or relative to the first allowed folder).' },
-    offset: { type: 'integer', description: 'Character to start from, for long files (default 0).' },
+    start_line: { type: 'integer', description: 'First line to read (default 1). Lines come numbered.' },
+    end_line: { type: 'integer', description: 'Last line to read (default: up to 600 lines).' },
+    offset: { type: 'integer', description: 'Character to start from, for long files (default 0). Prefer start_line.' },
   }, required: ['path'] },
-  describe: (a) => `Read ${String(a.path)}`,
+  describe: (a) => `Read ${String(a.path)}${a.start_line || a.end_line ? ` (lines ${Number(a.start_line) || 1}-${a.end_line ? Number(a.end_line) : 'end'})` : ''}`,
   async run(a, ctx) {
     const r = resolveInFolders(ctx.folders, a.path);
     if ('error' in r) return { ok: false, text: r.error, summary: r.error };
@@ -141,57 +195,125 @@ export const filesRead: Tool = {
     const buf = readFileSync(r.path);
     if (!isText(buf)) return { ok: false, text: `${basename(r.path)} is not a text file. For PDFs, Word, PowerPoint, Excel and EPUB use docs.read (pages) or docs.search.`, summary: 'Not a text file' };
     const all = buf.toString('utf8');
-    const off = Math.max(0, Number(a.offset) || 0);
-    const part = all.slice(off, off + MAX_READ);
-    const more = off + MAX_READ < all.length;
-    return {
-      ok: true,
-      text: `${r.path} (${all.length.toLocaleString('en')} characters${off ? `, from ${off}` : ''}):\n${part}${more ? `\n… (more: call files.read with offset ${off + MAX_READ})` : ''}`,
-      summary: `${basename(r.path)} · ${fmtSize(st.size)}`, data: { path: r.path },
-    };
+    const byLine = !!ctx.coding || a.start_line !== undefined || a.end_line !== undefined;
+    if (!byLine || (a.offset && a.start_line === undefined)) {
+      const off = Math.max(0, Number(a.offset) || 0);
+      const part = all.slice(off, off + MAX_READ);
+      const more = off + MAX_READ < all.length;
+      return {
+        ok: true,
+        text: `${r.path} (${all.length.toLocaleString('en')} characters${off ? `, from ${off}` : ''}):\n${part}${more ? `\n… (more: call files.read with offset ${off + MAX_READ})` : ''}`,
+        summary: `${basename(r.path)} · ${fmtSize(st.size)}`, data: { path: r.path },
+      };
+    }
+    const part = numberLines(all, Number(a.start_line) || 1, a.end_line === undefined ? Infinity : Number(a.end_line) || Infinity);
+    const range = `${part.from}-${part.to}`;
+    const whole = part.from === 1 && part.to >= part.total;
+    const summary = `${basename(r.path)} · ${whole ? `${part.total} lines` : `lines ${range} of ${part.total}`}`;
+    // 0.49: the same unchanged part of a file, read again and again (coding runs only).
+    const log = ctx.reading;
+    if (log) {
+      const key = `${r.path}|${st.mtimeMs}|${st.size}|${range}`;
+      const times = (log.seen.get(key) ?? 0) + 1;
+      log.seen.set(key, times);
+      if (times >= 3) {
+        const note = readingNote(ctx);
+        return { ok: true, text: `You have already read ${basename(r.path)} lines ${range} ${times - 1} times and it has not changed since: its text is in your earlier steps. Don't read it again. Use what you read: change the file with files.edit, read a different part with start_line and end_line, or answer.${note ? `\n\n${note}` : ''}`, summary: `${summary} (already read)`, data: { path: r.path } };
+      }
+    }
+    const head = all.length === 0 ? `${r.path} is empty (0 lines).`
+      : `${r.path} (${whole ? `${part.total} lines` : `lines ${range} of ${part.total}`}; the "N| " at the start of each line is its number, not part of the file):`;
+    const more = part.to < part.total ? `\n… (${part.total - part.to} more lines: call files.read with start_line ${part.to + 1})` : '';
+    const again = log && (log.seen.get(`${r.path}|${st.mtimeMs}|${st.size}|${range}`) ?? 0) === 2 ? '\n(Lotus) You had read this already and it has not changed. Work from it now instead of reading it again.' : '';
+    const note = readingNote(ctx);
+    return { ok: true, text: `${head}${all.length ? `\n${part.text}` : ''}${more}${again}${note ? `\n\n${note}` : ''}`, summary, data: { path: r.path } };
   },
 };
 
+/** 0.49: a file pattern ("*.ts", "src/**\/*.py", "*.{js,jsx}") as a test on paths relative to the search folder. */
+export function globTest(glob: string): (rel: string) => boolean {
+  const g = glob.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  let re = '';
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === '*') {
+      if (g[i + 1] === '*') { i++; if (g[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*'; } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else if (c === '{') { const end = g.indexOf('}', i); if (end < 0) { re += '\\{'; continue; } re += `(?:${g.slice(i + 1, end).split(',').map((x) => x.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')).join('|')})`; i = end; }
+    else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+  }
+  const rx = new RegExp(`^${re}$`, winLike ? 'i' : '');
+  // A pattern without a folder ("*.ts") matches the file name anywhere.
+  return g.includes('/') ? (rel) => rx.test(rel) : (rel) => rx.test(rel.slice(rel.lastIndexOf('/') + 1));
+}
+
+const MAX_HITS = 60;
+const HITS_PER_FILE = 6;
+
 export const filesSearch: Tool = {
   name: 'files.search', label: 'Searching files', risk: 'read',
-  description: 'Find files by name or by text inside them, in the folders the user allowed.',
+  description: 'Find files by name or by text inside them, in the folders the user allowed. Shows each matching line with its file and line number. regex true searches with a regular expression ("function\\s+add", "class \\w+Error"); glob keeps only matching files ("*.py", "src/**/*.ts"); a glob with no query lists the matching files.',
   parameters: { type: 'object', properties: {
-    query: { type: 'string', description: 'Words to look for in file names and contents.' },
+    query: { type: 'string', description: 'Text to look for in file names and contents (a regular expression when regex is true). Case is ignored.' },
+    regex: { type: 'boolean', description: 'Treat query as a regular expression (default false).' },
+    glob: { type: 'string', description: 'Only files whose path matches this pattern, e.g. "*.js", "src/**/*.py", "*.{ts,tsx}".' },
     path: { type: 'string', description: 'Folder to search in (default: every allowed folder).' },
-  }, required: ['query'] },
-  describe: (a) => `Search for “${String(a.query)}”`,
+  } },
+  describe: (a) => a.query ? `Search for “${String(a.query)}”${a.glob ? ` in ${String(a.glob)}` : ''}` : `Find files ${String(a.glob ?? '')}`,
   async run(a, ctx) {
-    const q = String(a.query).toLowerCase().trim();
-    if (!q) return { ok: false, text: 'Give some words to search for.', summary: 'Nothing to search for' };
+    const raw = String(a.query ?? '').trim();
+    const glob = String(a.glob ?? '').trim();
+    if (!raw && !glob) return { ok: false, text: 'Give some text to search for (query), or a file pattern (glob) such as "*.py".', summary: 'Nothing to search for' };
+    let rx: RegExp | null = null;
+    if (raw && a.regex === true) {
+      try { rx = new RegExp(raw, 'i'); } catch (e) { return { ok: false, text: `That regular expression is not valid (${(e as Error).message}). Fix it, or search for plain text with regex false.`, summary: 'Pattern not valid' }; }
+    }
+    const q = raw.toLowerCase();
+    const findIn = (line: string) => (rx ? rx.test(line) : line.toLowerCase().includes(q));
+    const keep = glob ? globTest(glob) : null;
     let roots = ctx.folders;
     if (a.path) { const r = resolveInFolders(ctx.folders, a.path); if ('error' in r) return { ok: false, text: r.error, summary: r.error }; roots = [r.path]; }
     const hits: string[] = [];
-    let scanned = 0;
+    let files = 0, scanned = 0, full = false;
     const started = Date.now();
+    // Paths are shown from the search folder ("src/cart.js:12") in coding runs: shorter, and what files.read takes.
+    const show = (root: string, p: string) => (ctx.coding ? relative(root, p).split(sep).join('/') : p);
     for (const root of roots) {
-      walk(root, 6, 4000, (full, isDir, size) => {
-        if (hits.length >= 30 || Date.now() - started > 8000 || ctx.signal.aborted) return false;
-        if (isDir) { if (basename(full).toLowerCase().includes(q)) hits.push(`${full}${sep}  (folder name)`); return; }
+      walk(root, 12, 8000, (p, isDir, size) => {
+        if (hits.length >= MAX_HITS || Date.now() - started > 8000 || ctx.signal.aborted) { full = hits.length >= MAX_HITS; return false; }
+        const rel = relative(root, p).split(sep).join('/');
+        const name = basename(p);
+        if (isDir) { if (!keep && q && !rx && name.toLowerCase().includes(q)) hits.push(`${show(root, p)}/  (folder name)`); return; }
+        if (keep && !keep(rel)) return;
         scanned++;
-        if (basename(full).toLowerCase().includes(q)) { hits.push(`${full}  (file name)`); return; }
+        if (!raw) { hits.push(`${show(root, p)}  (${fmtSize(size)})`); files++; return; }
+        const nameHit = rx ? rx.test(name) : name.toLowerCase().includes(q);
+        if (nameHit) { hits.push(`${show(root, p)}  (file name)`); files++; }
         if (size > 1024 * 1024) return;
         try {
-          const buf = readFileSync(full);
+          const buf = readFileSync(p);
           if (!isText(buf)) return;
-          const text = buf.toString('utf8');
-          const i = text.toLowerCase().indexOf(q);
-          if (i >= 0) {
-            const line = text.slice(0, i).split('\n').length;
-            const snippet = text.slice(Math.max(0, i - 60), i + q.length + 60).replace(/\s+/g, ' ').trim();
-            hits.push(`${full}:${line}  …${snippet}…`);
+          const lines = buf.toString('utf8').split(/\r?\n/);
+          let inFile = 0;
+          for (let i = 0; i < lines.length && hits.length < MAX_HITS; i++) {
+            if (!findIn(lines[i])) continue;
+            if (++inFile > HITS_PER_FILE) { hits.push(`${show(root, p)}  … more matches in this file`); break; }
+            const t = lines[i].trim();
+            hits.push(`${show(root, p)}:${i + 1}: ${t.length > 200 ? `${t.slice(0, 200)}…` : t}`);
           }
+          if (inFile && !nameHit) files++;
         } catch { /* unreadable */ }
       });
     }
+    const what = raw ? `“${raw}”${glob ? ` in ${glob}` : ''}` : glob;
+    const note = readingNote(ctx);
+    const text = hits.length
+      ? `${raw ? `${files} file${files === 1 ? '' : 's'} match ${what}` : `${files} file${files === 1 ? '' : 's'} match ${glob}`} (${scanned} files looked at${full ? `; stopped at ${MAX_HITS} results, so narrow the search with glob or path` : ''}):\n${hits.join('\n')}`
+      : `No files match ${what} (${scanned} files looked at in ${roots.join(', ')}).${rx || !raw ? '' : ' Try fewer words, or regex true with a pattern.'}`;
     return {
       ok: true,
-      text: hits.length ? `${hits.length} match${hits.length === 1 ? '' : 'es'} for “${a.query}” (${scanned} files looked at):\n${hits.join('\n')}` : `No files match “${a.query}” (${scanned} files looked at in ${roots.join(', ')}).`,
-      summary: `${hits.length} match${hits.length === 1 ? '' : 'es'} for “${String(a.query).slice(0, 40)}”`,
+      text: note ? `${text}\n\n${note}` : text,
+      summary: `${hits.length ? files : 0} file${files === 1 ? '' : 's'} for “${(raw || glob).slice(0, 40)}”`,
     };
   },
 };
@@ -229,6 +351,7 @@ export const filesWrite: Tool = {
     if (exists && mode === 'create') return { ok: false, text: `${r.path} already exists. Use mode "overwrite" to replace it or "append" to add to it, or pick another name.`, summary: 'File already exists' };
     mkdirSync(dirname(r.path), { recursive: true });
     if (mode === 'append') appendFileSync(r.path, content); else writeFileSync(r.path, content);
+    changedFile(ctx);
     const size = statSync(r.path).size;
     const verb = mode === 'append' ? 'Added to' : exists ? 'Replaced' : 'Created';
     return { ok: true, text: `${verb} ${r.path} (${fmtSize(size)}).`, summary: `${verb} ${basename(r.path)}`, data: { path: r.path } };
@@ -265,9 +388,12 @@ export const filesEdit: Tool = {
     const r = resolveInFolders(ctx.folders, a.path, true);
     if ('error' in r) return { ok: false, text: r.error, summary: r.error };
     if (!existsSync(r.path) || statSync(r.path).isDirectory()) return { ok: false, text: `${r.path} isn't a file. Use files.list to find it, or files.write to create it.`, summary: 'No such file' };
-    const find = String(a.find ?? ''), repl = String(a.replace ?? '');
+    let find = String(a.find ?? ''), repl = String(a.replace ?? '');
     if (!find) return { ok: false, text: 'Give the exact text to replace in "find" (read the file first).', summary: 'Nothing to find' };
     const before = readFileSync(r.path, 'utf8');
+    // 0.49: files.read numbers its lines ("12| code"); a passage copied with the numbers still means the text.
+    const bare = before.includes(find) ? null : unnumber(find);
+    if (bare !== null && bare.trim()) { find = bare; repl = unnumber(repl) ?? repl; }
     // Files saved on Windows use CRLF; let a passage written with \n match it.
     const crlf = !before.includes(find) && before.includes('\r\n') && before.includes(find.replace(/\r?\n/g, '\r\n'));
     const f = crlf ? find.replace(/\r?\n/g, '\r\n') : find, rp = crlf ? repl.replace(/\r?\n/g, '\r\n') : repl;
@@ -276,6 +402,7 @@ export const filesEdit: Tool = {
     if (count > 1 && a.all !== true) return { ok: false, text: `That passage appears ${count} times in ${basename(r.path)}. Include more of the surrounding text so it is unique, or set all to true.`, summary: `Passage appears ${count} times` };
     const after = a.all === true ? before.split(f).join(rp) : before.replace(f, () => rp);
     writeFileSync(r.path, after);
+    changedFile(ctx);
     const n = a.all === true ? count : 1;
     return { ok: true, text: `Changed ${n} place${n > 1 ? 's' : ''} in ${r.path} (${fmtSize(statSync(r.path).size)}).`, summary: `Edited ${basename(r.path)}`, data: { path: r.path } };
   },
@@ -310,6 +437,7 @@ export const filesDelete: Tool = {
       if (readdirSync(r.path).length) return { ok: false, text: `${r.path} is a folder with files in it. Delete or move the files in it first.`, summary: 'Folder not empty' };
       rmdirSync(r.path);
     } else rmSync(r.path, { force: true });
+    changedFile(ctx);
     return { ok: true, text: `Deleted ${r.path}.`, summary: `Deleted ${basename(r.path)}`, data: { path: r.path } };
   },
 };
@@ -339,6 +467,7 @@ export const filesMove: Tool = {
     if (existsSync(t.path) && f.path.toLowerCase() !== t.path.toLowerCase()) return { ok: false, text: `${t.path} already exists. Delete it first with files.delete, or pick another name.`, summary: 'Already exists' };
     mkdirSync(dirname(t.path), { recursive: true });
     renameSync(f.path, t.path);
+    changedFile(ctx);
     return { ok: true, text: `Moved ${f.path} to ${t.path}. Update any code that imports or links the old path.`, summary: `Renamed ${basename(f.path)} to ${basename(t.path)}`, data: { path: t.path, from: f.path } };
   },
 };

@@ -27,7 +27,7 @@ import { closeStaleRuns, finishRun, getRun, listRuns, pruneRuns, RUN_SOURCES, sa
 import type { WireMsg } from './llm';
 import { authHeader } from './llm';
 import type { AgentEvent, ApprovalMode, HelperInfo, Step, Tool } from './types';
-import { FILE_TOOLS } from '../tools/files';
+import { FILE_TOOLS, newReadLog } from '../tools/files';
 import { TASK_TOOLS } from '../tools/tasks';
 import { imageGenerate } from '../tools/image';
 import { MEMORY_TOOLS } from '../tools/memory';
@@ -399,7 +399,7 @@ export class AgentService {
         }, {
           llm,
           registry: this.registry,
-          ctx: { db: this.o.db, studio: this.o.studio, builtins: this.o.builtins, proUnlocked: this.o.proUnlocked, board: this.board, folders, coding: !!project, kvSet: this.kvSet, kvGet: (k) => kvGet(this.o.db, k), fetch: fetchFn, memoryOn: !!a.memoryOn, chatId: a.chatId && a.chatId !== 'island' ? a.chatId : undefined, workDir, ask,
+          ctx: { db: this.o.db, studio: this.o.studio, builtins: this.o.builtins, proUnlocked: this.o.proUnlocked, board: this.board, folders, coding: !!project, reading: project ? newReadLog() : undefined, kvSet: this.kvSet, kvGet: (k) => kvGet(this.o.db, k), fetch: fetchFn, memoryOn: !!a.memoryOn, chatId: a.chatId && a.chatId !== 'island' ? a.chatId : undefined, workDir, ask,
             delegate: workDir ? (goal, context, name) => this.helper(runId, ++helperSeq, { ...helperBase, goal, context, name }) : undefined,
             deploy: workDir ? (jobs, context) => {
               // Several helpers at once. Lotus's own engine serves one request at a time (and may reload the

@@ -3,12 +3,13 @@
 //   - it works in the project folder (relative paths start there), not in Work's artifacts folder
 //   - a short list of coding tools instead of ~50 (no video, avatars, tasks, helpers…), so small models
 //     pick the right tool and the tool list doesn't eat the context window
-//   - a prompt about reading, changing and checking code, with a map of the project's files
+//   - a prompt about reading, changing and checking code, with a map of the project's files (0.49: and
+//     the names they define) and the project's own notes (LOTUS.md, AGENTS.md…)
 //   - long turns (a whole file fits in one write) and up to 80 steps
 //   - files.write replaces by default, and files can be deleted and renamed
 //   - Lotus checks once that a file really changed before it accepts "done"
 
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { SKIP_DIRS } from '../tools/files';
 
@@ -72,10 +73,46 @@ export function codingFolder(o: { workId?: string; folders?: string[]; allowed: 
   return c.code > 0 && CODE_WORDS.test(o.said) ? attached : null;
 }
 
-/** A map of the project's files (paths and sizes), so the model knows where things are before it reads. */
-export function projectOutline(dir: string, max = 120): string {
+/** 0.49: the names a code file defines (functions, classes, exported values), for the project map. */
+const SYMBOLS: RegExp[] = [
+  /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/,
+  /^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/,
+  /^\s*(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)/,
+  /^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/,
+  /^export\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)/,
+  /^module\.exports\.([A-Za-z_$][\w$]*)\s*=/,
+  /^(?:async\s+)?def\s+([A-Za-z_]\w*)/,
+  /^\s{2,8}(?:async\s+)?def\s+([A-Za-z_]\w*)/,
+  /^class\s+([A-Za-z_]\w*)/,
+  /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/,
+  /^\s*(?:pub\s+)?(?:struct|enum|trait)\s+([A-Za-z_]\w*)/,
+  /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)/,
+  /^\s*(?:public|private|protected|internal)\s+(?:static\s+)?(?:[\w<>[\],\s]+\s+)?([A-Za-z_]\w*)\s*\(/,
+];
+const SYMBOL_EXT = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.py', '.vue', '.svelte', '.java', '.kt', '.cs', '.go', '.rs', '.php', '.rb', '.swift', '.dart']);
+const NOT_NAMES = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'function']);
+
+export function symbolsIn(text: string, max = 10): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (line.length > 300) continue;
+    for (const rx of SYMBOLS) {
+      const m = rx.exec(line);
+      if (m && !NOT_NAMES.has(m[1]) && !out.includes(m[1])) { out.push(m[1]); break; }
+    }
+    if (out.length > max) break;
+  }
+  return out.length > max ? [...out.slice(0, max), '…'] : out;
+}
+
+/**
+ * A map of the project's files (paths and sizes, and for code files the functions and classes they
+ * define), so the model knows where things are before it reads. `max` files; the names stop at about
+ * `budget` characters so a big project doesn't fill a small model's context.
+ */
+export function projectOutline(dir: string, max = 120, budget = 5000): string {
   const lines: string[] = [];
-  let more = 0;
+  let more = 0, spent = 0;
   const visit = (d: string, level: number) => {
     let names: string[];
     try { names = readdirSync(d).sort((a, b) => a.localeCompare(b)); } catch { return; }
@@ -86,7 +123,13 @@ export function projectOutline(dir: string, max = 120): string {
       let st; try { st = statSync(full); } catch { continue; }
       if (st.isDirectory()) { if (!SKIP_DIRS.has(n.toLowerCase())) dirs.push(full); continue; }
       if (lines.length >= max) { more++; continue; }
-      lines.push(`${relative(dir, full).split(sep).join('/')} (${st.size < 1024 ? `${st.size} B` : `${Math.round(st.size / 1024)} KB`})`);
+      let line = `${relative(dir, full).split(sep).join('/')} (${st.size < 1024 ? `${st.size} B` : `${Math.round(st.size / 1024)} KB`})`;
+      if (spent < budget && SYMBOL_EXT.has(extname(n).toLowerCase()) && st.size < 300_000 && !/\.min\.js$/i.test(n)) {
+        let names2: string[] = [];
+        try { names2 = symbolsIn(readFileSync(full, 'utf8')); } catch { /* unreadable */ }
+        if (names2.length) { const add = `: ${names2.join(', ')}`; line += add; spent += add.length; }
+      }
+      lines.push(line);
     }
     for (const f of dirs) if (level < 4) visit(f, level + 1); else more++;
   };
@@ -95,19 +138,46 @@ export function projectOutline(dir: string, max = 120): string {
   return lines.join('\n') + (more ? `\n… and ${more} more` : '');
 }
 
+/** 0.49: notes the project keeps for coding agents, read in this order (all that fit in `budget` characters). */
+export const NOTE_FILES = ['LOTUS.md', 'AGENTS.md', 'CLAUDE.md', '.github/copilot-instructions.md', '.cursorrules'];
+
+/** The project's notes for coding agents (LOTUS.md, AGENTS.md…), or '' when it has none. */
+export function projectNotes(dir: string, budget = 4000): string {
+  const parts: string[] = [];
+  let left = budget;
+  const seen = new Set<string>();
+  for (const name of NOTE_FILES) {
+    if (left <= 200) break;
+    const full = join(dir, name);
+    let text: string;
+    try { if (!statSync(full).isFile()) continue; text = readFileSync(full, 'utf8').replace(/\r\n/g, '\n').trim(); } catch { continue; }
+    if (!text || seen.has(text)) continue; // AGENTS.md and CLAUDE.md are often the same file
+    seen.add(text);
+    const body = text.length > left ? `${text.slice(0, left)}\n… (cut: read ${name} for the rest)` : text;
+    parts.push(`--- ${name} ---\n${body}`);
+    left -= body.length;
+  }
+  return parts.join('\n\n');
+}
+
 /** The coding prompt, added to the user's own system prompt instead of Work's office one. */
 export function codingPrompt(folder: string): string {
   const git = existsSync(join(folder, '.git')) ? ' It is a git repository (git.status shows what changed).' : '';
+  const notes = projectNotes(folder);
   return `\n\nYou are Lotus's coding agent, working in the user's project folder: ${folder}.${git}
 Relative paths start in that folder. You change the real files there: the user expects working code, not advice.
 How to work:
-- Look first: find the files that matter (the file list below, files.search for names and text), then read them with files.read before you change them.
+- Look first: find the files that matter (the map below names each file's functions and classes; files.search finds text, or patterns with regex true, in files picked with glob such as "*.py"), then read them with files.read before you change them.
+- files.read shows each line with its number ("12| "). The number is not part of the file: never copy it into files.edit or files.write. For a long file, read only the part you need with start_line and end_line.
+- Read each file once, and again only after it changed. Don't keep re-reading: what you read stays in your earlier steps.
 - Make the change in the project's files. Change part of a file with files.edit (copy the old text exactly). Write a new file, or rewrite a whole file, with files.write (the whole content, never "…rest unchanged"). Rename or move with files.move and delete with files.delete; then fix every import, link and test that used the old name.
 - Keep the project's style, language and structure. Change only what the request needs, and keep everything that already worked working.
 - Check your work: read the changed parts back, and run small checks with code.run when it helps (it runs in its own empty folder: pass project files in inputs).
 - For a job of several steps, call plan.set first and tick the steps off with plan.check.
 - If something is truly the user's choice, use ask.user; otherwise decide sensibly yourself and finish the job.
-- Never paste whole files into your answer. Finish with a short summary: which files you changed and what to try.
-Files in the project:
+- Never paste whole files into your answer. Finish with a short summary: which files you changed and what to try.${notes ? `
+The project's own notes for you (follow them; the user's request wins where they differ):
+${notes}` : ''}
+Files in the project (with the names each code file defines):
 ${projectOutline(folder)}`;
 }
