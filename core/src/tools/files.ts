@@ -183,6 +183,14 @@ export function unnumber(text: string): string | null {
  * (a blank line copied as " " still matches an empty one). The first line may start part-way into a
  * line (its indentation left out). Only when it is there exactly once. Returns the range to replace.
  */
+/** 0.49: lines 2 onwards without one leading space, when every one of them that has text starts with a space (null otherwise). */
+export function dedentOne(text: string): string | null {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const rest = lines.slice(1).filter((l) => l.trim());
+  if (!rest.length || !rest.every((l) => l.startsWith(' '))) return null;
+  return [lines[0], ...lines.slice(1).map((l) => (l.startsWith(' ') ? l.slice(1) : l))].join('\n');
+}
+
 export function looseMatch(text: string, passage: string): { start: number; end: number } | null {
   const want = passage.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd());
   while (want.length && !want[0]) want.shift();
@@ -430,13 +438,17 @@ export const filesEdit: Tool = {
     const f = crlf ? find.replace(/\r?\n/g, '\r\n') : find, rp = crlf ? repl.replace(/\r?\n/g, '\r\n') : repl;
     const count = before.split(f).length - 1;
     // 0.49: a passage that differs only by spaces at line ends (seen in the 0.49 bench: a blank line copied
-    // from files.read as " ") still means those lines, when they appear exactly once.
+    // from files.read as " "), or whose lines after the first carry one extra space at the start (the model
+    // dropped "12|" but kept the space after it), still means those lines when they fit exactly one place.
     if (!count) {
-      const loose = looseMatch(before, f);
-      if (loose) {
-        const eol = before.includes('\r\n') ? '\r\n' : '\n';
-        const out = before.slice(0, loose.start) + rp.replace(/\r?\n/g, eol) + before.slice(loose.end);
-        writeFileSync(r.path, out);
+      const eol = before.includes('\r\n') ? '\r\n' : '\n';
+      const shifted = dedentOne(find);
+      const tries: [string, string][] = [[find, repl], ...(shifted !== null ? [[shifted, dedentOne(repl) ?? repl] as [string, string]] : [])];
+      for (const [tf, tr] of tries) {
+        const exact = tf !== find ? before.split(tf.replace(/\r?\n/g, eol)).length - 1 : 0;
+        const at = exact === 1 ? { start: before.indexOf(tf.replace(/\r?\n/g, eol)), end: before.indexOf(tf.replace(/\r?\n/g, eol)) + tf.replace(/\r?\n/g, eol).length } : exact > 1 ? null : looseMatch(before, tf);
+        if (!at) continue;
+        writeFileSync(r.path, before.slice(0, at.start) + tr.replace(/\r?\n/g, eol) + before.slice(at.end));
         changedFile(ctx);
         return { ok: true, text: `Changed 1 place in ${r.path} (${fmtSize(statSync(r.path).size)}).`, summary: `Edited ${basename(r.path)}`, data: { path: r.path } };
       }

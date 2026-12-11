@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codingPrompt, projectNotes, projectOutline, symbolsIn } from '../src/agent/coding';
-import { filesEdit, filesRead, filesSearch, globTest, looseMatch, newReadLog, numberLines, READ_LINES, READS_BEFORE_NUDGE, unnumber } from '../src/tools/files';
+import { filesEdit, filesRead, filesSearch, globTest, looseMatch, dedentOne, newReadLog, numberLines, READ_LINES, READS_BEFORE_NUDGE, unnumber } from '../src/tools/files';
 import type { ToolCtx } from '../src/agent/types';
 
 const dirs: string[] = [];
@@ -189,5 +189,19 @@ describe('edits that differ only by spaces at line ends (0.49 bench)', () => {
     const two = put(tmp('loose2'), { 'a.js': 'x();\n\ny();\nx();\n\ny();\n' });
     expect((await filesEdit.run({ path: 'a.js', find: 'x();\n \ny();', replace: 'z();' }, ctxFor([two], true))).summary).toBe('Passage not found');
     expect(looseMatch('a\nb\n', 'zz\nb')).toBeNull();
+  });
+});
+
+describe('a passage whose later lines keep the space after "N|" (0.49b bench)', () => {
+  test('one extra leading space on lines 2+ is taken off find and replace, when it fits one place', async () => {
+    const d = put(tmp('shift'), { 'counter.js': 'class Counter {\n  constructor() {\n    this.value = 0;\n  }\n}\n' });
+    const ctx = ctxFor([d], true);
+    const r = await filesEdit.run({ path: 'counter.js', find: '  constructor() {\n     this.value = 0;', replace: '  constructor(step = 1) {\n     this.value = 0;\n     this.step = step;' }, ctx);
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(d, 'counter.js'), 'utf8')).toBe('class Counter {\n  constructor(step = 1) {\n    this.value = 0;\n    this.step = step;\n  }\n}\n');
+    expect(dedentOne('a\n b\n\n c')).toBe('a\nb\n\nc');
+    expect(dedentOne('a\n b\nc')).toBeNull();
+    // A passage that really isn't there still fails.
+    expect((await filesEdit.run({ path: 'counter.js', find: '  constructor() {\n     this.nope = 1;', replace: 'x' }, ctx)).summary).toBe('Passage not found');
   });
 });
