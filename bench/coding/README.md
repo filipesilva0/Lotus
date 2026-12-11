@@ -43,7 +43,8 @@ downloaded into that Lotus Studio folder first, so it also appears in the app. C
 while the bench runs, so the test has the graphics card to itself.
 
 Each job gets a fresh Lotus core with a throwaway data folder, so your real Lotus data is not touched.
-It runs like Work mode does today: the same system prompt, the job's folder attached, the same
+It runs like Work mode does today: the same system prompt, the job's folder attached (so from 0.48 Work
+switches to coding mode, as it does for a user with a code project), the same
 context window Work sends (4096 unless `--ctx` says otherwise), Think off unless `--think` says otherwise.
 Approvals and plan checks are answered "go ahead"; questions are answered "decide yourself and finish".
 
@@ -63,11 +64,11 @@ Compare runs only within a size class (small ~4B, medium ~8-14B, large 20B+), on
 
 ```
 node bench/coding/self-test.mjs                                    # start fails, answer passes, per job
-node bench/coding/run.mjs --fake perfect --min-solved 29           # Work mode end to end, scripted model
+node bench/coding/run.mjs --fake perfect --min-solved 30           # Work mode end to end, scripted model
 ```
 
-The scripted "perfect" model writes each reference answer through Work mode's own tools. It solves
-29 of 30: job 23 needs a file renamed, and Lotus has no tool to delete or rename a file yet.
+The scripted "perfect" model writes each reference answer through Work mode's own tools, and deletes
+the file job 23 renames with coding mode's files.delete (0.48), so it solves all 30.
 CI runs both on every pull request.
 
 ## Adding a job

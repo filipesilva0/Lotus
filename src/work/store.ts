@@ -14,6 +14,7 @@ import { speak, voicePrefs } from '../voice/voice';
 import { thinkLevelOf, type ThinkLevel } from '../chat/thinkLevel';
 import { replyNotes } from '../chat/language';
 import { NOTES_CLOSE, NOTES_OPEN } from '../chat/promptCache';
+import { effectiveNumCtx } from '../hardware/monitor';
 
 export const WORK_KEY = 'lotus.work.v1';
 
@@ -30,6 +31,8 @@ export interface WorkMsg {
   attached?: string;
   /** 0.38: what the person sees as their message when a form (Video page) wrote longer instructions for the model. */
   shown?: string;
+  /** 0.48: the project folder this reply worked in, when Work switched to coding mode (shown as a "Coding" label). */
+  coding?: string;
   /** 0.11.0: the model's reasoning before and between steps, how long it took, and its speed. */
   thinking?: string;
   thinkingMs?: number;
@@ -221,7 +224,7 @@ export function useWork(settings: LotusSettings) {
       setRunning((r) => ({ ...r, [workId]: { runId: '', ctrl } }));
       const done = await runAgent({
         model: s.selectedModel, prompt: t, workId, memoryOn: s.autoMemory !== false, web: true, folders: [...(item.folder ? [item.folder] : []), ...(s.agentFolders ?? [])],
-        options: { temperature: s.temperature, topP: s.topP, topK: s.topK, numCtx: s.contextWindow },
+        options: { temperature: s.temperature, topP: s.topP, topK: s.topK, numCtx: effectiveNumCtx() },
         // 0.21: Think works as in Chat: the model reasons in its own turns (shown in the Thinking pill), and
         // the tool turns stay plain. Before, `options.think` made every turn reason, and on engines that
         // don't send reasoning apart that reasoning came out as the answer's text.
@@ -250,6 +253,7 @@ export function useWork(settings: LotusSettings) {
           if (end) void refreshArtifacts(workId); // a helper saves its files in the same work folder
           reportActivity({ id: `agent-${h.id}`, kind: 'build', agent: h.name, label: `${h.name} · ${end ? (h.status === 'done' ? 'Done' : h.status === 'error' ? 'Failed' : 'Stopped') : h.status === 'queued' ? 'Waiting its turn' : `${h.current ?? 'Working'}${h.steps ? ` · ${h.steps} step${h.steps === 1 ? '' : 's'}` : ''}`}`, done: end });
         }
+        else if (e.kind === 'coding') patchMsg(workId, reply.id, (m) => ({ ...m, coding: e.folder }));
         else if (e.kind === 'reset') patchMsg(workId, reply.id, (m) => ({ ...m, content: m.content.slice(0, e.keep) }));
         else if (e.kind === 'step') {
           // Thinking ends when the model starts acting (a step) or writing (a token).

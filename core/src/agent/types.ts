@@ -45,6 +45,8 @@ export interface ToolCtx {
   memoryOn: boolean;
   /** 0.22: the chat this run answers (memory.save puts chat notes here; memory.search reads them). */
   chatId?: string;
+  /** 0.48: a coding run (Work with a code project): files.write replaces by default. */
+  coding?: boolean;
   /** Work mode: the folder this piece of work keeps its artifacts in (Lotus Studio/Work/<id>). */
   workDir?: string;
   /** Asks the user a question and waits for the answer (typed, a picked option, or spoken). */
@@ -84,7 +86,7 @@ export interface Tool {
    * Says why this particular call destroys something (emptying a file…), or null. Such a call always
    * waits for Allow, even in "Never ask" (deny rules still come first).
    */
-  destructive?: (args: Record<string, unknown>, ctx: Pick<ToolCtx, 'folders'>) => string | null;
+  destructive?: (args: Record<string, unknown>, ctx: Pick<ToolCtx, 'folders' | 'coding'>) => string | null;
   /**
    * 0.27: the files this call is about to create or change (absolute paths), so Lotus can keep a copy
    * first (checkpoints.ts). Absent = the tool doesn't touch the user's files.
@@ -131,7 +133,9 @@ export type AgentEvent =
   /** 0.11.0: a helper agent was deployed, moved on, or finished (the Work page and the island show it). */
   | { kind: 'helper'; helper: HelperInfo }
   /** 0.27: Lotus kept a copy of files before this run changed them (checkpoint id = the run id; `files` in total). */
-  | { kind: 'checkpoint'; id: string; files: number };
+  | { kind: 'checkpoint'; id: string; files: number }
+  /** 0.48: this Work run is in coding mode, working in this project folder. */
+  | { kind: 'coding'; folder: string };
 
 /** One helper agent of a run, as the windows show it. */
 export interface HelperInfo {

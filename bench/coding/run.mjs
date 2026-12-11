@@ -194,6 +194,10 @@ function fakeOllama(kind) {
       const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (f !== '.delete') files.push(p); } };
       walk(sol);
       turn = { calls: files.map((p) => ({ name: 'files_write', args: { path: join(fakeProject, relative(sol, p)), content: readFileSync(p, 'utf8'), mode: 'overwrite' } })) };
+    } else if (!called('files_delete') && existsSync(join(fakeJob.dir, 'solution', '.delete')) && b.tools.some((t) => t.function?.name === 'files_delete')) {
+      // Files the answer no longer has (solution/.delete, one path per line), with the coding mode's delete tool.
+      const gone = readFileSync(join(fakeJob.dir, 'solution', '.delete'), 'utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      turn = { calls: gone.map((rel) => ({ name: 'files_delete', args: { path: join(fakeProject, rel) } })) };
     } else turn = { content: 'Done: I changed the files in your project.' };
     const lines = [];
     if (turn.content) lines.push({ message: { role: 'assistant', content: turn.content }, done: false });

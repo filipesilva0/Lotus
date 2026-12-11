@@ -49,13 +49,13 @@ jobs:
       - run: bun test
       # The Work mode coding bench (bench/coding): every job's starting files must fail its hidden checks
       # and its reference answer must pass them, and the runner must drive Work mode end to end with a
-      # scripted model (29 of 30: Lotus can't delete or rename a file yet, which job 23 needs).
+      # scripted model (all 30: job 23 deletes the old file with coding mode's files.delete).
       - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: Coding bench self-test
         working-directory: .
-        run: node bench/coding/self-test.mjs && node bench/coding/run.mjs --fake perfect --min-solved 29 --out /tmp/bench
+        run: node bench/coding/self-test.mjs && node bench/coding/run.mjs --fake perfect --min-solved 30 --out /tmp/bench
 
   frontend:
     name: Frontend type check
