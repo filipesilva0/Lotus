@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codingPrompt, projectNotes, projectOutline, symbolsIn } from '../src/agent/coding';
+import { codingPrompt, projectFacts, projectNotes, projectOutline, symbolsIn } from '../src/agent/coding';
 import { filesEdit, filesRead, filesSearch, globTest, looseMatch, dedentOne, reindent, shiftMatch, newReadLog, numberLines, READ_LINES, READS_BEFORE_NUDGE, unnumber } from '../src/tools/files';
 import type { ToolCtx } from '../src/agent/types';
 
@@ -231,5 +231,37 @@ describe('a passage indented differently from the file (0.49c bench)', () => {
     expect(reindent('a\n  b\n\nc', 2, '    ')).toBe('  a\n    b\n\n  c');
     expect(reindent('    a\n      b', -4, '')).toBe('a\n  b');
     expect(shiftMatch('x\n', 'nope')).toBeNull();
+  });
+});
+
+describe('project facts and the hard stop on re-reading (0.49e bench)', () => {
+  test('module style, tests, Windows and classic page scripts go into the prompt', () => {
+    const esm = put(tmp('esm'), { 'package.json': '{"type":"module","scripts":{"test":"node --test"}}', 'server.js': 'x' });
+    const f = projectFacts(esm, 'win32');
+    expect(f[0]).toContain('Windows');
+    expect(f.join('\n')).toContain('never require()');
+    expect(f.join('\n')).toContain('"npm test" runs node --test');
+    expect(codingPrompt(esm)).toContain('Facts about this project');
+    const cjs = put(tmp('cjs'), { 'package.json': '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' });
+    expect(projectFacts(cjs, 'linux').join('\n')).toContain('CommonJS');
+    expect(projectFacts(cjs, 'linux').join('\n')).not.toContain('npm test');
+    const page = put(tmp('page'), { 'index.html': '<script src="game.js"></script><script type="module" src="ui.js"></script>' });
+    const pf = projectFacts(page, 'linux').join('\n');
+    expect(pf).toContain('index.html loads game.js as classic script: no import/export');
+    expect(pf).toContain('ui.js as ES module');
+    const py = put(tmp('py'), { 'app.py': 'x', 'test_app.py': 'x' });
+    expect(projectFacts(py, 'linux').join('\n')).toContain('test_*.py');
+    expect(projectFacts(put(tmp('none'), { 'a.txt': 'x' }), 'linux')).toEqual([]);
+  });
+
+  test('the 6th read of the same unchanged part is refused', async () => {
+    const f = put(tmp('stop'), { 'g.py': 'x = 1\ny = 2\n' });
+    const ctx = ctxFor([f], true);
+    for (let i = 0; i < 5; i++) await filesRead.run({ path: 'g.py' }, ctx);
+    const r = await filesRead.run({ path: 'g.py' }, ctx);
+    expect(r.ok).toBe(false);
+    expect(r.summary).toBe('Read again too often');
+    // Another part of the file is still fine.
+    expect((await filesRead.run({ path: 'g.py', start_line: 1, end_line: 1 }, ctx)).ok).toBe(true);
   });
 });

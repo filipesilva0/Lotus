@@ -304,6 +304,11 @@ export const filesRead: Tool = {
       log.seen.set(key, times);
       // The third time: a short note (the text is in its earlier steps). From the fourth, the text again with a
       // firm next step: the 0.49d bench showed Qwen 3 Coder 30B asking 26 times when it never got it back.
+      // From the 6th: a hard stop (0.49e bench: the 30B read a 9-line file 36 times with the text and the note).
+      if (times >= 6) {
+        const note = readingNote(ctx);
+        return { ok: false, text: `Lotus refused to read ${basename(r.path)} lines ${range} again: you have read it ${times - 1} times and it has not changed. Do not call files.read on it again. Make the change now with files.write (the whole new file) or files.edit, or give your answer.${note ? `\n\n${note}` : ''}`, summary: 'Read again too often' };
+      }
       if (times === 3) {
         const note = readingNote(ctx);
         return { ok: true, text: `You have already read ${basename(r.path)} lines ${range} ${times - 1} times and it has not changed since: its text is in your earlier steps. Don't read it again. Use what you read: change the file with files.edit, read a different part with start_line and end_line, or answer.${note ? `\n\n${note}` : ''}`, summary: `${summary} (already read)`, data: { path: r.path } };

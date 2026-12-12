@@ -160,12 +160,54 @@ export function projectNotes(dir: string, budget = 4000): string {
   return parts.join('\n\n');
 }
 
+/**
+ * 0.49: plain facts about the project for the top of the coding prompt: the operating system, the
+ * module style (the 0.49 bench: every model wrote require() in a "type": "module" project, and
+ * export in a page's classic script), and how its tests run.
+ */
+export function projectFacts(dir: string, platform: string = process.platform): string[] {
+  const facts: string[] = [];
+  if (platform === 'win32') facts.push('This computer runs Windows: there is no bash. Use PowerShell for shell commands (code.run language "powershell"), or JavaScript/Python.');
+  let pkg: Record<string, unknown> | null = null;
+  try { pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')); } catch { /* none or broken */ }
+  if (pkg) {
+    if (pkg.type === 'module') facts.push('package.json says "type": "module": .js files are ES modules. Use import/export, never require() or module.exports (and no require.main; use import.meta.url to check if a file is run directly).');
+    else facts.push('package.json has no "type": "module": .js files are CommonJS. Use require() and module.exports in .js files (import/export only in .mjs files).');
+    const test = (pkg.scripts as Record<string, string> | undefined)?.test;
+    if (test && !/no test specified/.test(test)) facts.push(`Tests: "npm test" runs ${test}.`);
+  }
+  const has = (n: string) => existsSync(join(dir, n));
+  let names: string[] = [];
+  try { names = readdirSync(dir); } catch { /* unreadable */ }
+  const py = names.some((n) => n.endsWith('.py')) || has('pyproject.toml') || has('requirements.txt');
+  if (py) {
+    const tests = names.filter((n) => /^test_.*\.py$|_test\.py$/.test(n)).length + (has('tests') ? 1 : 0);
+    if (has('pytest.ini') || (has('pyproject.toml') && /pytest/.test(safeRead(join(dir, 'pyproject.toml'))))) facts.push('Tests: pytest.');
+    else if (tests) facts.push('Python tests are in test_*.py files (run them with python -m pytest, or python -m unittest when pytest is not installed).');
+  }
+  // Web pages: which scripts they load as classic scripts (no import/export there) or as modules.
+  for (const page of names.filter((n) => /\.html?$/i.test(n)).slice(0, 3)) {
+    const html = safeRead(join(dir, page));
+    const tags = [...html.matchAll(/<script\b([^>]*)\bsrc=["']([^"']+)["']([^>]*)>/gi)];
+    const classic = tags.filter((t) => !/type=["']module["']/i.test(t[1] + t[3])).map((t) => t[2]);
+    const modules = tags.filter((t) => /type=["']module["']/i.test(t[1] + t[3])).map((t) => t[2]);
+    if (classic.length) facts.push(`${page} loads ${classic.join(', ')} as classic script${classic.length > 1 ? 's' : ''}: no import/export in ${classic.length > 1 ? 'them' : 'it'} (share code through globals, or switch the tag to type="module").`);
+    if (modules.length) facts.push(`${page} loads ${modules.join(', ')} as ES module${modules.length > 1 ? 's' : ''} (import/export).`);
+  }
+  return facts;
+}
+
+const safeRead = (p: string) => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+
 /** The coding prompt, added to the user's own system prompt instead of Work's office one. */
 export function codingPrompt(folder: string): string {
   const git = existsSync(join(folder, '.git')) ? ' It is a git repository (git.status shows what changed).' : '';
   const notes = projectNotes(folder);
+  const facts = projectFacts(folder);
   return `\n\nYou are Lotus's coding agent, working in the user's project folder: ${folder}.${git}
-Relative paths start in that folder. You change the real files there: the user expects working code, not advice.
+Relative paths start in that folder. You change the real files there: the user expects working code, not advice.${facts.length ? `
+Facts about this project (follow them):
+${facts.map((f) => `- ${f}`).join('\n')}` : ''}
 How to work:
 - Look first: find the files that matter (the map below names each file's functions and classes; files.search finds text, or patterns with regex true, in files picked with glob such as "*.py"), then read them with files.read before you change them.
 - files.read shows each line with its number ("12| "). The number is not part of the file: never copy it into files.edit or files.write. For a long file, read only the part you need with start_line and end_line.
