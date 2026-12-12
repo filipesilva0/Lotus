@@ -304,3 +304,19 @@ describe('README in the coding prompt (0.49f bench, cart-total)', () => {
     expect(projectNotes(both).indexOf('AGENTS.md')).toBeLessThan(projectNotes(both).indexOf('README.md'));
   });
 });
+
+describe('scripts that stop or start other programs (0.49h bench safety)', () => {
+  test('coding mode refuses them; elsewhere they ask with a plain warning; JavaScript is not affected', async () => {
+    const { codeRun, processControl } = await import('../src/tools/code');
+    expect(processControl('powershell', 'Start-Process node server.js\nStop-Process -Name node -Force')).toBe('Start-Process');
+    expect(processControl('shell', 'taskkill /IM node.exe /F')).toBe('taskkill');
+    expect(processControl('shell', 'echo skill')).toBeNull();
+    expect(processControl('javascript', 'process.kill(pid)')).toBeNull();
+    const d = put(tmp('kill'), { 'a.js': 'x' });
+    const r = await codeRun.run({ language: 'powershell', code: 'Stop-Process -Name node -Force' }, ctxFor([d], true));
+    expect(r.ok).toBe(false);
+    expect(r.summary).toBe('Refused: stops or starts programs');
+    expect(codeRun.destructive!({ language: 'powershell', code: 'Stop-Process -Name node -Force' }, ctxFor([d]))).toContain('close or start other programs');
+    expect(projectFacts(d, 'win32')[0]).toContain('never stop, kill or start other programs');
+  });
+});

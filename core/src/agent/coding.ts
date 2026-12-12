@@ -178,7 +178,7 @@ const names = (dir: string) => { try { return readdirSync(dir); } catch { return
  */
 export function projectFacts(dir: string, platform: string = process.platform): string[] {
   const facts: string[] = [];
-  if (platform === 'win32') facts.push('This computer runs Windows: there is no bash. Use PowerShell for shell commands (code.run language "powershell"), or JavaScript/Python.');
+  if (platform === 'win32') facts.push('This computer runs Windows: there is no bash. Test code with code.run in JavaScript or Python; never stop, kill or start other programs (no Stop-Process, taskkill or kill).');
   let pkg: Record<string, unknown> | null = null;
   try { pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')); } catch { /* none or broken */ }
   if (pkg) {
