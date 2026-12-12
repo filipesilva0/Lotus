@@ -274,3 +274,21 @@ describe('blank-line runs (0.49f bench)', () => {
     expect(readFileSync(join(d, 'storage.py'), 'utf8')).toBe('def to_dict(m):\n    return {"email": m.email}\n\n\ndef from_dict(d):\n    return None\n');
   });
 });
+
+describe('line 1 only mis-indented, and half-numbered passages (0.49f bench, Gemma)', () => {
+  test('an extra space on line 1 only still matches, and the new first line takes the file indentation', async () => {
+    const d = put(tmp('first'), { 'bank.js': 'class Bank {\n  deposit(id, amount) {\n    this.add(id, amount);\n  }\n}\n' });
+    const r = await filesEdit.run({ path: 'bank.js', find: '   deposit(id, amount) {\n    this.add(id, amount);', replace: '   deposit(id, amount) {\n    if (amount <= 0) throw new Error("bad");\n    this.add(id, amount);' }, ctxFor([d], true));
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(d, 'bank.js'), 'utf8')).toBe('class Bank {\n  deposit(id, amount) {\n    if (amount <= 0) throw new Error("bad");\n    this.add(id, amount);\n  }\n}\n');
+  });
+
+  test('a passage numbered from line 2 on', async () => {
+    expect(unnumber('  render() {\n17|     a();\n18|     b();')).toBe('  render() {\n    a();\n    b();');
+    expect(unnumber('x\n1| 2\n5| 3')).toBeNull();
+    const d = put(tmp('half'), { 'c.js': 'x\n  render() {\n    a();\n    b();\n  }\n' });
+    const r = await filesEdit.run({ path: 'c.js', find: '  render() {\n3|     a();\n4|     b();', replace: '  render() {\n3|     a();\n4|     c();' }, ctxFor([d], true));
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(d, 'c.js'), 'utf8')).toBe('x\n  render() {\n    a();\n    c();\n  }\n');
+  });
+});

@@ -174,8 +174,14 @@ export function numberLines(text: string, start = 1, end = Infinity): { text: st
 export function unnumber(text: string): string | null {
   const lines = text.split(/\r?\n/);
   const filled = lines.filter((l) => l.trim());
-  if (!filled.length || !filled.every((l) => /^\s*\d+\| ?/.test(l))) return null;
-  return lines.map((l) => l.replace(/^\s*\d+\| ?/, '')).join('\n');
+  const rx = /^\s*(\d+)\|(?: |$)/;
+  if (!filled.length) return null;
+  if (filled.every((l) => rx.test(l))) return lines.map((l) => l.replace(/^\s*\d+\| ?/, '')).join('\n');
+  // 0.49f bench: a half-numbered passage (line 1 without its number, the rest with). Take numbers off only
+  // when at least two lines have them and they count up with the lines, so code like "1| 2" stays.
+  const numbered = lines.map((l, i) => { const m = rx.exec(l); return m ? { i, n: Number(m[1]) } : null; }).filter((x): x is { i: number; n: number } => !!x);
+  if (numbered.length < 2 || !numbered.every((x) => x.n - x.i === numbered[0].n - numbered[0].i)) return null;
+  return lines.map((l) => (rx.test(l) ? l.replace(/^\s*\d+\| ?/, '') : l)).join('\n');
 }
 
 /**
@@ -199,35 +205,40 @@ const indentOf = (l: string) => l.length - l.trimStart().length;
  * line-end spaces, only where it fits exactly one place; `shift` is how many characters to add (or take
  * off) at the start of each line of the replacement.
  */
-export function shiftMatch(text: string, passage: string): { start: number; end: number; shift: number; pad: string } | null {
+export function shiftMatch(text: string, passage: string): { start: number; end: number; shift: number; pad: string; first: { want: number; file: string } | null } | null {
   const want = passage.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd());
   while (want.length && !want[0]) want.shift();
   while (want.length && !want[want.length - 1]) want.pop();
   if (!want.length) return null;
-  const base = Math.min(...want.filter(Boolean).map(indentOf));
+  // The first line may be indented anyhow (0.49f bench: one extra space on line 1 only); the others set the shift.
+  const rest = want.slice(1).filter(Boolean);
+  const free = rest.length > 0;
+  const base = Math.min(...(free ? rest : want).map(indentOf));
   // Runs of blank lines count as one gap (0.49f bench: one blank line sent where Python had two).
   const flat: string[] = [];
-  for (const l of want.map((x) => x.slice(base))) if (l || flat[flat.length - 1] !== '') flat.push(l);
+  for (const [j, l] of want.entries()) { const x = j === 0 && free ? l.trimStart() : l.slice(base); if (x || flat[flat.length - 1] !== '') flat.push(x); }
   const lines = text.split('\n');
   const starts: number[] = [];
   let pos = 0;
   for (const l of lines) { starts.push(pos); pos += l.length + 1; }
   const clean = lines.map((l) => l.replace(/\r$/, '').trimEnd());
   /** The file's lines from i that match flat at one indentation: the index of the last one, or -1. */
-  const tryAt = (i: number): { last: number; indent: string } | -1 => {
+  const tryAt = (i: number): { last: number; indent: string; first: string } | -1 => {
     let k = i, at = -1, indent = '';
-    for (const w of flat) {
+    const first = clean[i].slice(0, indentOf(clean[i]));
+    for (const [j, w] of flat.entries()) {
       if (!w) { if (k >= clean.length || clean[k]) return -1; while (k < clean.length && !clean[k]) k++; continue; }
       if (k >= clean.length || !clean[k]) return -1;
+      if (j === 0 && free) { if (clean[k].trimStart() !== w) return -1; k++; continue; }
       const ind = indentOf(clean[k]);
       // The indentation the first line sets, plus the passage's own relative indentation.
       if (at < 0) { at = ind - indentOf(w); if (at < 0) return -1; indent = clean[k].slice(0, at); }
       if (clean[k].slice(0, at).trim() || clean[k].slice(at) !== w) return -1;
       k++;
     }
-    return { last: k - 1, indent };
+    return { last: k - 1, indent, first };
   };
-  let hit: { i: number; last: number; indent: string } | null = null;
+  let hit: { i: number; last: number; indent: string; first: string } | null = null;
   for (let i = 0; i < clean.length; i++) {
     if (!clean[i]) continue;
     const m = tryAt(i);
@@ -236,7 +247,7 @@ export function shiftMatch(text: string, passage: string): { start: number; end:
     hit = { i, ...m };
   }
   if (!hit) return null;
-  return { start: starts[hit.i], end: starts[hit.last] + clean[hit.last].length, shift: hit.indent.length - base, pad: hit.indent };
+  return { start: starts[hit.i], end: starts[hit.last] + clean[hit.last].length, shift: hit.indent.length - base, pad: hit.indent, first: free ? { want: indentOf(want[0]), file: hit.first } : null };
 }
 
 /** The replacement moved by `shift` characters of indentation (added from `pad`, or taken off). */
@@ -526,7 +537,11 @@ export const filesEdit: Tool = {
       const moved = shiftMatch(before, find);
       if (moved) {
         // Replace from the start of the first line: the replacement is re-indented to fit there.
-        const fixed = reindent(repl.replace(/^(?:[ \t]*\r?\n)+/, ''), moved.shift, moved.pad);
+        const body = repl.replace(/^(?:[ \t]*\r?\n)+/, '');
+        let fixed = reindent(body, moved.shift, moved.pad);
+        // The first line was matched at whatever indentation it had: the replacement's first line, when it
+        // starts like the passage's, takes the file's own indentation instead.
+        if (moved.first && indentOf(body) === moved.first.want) fixed = moved.first.file + fixed.trimStart();
         writeFileSync(r.path, before.slice(0, moved.start) + fixed.replace(/\r?\n/g, eol).replace(/\s+$/, '') + before.slice(moved.end));
         changedFile(ctx);
         return { ok: true, text: `Changed 1 place in ${r.path} (${fmtSize(statSync(r.path).size)}). (Your passage was indented differently from the file; Lotus matched it and indented your new text the same way as the file.)`, summary: `Edited ${basename(r.path)}`, data: { path: r.path } };
