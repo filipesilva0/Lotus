@@ -332,6 +332,9 @@ describe('a new app in an empty folder or one with only a README (0.49i bench)',
     const pick = (folder: string, said: string) => codingFolder({ workId: 'w', folders: [folder], allowed, studio, said });
     expect(pick(readmeOnly, 'Make a sign-up page for my newsletter in this folder.')).toBe(readmeOnly);
     expect(pick(empty, 'Build a snake game')).toBe(empty);
+    const csv = put(tmp('csvonly'), { 'sales.csv': 'a,b\n1,2' });
+    expect(codingFolder({ workId: 'w', folders: [csv], allowed: [...allowed, csv], studio, said: 'Write stats.py, a script I run as: python stats.py data.csv.' })).toBe(csv);
+    expect(codingFolder({ workId: 'w', folders: [csv], allowed: [...allowed, csv], studio, said: 'What is the total in sales.csv?' })).toBeNull();
     expect(pick(readmeOnly, 'Summarise the readme')).toBeNull();
     expect(pick(docx, 'Make a page about this report')).toBeNull();
     expect(pick(docx, 'fix the typos in the report')).toBeNull();

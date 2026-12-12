@@ -33,6 +33,12 @@ export const CODE_WORDS = /\b(code|coding|bug|bugs|fix|function|method|class|scr
 
 /** Requests to build something new in code ("make a snake game", "create a sign-up page in this folder"). */
 export const NEW_APP_WORDS = /\b(make|build|create|write|code|program|develop|start)\b[^.?!]{0,80}\b(app|game|website|site|web ?page|page|html|script|program|cli|api|server|tool|extension|bot)\b/i;
+/** A request to build something, or to write a named code file ("Write stats.py, a script I run as…"). */
+export function newCode(said: string): boolean {
+  if (NEW_APP_WORDS.test(said)) return true;
+  if (!/\b(make|build|create|write|code|program|develop|start|add)\b/i.test(said)) return false;
+  return [...said.matchAll(/\b[\w-]+(\.[a-z0-9]{1,5})\b/gi)].some((m) => CODE_EXT.has(m[1].toLowerCase()));
+}
 const OFFICE_EXT = new Set(['.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf', '.epub', '.odt']);
 
 /** Counts code and document files in the top levels of a folder (quick: at most 400 entries). */
@@ -77,7 +83,7 @@ export function codingFolder(o: { workId?: string; folders?: string[]; allowed: 
   // 0.49: a new app or game starts in an empty folder, or one holding only a README (the 0.49i bench: the
   // three "from scratch" jobs never got coding mode, so their files went to Work's cards, outside the project).
   if (c.code > 0) return CODE_WORDS.test(o.said) ? attached : null;
-  return c.docs <= 2 && c.office === 0 && NEW_APP_WORDS.test(o.said) ? attached : null;
+  return c.docs <= 2 && c.office === 0 && newCode(o.said) ? attached : null;
 }
 
 /** 0.49: the names a code file defines (functions, classes, exported values), for the project map. */
