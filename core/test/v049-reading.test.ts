@@ -265,3 +265,12 @@ describe('project facts and the hard stop on re-reading (0.49e bench)', () => {
     expect((await filesRead.run({ path: 'g.py', start_line: 1, end_line: 1 }, ctx)).ok).toBe(true);
   });
 });
+
+describe('blank-line runs (0.49f bench)', () => {
+  test('one blank line in the passage matches two in the file', async () => {
+    const d = put(tmp('blanks'), { 'storage.py': 'def to_dict(m):\n    return {}\n\n\ndef from_dict(d):\n    return None\n' });
+    const r = await filesEdit.run({ path: 'storage.py', find: 'def to_dict(m):\n    return {}\n\ndef from_dict(d):', replace: 'def to_dict(m):\n    return {"email": m.email}\n\n\ndef from_dict(d):' }, ctxFor([d], true));
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(d, 'storage.py'), 'utf8')).toBe('def to_dict(m):\n    return {"email": m.email}\n\n\ndef from_dict(d):\n    return None\n');
+  });
+});

@@ -205,25 +205,38 @@ export function shiftMatch(text: string, passage: string): { start: number; end:
   while (want.length && !want[want.length - 1]) want.pop();
   if (!want.length) return null;
   const base = Math.min(...want.filter(Boolean).map(indentOf));
-  const flat = want.map((l) => l.slice(base));
+  // Runs of blank lines count as one gap (0.49f bench: one blank line sent where Python had two).
+  const flat: string[] = [];
+  for (const l of want.map((x) => x.slice(base))) if (l || flat[flat.length - 1] !== '') flat.push(l);
   const lines = text.split('\n');
   const starts: number[] = [];
   let pos = 0;
   for (const l of lines) { starts.push(pos); pos += l.length + 1; }
   const clean = lines.map((l) => l.replace(/\r$/, '').trimEnd());
-  let hit: { i: number; indent: string } | null = null;
-  for (let i = 0; i + flat.length <= clean.length; i++) {
+  /** The file's lines from i that match flat at one indentation: the index of the last one, or -1. */
+  const tryAt = (i: number): { last: number; indent: string } | -1 => {
+    let k = i, at = -1, indent = '';
+    for (const w of flat) {
+      if (!w) { if (k >= clean.length || clean[k]) return -1; while (k < clean.length && !clean[k]) k++; continue; }
+      if (k >= clean.length || !clean[k]) return -1;
+      const ind = indentOf(clean[k]);
+      // The indentation the first line sets, plus the passage's own relative indentation.
+      if (at < 0) { at = ind - indentOf(w); if (at < 0) return -1; indent = clean[k].slice(0, at); }
+      if (clean[k].slice(0, at).trim() || clean[k].slice(at) !== w) return -1;
+      k++;
+    }
+    return { last: k - 1, indent };
+  };
+  let hit: { i: number; last: number; indent: string } | null = null;
+  for (let i = 0; i < clean.length; i++) {
     if (!clean[i]) continue;
-    const win = clean.slice(i, i + flat.length);
-    if (win.some((l, j) => !l !== !flat[j])) continue;
-    const at = Math.min(...win.filter(Boolean).map(indentOf));
-    if (!win.every((l, j) => !l || l.slice(at) === flat[j])) continue;
+    const m = tryAt(i);
+    if (m === -1) continue;
     if (hit) return null;
-    hit = { i, indent: win.find(Boolean)!.slice(0, at) };
+    hit = { i, ...m };
   }
   if (!hit) return null;
-  const last = hit.i + flat.length - 1;
-  return { start: starts[hit.i], end: starts[last] + clean[last].length, shift: hit.indent.length - base, pad: hit.indent };
+  return { start: starts[hit.i], end: starts[hit.last] + clean[hit.last].length, shift: hit.indent.length - base, pad: hit.indent };
 }
 
 /** The replacement moved by `shift` characters of indentation (added from `pad`, or taken off). */
