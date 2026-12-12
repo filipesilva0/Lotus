@@ -31,9 +31,13 @@ const DOC_EXT = new Set(['.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pd
 /** Requests about code, for a folder that holds a few code files among documents. */
 export const CODE_WORDS = /\b(code|coding|bug|bugs|fix|function|method|class|script|app|website|web ?page|game|tests?|unit ?tests?|compile|build|refactor|api|module|import|python|javascript|typescript|node|npm|html|css|react|endpoint|crash(es)?|error|exception|feature|cli)\b/i;
 
+/** Requests to build something new in code ("make a snake game", "create a sign-up page in this folder"). */
+export const NEW_APP_WORDS = /\b(make|build|create|write|code|program|develop|start)\b[^.?!]{0,80}\b(app|game|website|site|web ?page|page|html|script|program|cli|api|server|tool|extension|bot)\b/i;
+const OFFICE_EXT = new Set(['.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf', '.epub', '.odt']);
+
 /** Counts code and document files in the top levels of a folder (quick: at most 400 entries). */
-function census(dir: string): { code: number; docs: number; marker: boolean } {
-  let code = 0, docs = 0, seen = 0, marker = false;
+function census(dir: string): { code: number; docs: number; office: number; marker: boolean } {
+  let code = 0, docs = 0, office = 0, seen = 0, marker = false;
   const visit = (d: string, level: number) => {
     let names: string[];
     try { names = readdirSync(d); } catch { return; }
@@ -44,11 +48,11 @@ function census(dir: string): { code: number; docs: number; marker: boolean } {
       let st; try { st = statSync(full); } catch { continue; }
       if (st.isDirectory()) { if (level < 2 && !SKIP_DIRS.has(n.toLowerCase()) && !n.startsWith('.')) visit(full, level + 1); continue; }
       const e = extname(n).toLowerCase();
-      if (CODE_EXT.has(e)) code++; else if (DOC_EXT.has(e)) docs++;
+      if (CODE_EXT.has(e)) code++; else if (DOC_EXT.has(e)) { docs++; if (OFFICE_EXT.has(e)) office++; }
     }
   };
   visit(dir, 0);
-  return { code, docs, marker };
+  return { code, docs, office, marker };
 }
 
 /** Is this folder a software project (a project file, or more code than documents)? */
@@ -70,7 +74,10 @@ export function codingFolder(o: { workId?: string; folders?: string[]; allowed: 
   if (o.force === true) return attached;
   const c = census(attached);
   if (c.marker || (c.code > 0 && c.code >= c.docs)) return attached;
-  return c.code > 0 && CODE_WORDS.test(o.said) ? attached : null;
+  // 0.49: a new app or game starts in an empty folder, or one holding only a README (the 0.49i bench: the
+  // three "from scratch" jobs never got coding mode, so their files went to Work's cards, outside the project).
+  if (c.code > 0) return CODE_WORDS.test(o.said) ? attached : null;
+  return c.docs <= 2 && c.office === 0 && NEW_APP_WORDS.test(o.said) ? attached : null;
 }
 
 /** 0.49: the names a code file defines (functions, classes, exported values), for the project map. */

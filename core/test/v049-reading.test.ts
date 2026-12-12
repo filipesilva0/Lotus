@@ -320,3 +320,20 @@ describe('scripts that stop or start other programs (0.49h bench safety)', () =>
     expect(projectFacts(d, 'win32')[0]).toContain('never stop, kill or start other programs');
   });
 });
+
+describe('a new app in an empty folder or one with only a README (0.49i bench)', () => {
+  test('is coding mode when the request builds something; documents and other requests are not', async () => {
+    const { codingFolder } = await import('../src/agent/coding');
+    const studio = tmp('studio49');
+    const readmeOnly = put(tmp('newapp'), { 'README.md': 'Sign-up page goes here.' });
+    const empty = tmp('emptyapp');
+    const docx = put(tmp('docx'), { 'report.docx': 'x' });
+    const allowed = [readmeOnly, empty, docx, studio];
+    const pick = (folder: string, said: string) => codingFolder({ workId: 'w', folders: [folder], allowed, studio, said });
+    expect(pick(readmeOnly, 'Make a sign-up page for my newsletter in this folder.')).toBe(readmeOnly);
+    expect(pick(empty, 'Build a snake game')).toBe(empty);
+    expect(pick(readmeOnly, 'Summarise the readme')).toBeNull();
+    expect(pick(docx, 'Make a page about this report')).toBeNull();
+    expect(pick(docx, 'fix the typos in the report')).toBeNull();
+  });
+});
