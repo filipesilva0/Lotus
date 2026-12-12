@@ -165,7 +165,7 @@ describe('the project map and notes', () => {
     expect(notes).toContain('--- LOTUS.md ---\nUse tabs. Run npm test.');
     expect(notes).toContain('--- AGENTS.md ---');
     expect(notes).not.toContain('CLAUDE.md');
-    expect(codingPrompt(d)).toContain("The project's own notes for you");
+    expect(codingPrompt(d)).toContain("The project's own notes and README");
     expect(codingPrompt(d)).toContain('Never touch legacy/.');
     expect(projectNotes(put(tmp('nonotes'), { 'a.js': 'x' }))).toBe('');
     expect(codingPrompt(put(tmp('nonotes2'), { 'a.js': 'x' }))).not.toContain('own notes');
@@ -290,5 +290,17 @@ describe('line 1 only mis-indented, and half-numbered passages (0.49f bench, Gem
     const r = await filesEdit.run({ path: 'c.js', find: '  render() {\n3|     a();\n4|     b();', replace: '  render() {\n3|     a();\n4|     c();' }, ctxFor([d], true));
     expect(r.ok).toBe(true);
     expect(readFileSync(join(d, 'c.js'), 'utf8')).toBe('x\n  render() {\n    a();\n    c();\n  }\n');
+  });
+});
+
+describe('README in the coding prompt (0.49f bench, cart-total)', () => {
+  test('the start of README.md goes in after the agent notes, cut at 1,500 characters', () => {
+    const d = put(tmp('readme'), { 'package.json': '{}', 'README.md': 'Each item is { name, price, qty }.' });
+    expect(projectNotes(d)).toContain('--- README.md ---\nEach item is { name, price, qty }.');
+    expect(codingPrompt(d)).toContain('price, qty');
+    const long = put(tmp('readmelong'), { 'readme.txt': 'z'.repeat(5000) });
+    expect(projectNotes(long).length).toBeLessThan(1600);
+    const both = put(tmp('readmeboth'), { 'AGENTS.md': 'Use tabs.', 'README.md': 'About.' });
+    expect(projectNotes(both).indexOf('AGENTS.md')).toBeLessThan(projectNotes(both).indexOf('README.md'));
   });
 });

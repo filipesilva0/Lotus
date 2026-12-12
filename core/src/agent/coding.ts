@@ -157,8 +157,19 @@ export function projectNotes(dir: string, budget = 4000): string {
     parts.push(`--- ${name} ---\n${body}`);
     left -= body.length;
   }
+  // 0.49f bench: 01-cart-total was 0/8 because the item fields ({ name, price, qty }) were only in the
+  // README. Its start goes in too (at most 1,500 characters), after the notes for agents.
+  const readme = names(dir).find((n) => /^readme(\.md|\.txt|\.rst)?$/i.test(n));
+  if (readme && left > 300) {
+    let text = '';
+    try { text = readFileSync(join(dir, readme), 'utf8').replace(/\r\n/g, '\n').trim(); } catch { /* unreadable */ }
+    const cap = Math.min(1500, left);
+    if (text && !seen.has(text)) parts.push(`--- ${readme} ---\n${text.length > cap ? `${text.slice(0, cap)}\n… (cut: read ${readme} for the rest)` : text}`);
+  }
   return parts.join('\n\n');
 }
+
+const names = (dir: string) => { try { return readdirSync(dir); } catch { return [] as string[]; } };
 
 /**
  * 0.49: plain facts about the project for the top of the coding prompt: the operating system, the
@@ -218,7 +229,7 @@ How to work:
 - For a job of several steps, call plan.set first and tick the steps off with plan.check.
 - If something is truly the user's choice, use ask.user; otherwise decide sensibly yourself and finish the job.
 - Never paste whole files into your answer. Finish with a short summary: which files you changed and what to try.${notes ? `
-The project's own notes for you (follow them; the user's request wins where they differ):
+The project's own notes and README (follow them; the user's request wins where they differ):
 ${notes}` : ''}
 Files in the project (with the names each code file defines):
 ${projectOutline(folder)}`;
