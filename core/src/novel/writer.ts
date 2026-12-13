@@ -12,7 +12,12 @@
 import type { WireMsg } from '../agent/llm';
 import { tokensOf } from '../agent/compact';
 import { Book, sceneKey, sceneWordsFor, slug, wordCount, type Chapter, type Outline, type Promise_, type Question, type Record_, type Scene } from './book';
-import { clichesIn, deadActing, fixNames, looseJson, nameSlips, repeatedPhrases } from './continuity';
+import { clichesIn, deadActing, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from './continuity';
+
+/** A model's JSON field as a list of objects: anything else (a string, an object) counts as none. */
+function items<T>(v: T[] | undefined | null): T[] {
+  return Array.isArray(v) ? v.filter((x) => !!x && typeof x === 'object') : [];
+}
 import { craftFor } from './craft';
 import { lastWords, outlineFor, packScene, sceneCards } from './pack';
 
@@ -85,9 +90,16 @@ export async function planChapters(w: Writer, o: { count?: number; notes?: strin
     `\nWrite exactly ${n} chapters. Each chapter must change the situation; stakes rise act by act; the last chapters pay off what the first ones set up. Split them into 3 acts (about 25% / 50% / 25%).`,
     'Answer with JSON only: [{"n":1,"title":"short title","act":1,"summary":"one paragraph: what happens and what changes"}, ...]',
   ].filter(Boolean).join('\n');
-  const raw = await w.complete([{ role: 'system', content: 'You are a story editor who plans novels. You answer with JSON only.' }, { role: 'user', content: prompt }], { numPredict: Math.min(6000, 120 + n * 110), temperature: 0.7 });
-  stopped(w);
-  let list = (looseJson<{ n?: number; title?: string; act?: number; summary?: string }[]>(raw) ?? []).filter((c) => c && (c.title || c.summary));
+  type C = { n?: number; title?: string; act?: number; summary?: string };
+  let raw = '';
+  let list: C[] = [];
+  // A second try, cooler, when the first answer can't be read (small models slip on JSON now and then).
+  for (const temperature of [0.7, 0.3]) {
+    raw = await w.complete([{ role: 'system', content: 'You are a story editor who plans novels. You answer with JSON only.' }, { role: 'user', content: prompt }], { numPredict: Math.min(6000, 120 + n * 110), temperature });
+    stopped(w);
+    list = jsonList<C>(raw).filter((c) => c.title || c.summary);
+    if (list.length) break;
+  }
   if (!list.length) list = raw.split('\n').map((l) => /^\s*(?:chapter\s*)?(\d+)[.):-]\s*([^—:-]+)[—:-]\s*(.+)$/i.exec(l)).filter(Boolean).map((m) => ({ n: Number(m![1]), title: m![2].trim(), summary: m![3].trim() }));
   if (!list.length) throw new Error("The model didn't return a chapter plan Lotus could read. Try again, or a bigger model.");
   const chapters: Chapter[] = list.slice(0, n).map((c, i) => ({ n: i + 1, title: String(c.title ?? `Chapter ${i + 1}`).trim().slice(0, 120), summary: String(c.summary ?? '').trim().slice(0, 1200), act: Number(c.act) || actOf(i, Math.min(n, list.length)), scenes: out.chapters.find((x) => x.n === i + 1)?.scenes ?? [] }));
@@ -129,9 +141,14 @@ export async function planScenes(w: Writer, chapterN: number, notes = ''): Promi
     `\nWrite ${count} scenes. Each has one POV character who wants something in the scene, an obstacle, and an outcome that changes things. Use names from the bible. Give 3 to 6 concrete beats per scene.`,
     'Answer with JSON only: [{"title":"...","pov":"name","place":"place","cast":["name"],"beats":["what happens", "..."],"sets":["a set-up planted here that must pay off later"],"pays":["an open set-up paid off here"]}, ...]',
   ].filter(Boolean).join('\n');
-  const raw = await w.complete([{ role: 'system', content: 'You are a story editor who plans scenes. You answer with JSON only.' }, { role: 'user', content: prompt }], { numPredict: Math.min(4000, 200 + count * 260), temperature: 0.7 });
-  stopped(w);
-  const list = (looseJson<{ title?: string; pov?: string; place?: string; cast?: unknown; beats?: unknown; sets?: unknown; pays?: unknown }[]>(raw) ?? []).filter((s) => s && (s.title || s.beats));
+  type S = { title?: string; pov?: string; place?: string; cast?: unknown; beats?: unknown; sets?: unknown; pays?: unknown };
+  let list: S[] = [];
+  for (const temperature of [0.7, 0.3]) {
+    const raw = await w.complete([{ role: 'system', content: 'You are a story editor who plans scenes. You answer with JSON only.' }, { role: 'user', content: prompt }], { numPredict: Math.min(4000, 200 + count * 260), temperature });
+    stopped(w);
+    list = jsonList<S>(raw).filter((s) => s.title || s.beats);
+    if (list.length) break;
+  }
   if (!list.length) throw new Error(`The model didn't return scenes Lotus could read for chapter ${chapterN}. Try again, or a bigger model.`);
   const arr = (v: unknown) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[;,\n]/) : []).map((x) => String(x).trim()).filter(Boolean);
   const scenes: Scene[] = list.slice(0, 6).map((s, i) => {
@@ -214,7 +231,7 @@ export async function checkScene(w: Writer, ch: Chapter, sc: Scene, draft: strin
     const raw = await w.complete([{ role: 'system', content: 'You are a careful continuity editor for a novel. You answer with JSON only.' }, { role: 'user', content: prompt }], { numPredict: 900, temperature: 0.1 });
     stopped(w);
     const got = looseJson<{ problems?: { problem?: string; quote?: string; fix?: string }[] }>(raw);
-    for (const p of (got?.problems ?? []).slice(0, 8)) {
+    for (const p of items(got?.problems).slice(0, 8)) {
       const q = String(p.quote ?? '').trim(), f = String(p.fix ?? '').trim();
       if (q && f && q !== f && text.includes(q)) { text = text.replace(q, f); fixed.push(`${p.problem ?? 'slip'}: "${q.slice(0, 60)}" → "${f.slice(0, 60)}"`); }
       else if (p.problem) open.push(String(p.problem).slice(0, 200));
@@ -257,10 +274,10 @@ export async function recordScene(w: Writer, ch: Chapter, sc: Scene, text: strin
   for (const f of arr(got?.facts).slice(0, 10)) rec.facts.push({ text: f.slice(0, 300), at });
   const deaths: string[] = [];
   for (const d of arr(got?.deaths)) { const n = person(d); if (!rec.people[n].dead) { rec.people[n].dead = at; deaths.push(n); } }
-  for (const i of got?.injuries ?? []) if (i?.name && i.what) rec.people[person(i.name)].hurt.push(`${i.what} (${at})`.slice(0, 200));
-  for (const [n, where] of Object.entries(got?.where ?? {})) if (n && where) rec.people[person(n)].where = String(where).slice(0, 120);
-  for (const l of got?.learned ?? []) if (l?.name && l.fact) rec.people[person(l.name)].knows.push(String(l.fact).slice(0, 200));
-  for (const c of got?.changes ?? []) if (c?.name && c.change) rec.people[person(c.name)].changes.push(String(c.change).slice(0, 200));
+  for (const i of items(got?.injuries)) if (i?.name && i.what) rec.people[person(i.name)].hurt.push(`${i.what} (${at})`.slice(0, 200));
+  for (const [n, where] of Object.entries(got?.where && typeof got.where === 'object' && !Array.isArray(got.where) ? got.where : {})) if (n && where) rec.people[person(n)].where = String(where).slice(0, 120);
+  for (const l of items(got?.learned)) if (l?.name && l.fact) rec.people[person(l.name)].knows.push(String(l.fact).slice(0, 200));
+  for (const c of items(got?.changes)) if (c?.name && c.change) rec.people[person(c.name)].changes.push(String(c.change).slice(0, 200));
   for (const s of Object.values(rec.people)) { s.knows = s.knows.slice(-30); s.hurt = s.hurt.slice(-10); s.changes = s.changes.slice(-10); }
   if (got?.time) rec.day = String(got.time).slice(0, 120);
   for (const t of arr(got?.promises_set).slice(0, 4)) if (!promiseLike(rec.promises, t)) rec.promises.push({ id: `p${rec.promises.length + 1}`, text: t.slice(0, 240), set: at });
@@ -270,7 +287,7 @@ export async function recordScene(w: Writer, ch: Chapter, sc: Scene, text: strin
   book.setRecord(rec);
   // Someone new in the story gets a small card, so the name checks know them from now on.
   const newPeople: string[] = [];
-  for (const p of got?.new_people ?? []) {
+  for (const p of items(got?.new_people)) {
     const n = String(p?.name ?? '').trim();
     if (!n || n.length > 60 || book.card(n)) continue;
     book.saveCard({ kind: 'character', name: n, aliases: [], role: 'minor (added by Lotus while writing)', body: `${String(p.about ?? '').trim()}\nFirst seen: ${at}.` });
@@ -535,7 +552,7 @@ export async function checkEdits(w: Writer, fix: boolean): Promise<{ scenes: str
       const raw = await w.complete([{ role: 'system', content: 'You are a careful continuity editor. You answer with JSON only.' }, { role: 'user', content: `The bible card, as the author just changed it:\n${card.name}: ${card.body}\n\nThe scene:\n"""\n${t.slice(0, Math.floor((w.ctx - 900) * 3.5))}\n"""\n\nList the places where the scene contradicts the card (only facts on the card). Quote the exact words and give corrected words. JSON only: {"problems":[{"problem":"","quote":"","fix":""}]}` }], { numPredict: 600, temperature: 0.1 });
       stopped(w);
       let text = t;
-      for (const p of looseJson<{ problems?: { problem?: string; quote?: string; fix?: string }[] }>(raw)?.problems ?? []) {
+      for (const p of items(looseJson<{ problems?: { problem?: string; quote?: string; fix?: string }[] }>(raw)?.problems)) {
         const q = String(p.quote ?? '').trim(), f = String(p.fix ?? '').trim();
         const can = !!(q && f && q !== f && text.includes(q));
         if (fix && can) text = text.replace(q, f);

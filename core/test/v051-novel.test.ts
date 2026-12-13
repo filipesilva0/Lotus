@@ -11,7 +11,7 @@ import { WorkNotes } from '../src/agent/notes';
 import type { WireMsg } from '../src/agent/llm';
 import { __clearCapCache } from '../src/agent/llm';
 import { Book, lengthWords, parseCard, sceneWordsFor, type BookInfo } from '../src/novel/book';
-import { clichesIn, deadActing, distance, fixNames, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
+import { clichesIn, deadActing, distance, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
 import { packScene } from '../src/novel/pack';
 import { addQuestion, compareKeys, planChapters, proseOnly, writeBook, type Complete, type Writer } from '../src/novel/writer';
 import { answerQuestion, bookCard, cardGaps, sceneFromLine, statusText } from '../src/novel/tools';
@@ -158,6 +158,12 @@ describe('continuity checks in code', () => {
     expect(looseJson<{ a: number }>('Sure! ```json\n{"a": 1,}\n```')).toEqual({ a: 1 });
     expect(looseJson<number[]>('<think>hmm {x}</think>[1,2]')).toEqual([1, 2]);
     expect(looseJson('no json here')).toBeNull();
+    // Small models wrap the list or send one item (0.51 PC test: chapter 3 crashed on {"scenes":[...]}).
+    expect(jsonList<{ t: number }>('{"scenes":[{"t":1},{"t":2}]}')).toEqual([{ t: 1 }, { t: 2 }]);
+    expect(jsonList<{ t: number }>('{"chapter":3,"plan":{"scenes":[{"t":1}]}}')).toEqual([{ t: 1 }]);
+    expect(jsonList<{ title: string }>('{"title":"One"}')).toEqual([{ title: 'One' }]);
+    expect(jsonList('["a", 2]')).toEqual([]);
+    expect(jsonList('nothing')).toEqual([]);
     expect(proseOnly('Here is the scene:\n\n# Chapter 1\n\nThe sea was grey.\n\n(Word count: 512)')).toBe('The sea was grey.');
     expect(compareKeys('3.10', '3.2')).toBeGreaterThan(0);
     expect(compareKeys('2.9', '3.1')).toBeLessThan(0);
@@ -169,13 +175,18 @@ function info(o: Partial<BookInfo> = {}): BookInfo {
 }
 
 /** A scripted novelist: answers each kind of request the writer makes. */
-function novelist(o: { slip?: boolean; killIon?: boolean } = {}) {
+function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean } = {}) {
   const calls: { kind: string; user: string }[] = [];
   let scene = 0;
+  let plans = 0;
   const complete: Complete = async (ms) => {
     const sys = ms[0].content, user = last(ms, 'user')?.content ?? '';
     const kind = /plans novels/.test(sys) ? 'chapters' : /plans scenes/.test(sys) ? 'scenes' : /novelist writing/.test(sys) ? 'write' : /continuity editor/.test(sys) ? 'check' : /continuity record/.test(sys) ? 'record' : /demanding fiction editor/.test(sys) ? 'review' : 'summary';
     calls.push({ kind, user });
+    // `wrapped`: how small models answer: the list inside an object, and once nothing readable at all.
+    if (o.wrapped && kind === 'scenes' && plans++ === 0) return 'Sure, I will plan the scenes now.';
+    if (o.wrapped && kind === 'chapters') return JSON.stringify({ chapters: [{ n: 1, title: 'The Drowned Bell', summary: 'Mara finds the bell.' }, { n: 2, title: 'The Ferry', summary: 'Mara crosses.' }] });
+    if (o.wrapped && kind === 'scenes') return JSON.stringify({ chapter: 1, scenes: [{ title: 'Dusk', pov: 'Mara Voss', beats: 'Mara lights the lamps; she hears the bell', cast: 'Mara Voss' }] });
     if (kind === 'chapters') return JSON.stringify([{ n: 1, title: 'The Drowned Bell', act: 1, summary: 'Mara finds the bell.' }, { n: 2, title: 'The Ferry', act: 3, summary: 'Mara crosses to Saltmarsh.' }]);
     if (kind === 'scenes') return 'Here you go: ' + JSON.stringify([{ title: 'Dusk', pov: 'Mara Voss', place: 'Saltmarsh', cast: ['Mara Voss', 'Ion Petrescu'], beats: ['Mara lights the lamps', 'she hears the bell'], sets: ['the brass key in the blue teapot'] }, { title: 'Night', pov: 'Mara Voss', cast: ['Mara Voss'], beats: ['Mara climbs the tower'] }]);
     if (kind === 'write') {
@@ -232,6 +243,16 @@ describe('the scene briefing', () => {
 });
 
 describe('the scene loop', () => {
+  test('reads plans a small model wraps in an object, and asks again when it can\'t read one', async () => {
+    const { book } = newBook('wrapped');
+    const n = novelist({ wrapped: true });
+    const r = await writeBook(writerOf(book, n.complete), 'end');
+    expect(r.stop).toBe('The book is finished.');
+    expect(r.scenes.map((s) => s.key)).toEqual(['1.1', '2.1']);
+    expect(n.calls.filter((c) => c.kind === 'scenes').length).toBe(3);
+    expect(book.outline().chapters[0].scenes[0]).toMatchObject({ title: 'Dusk', beats: ['Mara lights the lamps', 'she hears the bell'], cast: ['Mara Voss'] });
+  });
+
   test('plans, writes, fixes slips, records, saves every scene, reviews chapters, and finishes the book', async () => {
     const { book } = newBook('loop');
     const n = novelist({ slip: true });

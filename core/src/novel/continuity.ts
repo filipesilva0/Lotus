@@ -139,6 +139,21 @@ export function clichesIn(text: string): string[] {
 }
 
 /** The lines of a JSON answer from a model, read leniently (code fences, text around it, trailing commas). */
+/** A JSON list from a model's answer. Small models often wrap the list ({"scenes":[...]}) or send a
+ *  single item, so this takes the first list inside an object, or the object itself as one item. */
+export function jsonList<T>(raw: string): T[] {
+  const v = looseJson<unknown>(raw);
+  const pick = (x: unknown, depth: number): unknown[] | null => {
+    if (Array.isArray(x)) return x;
+    if (!x || typeof x !== 'object' || depth > 2) return null;
+    for (const y of Object.values(x)) if (Array.isArray(y) && y.some((z) => z && typeof z === 'object')) return y;
+    for (const y of Object.values(x)) { const r = pick(y, depth + 1); if (r) return r; }
+    return null;
+  };
+  const list = pick(v, 0) ?? (v && typeof v === 'object' ? [v] : []);
+  return list.filter((x): x is T => !!x && typeof x === 'object');
+}
+
 export function looseJson<T>(raw: string): T | null {
   const text = raw.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```(?:json)?/gi, '');
   const starts = [text.indexOf('{'), text.indexOf('[')].filter((i) => i >= 0);
