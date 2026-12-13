@@ -16,10 +16,10 @@ import { SKIP_DIRS } from '../tools/files';
 /** The tools a coding run gets (others are left out even when on for Work). */
 export const CODING_TOOLS = new Set([
   'files.list', 'files.read', 'files.search', 'files.write', 'files.edit', 'files.delete', 'files.move',
-  'code.run', 'plan.set', 'plan.check', 'ask.user', 'git.status', 'web.search', 'web.read',
+  'code.run', 'project.run', 'plan.set', 'plan.check', 'ask.user', 'git.status', 'web.search', 'web.read',
 ]);
 /** Tools only coding runs get (Chat and the rest of Work keep their tool lists as they were). */
-export const CODING_ONLY = new Set(['files.delete', 'files.move']);
+export const CODING_ONLY = new Set(['files.delete', 'files.move', 'project.run']);
 /** Steps a coding run may take (Work's other jobs: 24). */
 export const CODING_MAX_TURNS = 80;
 
@@ -191,14 +191,14 @@ const names = (dir: string) => { try { return readdirSync(dir); } catch { return
  */
 export function projectFacts(dir: string, platform: string = process.platform): string[] {
   const facts: string[] = [];
-  if (platform === 'win32') facts.push('This computer runs Windows: there is no bash. Test code with code.run in JavaScript or Python; never stop, kill or start other programs (no Stop-Process, taskkill or kill).');
+  if (platform === 'win32') facts.push('This computer runs Windows: there is no bash. Run the project\'s tests and scripts with project.run (one command, no pipes or &&); never stop, kill or start other programs (no Stop-Process, taskkill or kill).');
   let pkg: Record<string, unknown> | null = null;
   try { pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')); } catch { /* none or broken */ }
   if (pkg) {
     if (pkg.type === 'module') facts.push('package.json says "type": "module": .js files are ES modules. Use import/export, never require() or module.exports (and no require.main; use import.meta.url to check if a file is run directly).');
     else facts.push('package.json has no "type": "module": .js files are CommonJS. Use require() and module.exports in .js files (import/export only in .mjs files).');
     const test = (pkg.scripts as Record<string, string> | undefined)?.test;
-    if (test && !/no test specified/.test(test)) facts.push(`Tests: "npm test" runs ${test}.`);
+    if (test && !/no test specified/.test(test)) facts.push(`Tests: "npm test" runs ${test} (run it with project.run).`);
   }
   const has = (n: string) => existsSync(join(dir, n));
   let names: string[] = [];
@@ -207,7 +207,7 @@ export function projectFacts(dir: string, platform: string = process.platform): 
   if (py) {
     const tests = names.filter((n) => /^test_.*\.py$|_test\.py$/.test(n)).length + (has('tests') ? 1 : 0);
     if (has('pytest.ini') || (has('pyproject.toml') && /pytest/.test(safeRead(join(dir, 'pyproject.toml'))))) facts.push('Tests: pytest.');
-    else if (tests) facts.push('Python tests are in test_*.py files (run them with python -m pytest, or python -m unittest when pytest is not installed).');
+    else if (tests) facts.push('Python tests are in test_*.py files (run them with project.run: python -m pytest, or python -m unittest when pytest is not installed).');
   }
   // Web pages: which scripts they load as classic scripts (no import/export there) or as modules.
   for (const page of names.filter((n) => /\.html?$/i.test(n)).slice(0, 3)) {
@@ -238,7 +238,8 @@ How to work:
 - Read each file once, and again only after it changed. Don't keep re-reading: what you read stays in your earlier steps.
 - Make the change in the project's files. Change part of a file with files.edit (copy the old text exactly). Write a new file, or rewrite a whole file, with files.write (the whole content, never "…rest unchanged"). Rename or move with files.move and delete with files.delete; then fix every import, link and test that used the old name.
 - Keep the project's style, language and structure. Change only what the request needs, and keep everything that already worked working.
-- Check your work: read the changed parts back, and run small checks with code.run when it helps (it runs in its own empty folder: pass project files in inputs).
+- Check your work by running it: project.run runs one command in the project folder, like a terminal (npm test, python -m unittest, node app.js, python convert.py 100 --from c --to f). Run the tests before and after a fix. For a quick experiment that isn't part of the project, code.run runs code in an empty box.
+- Lotus checks too: after each change it reports syntax and import problems (fix them at once), and before you finish it runs the tests and opens web pages in a hidden browser. If something fails you get the error: fix it, then finish. When the checks pass and the request is done, stop and write your summary (don't keep polishing working code).
 - For a job of several steps, call plan.set first and tick the steps off with plan.check.
 - If something is truly the user's choice, use ask.user; otherwise decide sensibly yourself and finish the job.
 - Never paste whole files into your answer. Finish with a short summary: which files you changed and what to try.${notes ? `

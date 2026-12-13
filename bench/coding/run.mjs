@@ -267,6 +267,9 @@ async function runJob(job, model, python, engineUrl) {
     r.steps = steps.length;
     for (const s of steps) r.tools[s.tool] = (r.tools[s.tool] ?? 0) + 1;
     r.failedSteps = steps.filter((s) => s.status === 'error').length;
+    // 0.50: Lotus's own checks before Done (the last one is what the run ended with).
+    const lastCheck = [...steps].reverse().find((s) => s.tool === 'project.check');
+    r.lotusChecks = lastCheck ? { ok: lastCheck.status === 'done', rounds: steps.filter((s) => s.tool === 'project.check').length, detail: String(lastCheck.detail ?? '').slice(0, 300) } : null;
     r.reply = (run?.reply ?? '').slice(0, 1500);
     r.unverified = run?.unverified ?? [];
     r.mode = run?.mode ?? '';
