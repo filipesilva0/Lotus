@@ -30,7 +30,10 @@ const MEDIA: Record<string, string> = {
   '.wav': 'audio', '.mp3': 'audio', '.m4a': 'audio', '.ogg': 'audio', '.flac': 'audio',
   '.png': 'picture', '.jpg': 'picture', '.jpeg': 'picture', '.webp': 'picture', '.srt': 'document',
 };
-export const artifactKind = (file: string) => KINDS[extname(file).toLowerCase()] ?? MEDIA[extname(file).toLowerCase()] ?? 'file';
+/** 0.51: finished books (book.export): listed and opened, never written as text. */
+const BINARY: Record<string, string> = { '.epub': 'ebook', '.pdf': 'pdf' };
+export const artifactKind = (file: string) => KINDS[extname(file).toLowerCase()] ?? MEDIA[extname(file).toLowerCase()] ?? BINARY[extname(file).toLowerCase()] ?? 'file';
+export const isBinaryKind = (kind: string) => kind === 'ebook' || kind === 'pdf';
 /** Files the panel shows as media (not read as text). */
 export const isMediaKind = (kind: string) => kind === 'video' || kind === 'audio' || kind === 'picture';
 
@@ -90,7 +93,7 @@ export function officeSource(dir: string, file: string): string | null {
   try { return readFileSync(sourcePath(dir, file), 'utf8'); } catch { return null; }
 }
 
-function saveTitle(dir: string, file: string, title: string): string {
+export function saveTitle(dir: string, file: string, title: string): string {
   const titlesPath = join(dir, '.titles.json');
   let titles: Record<string, string> = {};
   try { titles = JSON.parse(readFileSync(titlesPath, 'utf8')); } catch { /* new */ }

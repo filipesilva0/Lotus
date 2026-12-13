@@ -32,7 +32,7 @@ import { TASK_TOOLS } from '../tools/tasks';
 import { imageGenerate } from '../tools/image';
 import { MEMORY_TOOLS } from '../tools/memory';
 import { WEB_TOOLS } from '../tools/web';
-import { WORK_TOOLS, isMediaKind, isOfficeKind, listArtifacts, moveCodeToFiles, officeSource } from '../tools/work';
+import { WORK_TOOLS, isBinaryKind, isMediaKind, isOfficeKind, listArtifacts, moveCodeToFiles, officeSource } from '../tools/work';
 import { COMPUTER_TOOLS } from '../tools/computer';
 import { BROWSER_TOOLS } from '../tools/browser';
 import { avatarCreate } from '../tools/avatar';
@@ -46,6 +46,9 @@ import { DOC_TOOLS } from '../tools/docs';
 import { CODING_MAX_TURNS, CODING_ONLY, CODING_TOOLS, codingFolder, codingPrompt } from './coding';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { WorkNotes } from './notes';
+import { BOOK_TOOLS } from '../novel/tools';
+import { NOVEL_MAX_TURNS, NOVEL_ONLY, NOVEL_TOOLS, novelMode, novelPrompt } from '../novel/mode';
+import { chatTurn } from './llm';
 import { join } from 'node:path';
 
 /** What a run's history says when you pressed Stop. */
@@ -53,7 +56,7 @@ export const STOPPED_BY_YOU = 'You stopped this run.';
 /** A run whose engine request was cut off without Stop (engine restarted, model swapped, Lotus closing). */
 export const ENGINE_CUT_OFF = 'The chat engine stopped before this finished (it was restarted, switched models, or Lotus was closing). Steps already done and saved files are kept. Press Try again, or say "keep going".';
 
-export const ALL_TOOLS: Tool[] = [...FILE_TOOLS, ...TASK_TOOLS, ...ROUTINE_TOOLS, ...SOUL_TOOLS, imageGenerate, ...MEMORY_TOOLS, ...WEB_TOOLS, ...WORK_TOOLS, ...COMPUTER_TOOLS, ...BROWSER_TOOLS, avatarCreate, artifactPng, ...VIDEO_TOOLS, ...CODE_TOOLS, ...PROJECT_TOOLS, ...GIT_TOOLS, ...DOC_TOOLS];
+export const ALL_TOOLS: Tool[] = [...FILE_TOOLS, ...TASK_TOOLS, ...ROUTINE_TOOLS, ...SOUL_TOOLS, imageGenerate, ...MEMORY_TOOLS, ...WEB_TOOLS, ...WORK_TOOLS, ...COMPUTER_TOOLS, ...BROWSER_TOOLS, avatarCreate, artifactPng, ...VIDEO_TOOLS, ...CODE_TOOLS, ...PROJECT_TOOLS, ...GIT_TOOLS, ...DOC_TOOLS, ...BOOK_TOOLS];
 
 /** Tools only Work mode gets (they need a work folder or are about long jobs). */
 const AVATAR_WORDS = /avatar|blob|face|mascot|character|persona|look like|icon/i;
@@ -185,6 +188,8 @@ export interface StartArgs {
   warm?: boolean;
   /** 0.48: Work's coding mode: true always (with a folder), false never; absent = Lotus decides (coding.ts). */
   coding?: boolean;
+  /** 0.51: Work's Novel mode: true always, false never; absent = Lotus decides (a book in the work, or "write a novel"). */
+  novel?: boolean;
 }
 
 /** Where a run came from when the caller didn't say. */
@@ -232,7 +237,7 @@ export class AgentService {
     return codingFolder({ workId: a.workId, folders: a.folders, allowed: this.folders(a.folders), studio: this.o.studio, force: a.coding, said: saidIn(a) });
   }
 
-  toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId' | 'folders'> & { prompt?: string; messages?: StartArgs['messages']; coding?: boolean }): Tool[] {
+  toolsFor(a: Pick<StartArgs, 'memoryOn' | 'web' | 'only' | 'workId' | 'folders'> & { prompt?: string; messages?: StartArgs['messages']; coding?: boolean; novel?: boolean }): Tool[] {
     const s = readAgentSettings(this.o.db);
     // 0.36: tools picked by what the user said look at the whole conversation, not only the newest message:
     // once a chat talks about faces or git the tools stay, so the tool list (read before the conversation)
@@ -247,6 +252,9 @@ export class AgentService {
       // 0.48: a coding run gets the coding tools only (its own MCP servers too); the rest never gets delete/rename.
       if (a.coding && !CODING_TOOLS.has(t.name) && !mcp.includes(t)) return false;
       if (CODING_ONLY.has(t.name) && !a.coding) return false;
+      // 0.51: a novel run gets the book's tools and a few more; the book's tools go nowhere else.
+      if (a.novel && !NOVEL_TOOLS.has(t.name) && !mcp.includes(t)) return false;
+      if (NOVEL_ONLY.has(t.name) && !a.novel) return false;
       if (s.privacy && ONLINE_TOOL(t.name)) return false;
       if (planInChat && (t.name === 'plan.set' || t.name === 'plan.check') && !a.workId) return true;
       if (t.name.startsWith('memory.') && !a.memoryOn) return false;
@@ -276,6 +284,7 @@ export class AgentService {
     const hit = d && listArtifacts(d).find((x) => x.file === file);
     if (!d || !hit) throw new Error('That artifact is no longer in the work folder.');
     if (isMediaKind(hit.kind)) throw new Error('That artifact is a video, sound or picture; open it with work_file.');
+    if (isBinaryKind(hit.kind)) throw new Error('This file has no preview here. Open it to read it.');
     // 0.21: a Word, Excel or PowerPoint file previews from the text it was made from.
     if (isOfficeKind(hit.kind)) { const src = officeSource(d, hit.file); if (src === null) throw new Error('This file was made outside Lotus, so there is no preview. Open it to see it.'); return src; }
     return readFileSync(join(d, hit.file), 'utf8');
@@ -322,21 +331,25 @@ export class AgentService {
     try { const m = JSON.parse(kvGet(this.o.db, 'lotus.engineUrls.v1') || '{}'); if (m.ollama) ollama = String(m.ollama).replace(/\/+$/, ''); } catch { /* default */ }
     let serverAuth: string | null = null;
     try { const keys = JSON.parse(kvGet(this.o.db, 'lotus.engineAuth.v1') || '{}'); auth = authHeader(keys.ollama); serverAuth = authHeader(keys.llamacpp); } catch { /* none */ }
-    const project = a.warm ? null : this.codingFolderFor(a);
+    const workDir0 = a.workId ? this.workDir(a.workId) ?? undefined : undefined;
+    // 0.51: Novel mode (a book in this work, or "write a novel") comes before coding unless coding is asked for.
+    const novel = !a.warm && a.coding !== true && novelMode({ workDir: workDir0, said: saidIn(a), force: a.novel });
+    const project = a.warm || novel ? null : this.codingFolderFor(a);
     // 0.48: in coding mode the project comes first, so relative paths start there.
     const folders = this.folders(project ? [project, ...(a.folders ?? [])] : a.folders);
-    const tools = this.toolsFor({ ...a, coding: !!project });
+    const tools = this.toolsFor({ ...a, coding: !!project, novel });
     const messages = a.messages.map((m) => ({ ...m }));
     const workDir = a.workId ? this.workDir(a.workId) ?? undefined : undefined;
     // 0.51: Work's notes: what earlier requests in this work did with tools, so follow-ups and "keep going" know.
     const notes = workDir && !a.warm ? new WorkNotes(workDir) : null;
     if (workDir) {
       mkdirSync(workDir, { recursive: true });
-      const extra = (project ? codingPrompt(project) : WORK_PROMPT) + (notes?.prompt() ?? '');
+      const extra = (project ? codingPrompt(project) : novel ? novelPrompt(workDir) : WORK_PROMPT) + (notes?.prompt() ?? '');
       if (messages[0]?.role === 'system') messages[0] = { ...messages[0], content: `${messages[0].content}${extra}` };
       else messages.unshift({ role: 'system', content: extra.trim() });
     }
     if (project) emit({ kind: 'coding', folder: project });
+    if (novel) emit({ kind: 'novel' });
     notes?.start(runId, a.prompt || withoutNotes([...a.messages].reverse().find((m) => m.role === 'user')?.content ?? ''));
     if (tools.some((t) => t.name.startsWith('computer.')) && messages[0]?.role === 'system') {
       messages[0] = { ...messages[0], content: `${messages[0].content}\n\nYou can see and use the user's computer (computer.*). Always take a screenshot before clicking and after each action to check it worked. Prefer browser.* tools for websites.` };
@@ -398,8 +411,9 @@ export class AgentService {
         // 0.51: the context the model has, so a long job is compacted to stay inside it.
         const contextTokens = a.options?.numCtx || (s.backend === 'builtin' ? this.o.builtins?.chatStatus().ctx : 0) || s.contextWindow || 8192;
         const out = await runAgent({
-          runId, model: a.model, messages, tools, contextTokens, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: project ? CODING_MAX_TURNS : workDir ? 24 : undefined, think: a.think ?? false, coding: !!project,
-          planFirst: planFirstFor(s.planFirst, { work: !!workDir, unattended: a.unattended }), trusted,
+          runId, model: a.model, messages, tools, contextTokens, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: project ? CODING_MAX_TURNS : novel ? NOVEL_MAX_TURNS : workDir ? 24 : undefined, think: a.think ?? false, coding: !!project,
+          // 0.51: Novel mode's own checkpoints are the bible and the outline the user approves, so no plan card first.
+          planFirst: !novel && planFirstFor(s.planFirst, { work: !!workDir, unattended: a.unattended }), trusted,
           warm: a.warm,
           // 0.21: whether the built-in model can see pictures (it has a vision projector).
           // 0.42: while chat is shared with the network the shared model answers, whatever was picked.
@@ -408,6 +422,8 @@ export class AgentService {
           llm,
           registry: this.registry,
           ctx: { db: this.o.db, studio: this.o.studio, builtins: this.o.builtins, proUnlocked: this.o.proUnlocked, board: this.board, folders, coding: !!project, project: project ?? undefined, reading: project ? newReadLog() : undefined, kvSet: this.kvSet, kvGet: (k) => kvGet(this.o.db, k), fetch: fetchFn, memoryOn: !!a.memoryOn, chatId: a.chatId && a.chatId !== 'island' ? a.chatId : undefined, workDir, ask,
+            // 0.51: the book's planner and writer ask the model directly (no tools), one small request at a time.
+            ...(novel ? { complete: (msgs: WireMsg[], o: { numPredict: number; temperature?: number }) => this.complete(llm, a.model, msgs, o, ctrl.signal, emit), contextTokens: (s.backend === 'builtin' ? this.o.builtins?.chatStatus().ctx : 0) || contextTokens, model: a.model } : {}),
             delegate: workDir ? (goal, context, name) => this.helper(runId, ++helperSeq, { ...helperBase, goal, context, name }) : undefined,
             deploy: workDir ? (jobs, context) => {
               // Several helpers at once. Lotus's own engine serves one request at a time (and may reload the
@@ -519,6 +535,13 @@ export class AgentService {
       if (stopped) throw e;
       return { name, content: `Failed: ${(e as Error)?.message ?? String(e)}`, steps: done, ok: false, sources: [] };
     }
+  }
+
+  /** 0.51: one plain request to the run's model (the book's planner and writer): no tools, no thinking. */
+  private async complete(llm: Parameters<typeof runAgent>[1]['llm'], model: string, messages: WireMsg[], o: { numPredict: number; temperature?: number }, signal: AbortSignal, emit: (e: AgentEvent) => void): Promise<string> {
+    const r = await chatTurn({ ...llm, think: false, numPredict: o.numPredict, ...(o.temperature !== undefined ? { temperature: o.temperature } : {}), model, signal }, messages, null, { token: () => undefined, thinking: () => undefined });
+    if (r.tokensPerSec) emit({ kind: 'stats', tokensPerSec: r.tokensPerSec, durationMs: r.durationMs, promptTokens: r.promptTokens, evalTokens: r.evalTokens });
+    return r.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
   }
 
   private waitFor(runId: string, st: Step, signal: AbortSignal, unattended = false): Promise<Approval> {
