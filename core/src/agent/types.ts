@@ -47,6 +47,8 @@ export interface ToolCtx {
   chatId?: string;
   /** 0.48: a coding run (Work with a code project): files.write replaces by default. */
   coding?: boolean;
+  /** 0.49: what a coding run has read so far (files.read / files.search), to stop re-reading loops. */
+  reading?: import('../tools/files').ReadLog;
   /** Work mode: the folder this piece of work keeps its artifacts in (Lotus Studio/Work/<id>). */
   workDir?: string;
   /** Asks the user a question and waits for the answer (typed, a picked option, or spoken). */

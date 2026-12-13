@@ -26,6 +26,18 @@ export function codeResultText(r: CodeResult): string {
   return parts.join('\n\n');
 }
 
+/**
+ * 0.49 safety (bench, Qwen 3 Coder 30B): a PowerShell test ended with "Stop-Process -Name node -Force",
+ * which closed every Node program on the PC. Shell and PowerShell code that stops or starts programs by
+ * name is never run in coding mode, and asks with a plain warning everywhere else.
+ */
+const PROCESS_CMDS = /\b(?:stop-process|spps|taskkill|tskill|pkill|killall|kill|start-process|saps|shutdown|restart-computer|stop-computer|wmic\s+process)\b/i;
+export function processControl(lang: string | null, code: string): string | null {
+  if (!lang || !unboxed(lang as Parameters<typeof unboxed>[0])) return null;
+  const m = PROCESS_CMDS.exec(code);
+  return m ? m[0] : null;
+}
+
 export const codeRun: Tool = {
   name: 'code.run', label: 'Running code', risk: 'risky',
   description: 'Run a short program and read its output: to calculate, test code you wrote, convert or analyse data, or make a chart or file. JavaScript and TypeScript always work; Python only if installed. It runs in a locked box: its own empty folder, offline unless online is true, no other programs, 30 second limit. Files it makes stay in that folder. Print the results you need.',
@@ -43,6 +55,8 @@ export const codeRun: Tool = {
   },
   destructive: (a) => {
     const lang = langOf(a.language);
+    const proc = processControl(lang, String(a.code ?? ''));
+    if (lang && proc) return `This ${LANG_LABEL[lang]} script uses "${proc}", which can close or start other programs on this computer (not only its own)`;
     return lang && unboxed(lang) ? `${LANG_LABEL[lang]} scripts run outside the locked box, with your permissions on this computer.` : null;
   },
   async run(a, ctx) {
@@ -50,6 +64,8 @@ export const codeRun: Tool = {
     if (!lang) return { ok: false, text: 'Lotus can run javascript, typescript, python, shell and powershell code.', summary: 'Unknown language' };
     const code = String(a.code ?? '');
     if (!code.trim()) return { ok: false, text: 'There is no code to run.', summary: 'No code' };
+    const proc = ctx.coding ? processControl(lang, code) : null;
+    if (proc) return { ok: false, text: `Lotus refused to run this: "${proc}" can close or start other programs on the user's computer, not only the ones your code started. Don't stop, kill or start programs from a script. To test code, run it with JavaScript or Python in code.run (pass project files in inputs), and print the results.`, summary: 'Refused: stops or starts programs' };
     const inputs: { name: string; from: string }[] = [];
     for (const raw of Array.isArray(a.inputs) ? a.inputs.slice(0, 20) : []) {
       const r = resolveInFolders(ctx.folders, raw);
