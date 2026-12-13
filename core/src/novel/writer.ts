@@ -484,11 +484,21 @@ export async function writeBook(w: Writer, until: Until = 'end', maxScenes = 10_
   }
   report.total = book.wordsWritten();
   report.questions = book.questions().filter((q) => q.status === 'open');
-  const nextScene = book.order().find((x) => !book.progress().done.includes(x.key));
-  report.next = nextScene ? nextScene.key : undefined;
-  report.minutesLeft = nextScene ? minutesLeft(book) : 0;
-  if (!nextScene && book.outline().chapters.length) report.stop = 'The book is finished.';
+  report.next = nextKeyOf(book);
+  report.minutesLeft = report.next ? minutesLeft(book) : 0;
+  if (!report.next && book.outline().chapters.length) report.stop = 'The book is finished.';
   return report;
+}
+
+/** The next scene to write ("4.1" for a chapter whose scenes aren't planned yet), or undefined when the book is done. */
+export function nextKeyOf(book: Book): string | undefined {
+  const done = book.progress().done;
+  for (const ch of book.outline().chapters) {
+    if (!ch.scenes.length) return sceneKey(ch.n, 1);
+    const s = ch.scenes.find((x) => !done.includes(sceneKey(ch.n, x.n)));
+    if (s) return sceneKey(ch.n, s.n);
+  }
+  return undefined;
 }
 
 /** Orders scene keys "3.2" < "3.10" < "4.1". */

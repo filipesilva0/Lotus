@@ -99,7 +99,7 @@ function doneSteps(m: ReplyState) {
 export function stoppedNote(m: ReplyState): string {
   const n = doneSteps(m).length;
   const did = n ? ` ${n === 1 ? '1 step had' : `${n} steps had`} finished.` : ' Nothing had been done yet.';
-  return `You stopped this reply.${did}${agentsFinishedNote(m) ? ` ${agentsFinishedNote(m)}` : ''} Press Carry on to continue from there, or Try again to start over.`;
+  return `You stopped this reply.${did}${agentsFinishedNote(m) ? ` ${agentsFinishedNote(m)}` : ''} Press Carry on (or say "keep going") to continue from there, or Try again to start over.`;
 }
 
 /**

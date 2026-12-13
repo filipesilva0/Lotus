@@ -6,7 +6,7 @@ import type { Tool, ToolCtx } from '../agent/types';
 import { Book, CARD_KINDS, lengthWords, outlineText, sceneKey, wordCount, type AskLevel, type BookInfo, type CardKind, type Pace, type Question, type Scene } from './book';
 import { CRAFT, craftPage } from './craft';
 import { EXPORT_FORMATS, exportBook, type ExportFormat } from './export';
-import { addQuestion, checkEdits, checkScene, compareKeys, minutesLeft, planChapters, planScenes, rewriteScene, writeBook, type Until, type Writer } from './writer';
+import { addQuestion, nextKeyOf, checkEdits, checkScene, compareKeys, minutesLeft, planChapters, planScenes, rewriteScene, writeBook, type Until, type Writer } from './writer';
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v)).trim();
 const list = (v: unknown) => (Array.isArray(v) ? v.map(str) : typeof v === 'string' ? v.split(/[,;]/).map((x) => x.trim()) : []).filter(Boolean);
@@ -47,7 +47,8 @@ export function statusText(book: Book): string {
   const cards = book.cards();
   const qs = book.questions();
   const ed = book.edits();
-  const next = order.find((x) => !p.done.includes(x.key));
+  const nk = nextKeyOf(book);
+  const next = nk ? { c: Number(nk.split('.')[0]), s: Number(nk.split('.')[1]) } : undefined;
   const left = minutesLeft(book);
   const kinds = CARD_KINDS.map((k) => [k, cards.filter((c) => c.kind === k).length] as const).filter(([, n]) => n).map(([k, n]) => `${n} ${k}${n === 1 ? '' : 's'}`);
   const lines = [
