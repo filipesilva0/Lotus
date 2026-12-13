@@ -7,9 +7,9 @@ import { Starters } from '../common/Starters';
 import { documentText, READABLE } from '../../lib/docText';
 import { WORK_STARTERS } from '../../data/starters';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, AudioLines, Brain, Check, CodeXml, ChevronRight, Copy, Download, ExternalLink, FileText, FolderOpen, Image as ImageIcon, Mic, MonitorSmartphone, BookOpen, Puzzle, Pencil, Pin, PinOff, Plus, PanelRightClose, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { AlertCircle, AudioLines, Brain, Check, CodeXml, ChevronRight, Copy, Download, ExternalLink, FileText, FolderOpen, Image as ImageIcon, Mic, MonitorSmartphone, BookOpen, Puzzle, Pencil, Pin, PinOff, Plus, PanelRightClose, Play, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { Work, WorkAttachment, WorkItem, WorkMsg, agentProgress, helpersOf, planOf } from '../../work/store';
-import { interruptedNote, stoppedNote } from '../../work/interrupted';
+import { CARRY_ON, interruptedNote, stoppedNote } from '../../work/interrupted';
 import { splitThink } from '../../work/think';
 import { ThinkingDrawer } from '../chat/ChatStream';
 import type { ChatMessage } from '../../types/lotus';
@@ -266,7 +266,7 @@ const AgentsPanel: React.FC<{ agents: HelperInfo[]; steps: AgentStep[]; live: bo
   );
 };
 
-const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'collapsed' | 'expanded' | 'hidden'; onDecide: (s: AgentStep, allow: boolean, always?: boolean, change?: string) => void; onArtifact: (f: string) => void; onOpenFile?: (f: string) => void; onRetry: () => void; savedFiles: number }> = ({ m, live, busy, reasoning, onDecide, onArtifact, onOpenFile, onRetry, savedFiles }) => {
+const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'collapsed' | 'expanded' | 'hidden'; onDecide: (s: AgentStep, allow: boolean, always?: boolean, change?: string) => void; onArtifact: (f: string) => void; onOpenFile?: (f: string) => void; onRetry: () => void; onCarryOn?: () => void; savedFiles: number }> = ({ m, live, busy, reasoning, onDecide, onArtifact, onOpenFile, onRetry, onCarryOn, savedFiles }) => {
   const steps = m.steps ?? [];
   const [copied, flash] = useFlash();
   const agents = m.agents ?? [];
@@ -331,10 +331,16 @@ const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'co
               <p className="font-semibold">Interrupted</p>
               <p className="text-[var(--color-text-muted)]">{interruptedNote(m, savedFiles)}</p>
             </div>
+            {!busy && onCarryOn && <Btn size="sm" variant="primary" icon={<Play className="w-3.5 h-3.5" />} onClick={onCarryOn}>Carry on</Btn>}
             {!busy && <Btn size="sm" icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={onRetry}>Try again</Btn>}
           </div>
         )}
-        {m.stopped && !m.interrupted && !m.content && !m.error && <p role="status" className="mt-1 text-[13px] text-[var(--color-text-muted)]">{stoppedNote(m)}</p>}
+        {m.stopped && !m.interrupted && !m.content && !m.error && (
+          <div role="status" className="mt-1 flex items-center gap-2 text-[13px] text-[var(--color-text-muted)]">
+            <p className="flex-1">{stoppedNote(m)}</p>
+            {!busy && onCarryOn && <Btn size="sm" icon={<Play className="w-3.5 h-3.5" />} onClick={onCarryOn}>Carry on</Btn>}
+          </div>
+        )}
         {m.unverified?.length ? <UnverifiedNote items={m.unverified} /> : null}
         {!live && (m.content || m.error || (m.stopped && !m.interrupted)) && (
           <div className="mt-1.5 flex items-center gap-0.5 text-[var(--color-text-muted)]">
@@ -554,7 +560,7 @@ export const WorkWorkspace: React.FC<Props> = ({ work, settings, onSettings, mod
                   {item.messages.map((m, i) => m.role === 'user'
                     ? <Request key={m.id} m={m} busy={work.busy} onEdit={(t) => void work.edit(m.id, t).catch((e) => setNotice((e as Error).message))} />
                     : <Reply key={m.id} m={m} live={work.busy && i === item.messages.length - 1} busy={work.busy} reasoning={settings.reasoningBlockMode ?? 'collapsed'}
-                        onDecide={(s, allow, always, change) => void work.decide(s, allow, always, change)} onArtifact={showArtifact} onOpenFile={(f) => void workOpen(work.activeId, f).catch((e) => setNotice((e as Error).message))} savedFiles={work.artifacts.length} onRetry={() => void work.retry(m.id).catch((e) => setNotice((e as Error).message))} />)}
+                        onDecide={(s, allow, always, change) => void work.decide(s, allow, always, change)} onArtifact={showArtifact} onOpenFile={(f) => void workOpen(work.activeId, f).catch((e) => setNotice((e as Error).message))} savedFiles={work.artifacts.length} onRetry={() => void work.retry(m.id).catch((e) => setNotice((e as Error).message))} onCarryOn={i === work.active.messages.length - 1 ? () => void work.send(CARRY_ON).catch((e) => setNotice((e as Error).message)) : undefined} />)}
                 </div>
               </>
             )}

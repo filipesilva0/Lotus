@@ -45,6 +45,7 @@ import { GIT_TOOLS } from '../tools/git';
 import { DOC_TOOLS } from '../tools/docs';
 import { CODING_MAX_TURNS, CODING_ONLY, CODING_TOOLS, codingFolder, codingPrompt } from './coding';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { WorkNotes } from './notes';
 import { join } from 'node:path';
 
 /** What a run's history says when you pressed Stop. */
@@ -327,13 +328,16 @@ export class AgentService {
     const tools = this.toolsFor({ ...a, coding: !!project });
     const messages = a.messages.map((m) => ({ ...m }));
     const workDir = a.workId ? this.workDir(a.workId) ?? undefined : undefined;
+    // 0.51: Work's notes: what earlier requests in this work did with tools, so follow-ups and "keep going" know.
+    const notes = workDir && !a.warm ? new WorkNotes(workDir) : null;
     if (workDir) {
       mkdirSync(workDir, { recursive: true });
-      const extra = project ? codingPrompt(project) : WORK_PROMPT;
+      const extra = (project ? codingPrompt(project) : WORK_PROMPT) + (notes?.prompt() ?? '');
       if (messages[0]?.role === 'system') messages[0] = { ...messages[0], content: `${messages[0].content}${extra}` };
       else messages.unshift({ role: 'system', content: extra.trim() });
     }
     if (project) emit({ kind: 'coding', folder: project });
+    notes?.start(runId, a.prompt || withoutNotes([...a.messages].reverse().find((m) => m.role === 'user')?.content ?? ''));
     if (tools.some((t) => t.name.startsWith('computer.')) && messages[0]?.role === 'system') {
       messages[0] = { ...messages[0], content: `${messages[0].content}\n\nYou can see and use the user's computer (computer.*). Always take a screenshot before clicking and after each action to check it worked. Prefer browser.* tools for websites.` };
     }
@@ -391,8 +395,10 @@ export class AgentService {
           // on the card. Every model turn asks for it again (instant when it is still running).
           llm.ready = async () => { llm.url = await b.ensureChat(a.model, want); return llm.url; };
         }
+        // 0.51: the context the model has, so a long job is compacted to stay inside it.
+        const contextTokens = a.options?.numCtx || (s.backend === 'builtin' ? this.o.builtins?.chatStatus().ctx : 0) || s.contextWindow || 8192;
         const out = await runAgent({
-          runId, model: a.model, messages, tools, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: project ? CODING_MAX_TURNS : workDir ? 24 : undefined, think: a.think ?? false, coding: !!project,
+          runId, model: a.model, messages, tools, contextTokens, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: project ? CODING_MAX_TURNS : workDir ? 24 : undefined, think: a.think ?? false, coding: !!project,
           planFirst: planFirstFor(s.planFirst, { work: !!workDir, unattended: a.unattended }), trusted,
           warm: a.warm,
           // 0.21: whether the built-in model can see pictures (it has a vision projector).
@@ -415,6 +421,7 @@ export class AgentService {
           emit,
           record: (st, seq) => {
             saveStep(this.o.db, st, seq);
+            if (notes && (st.status === 'done' || st.status === 'error' || st.status === 'denied')) notes.step(runId, `${st.label}${st.status === 'done' ? '' : st.status === 'denied' ? ' (denied)' : ' (failed)'}: ${st.detail ?? ''}`, noteFile(st));
             if (st.tool === 'memory.save' && st.status === 'done') this.o.broadcast({ type: 'memory' });
           },
           approve: (st) => this.waitFor(runId, st, ctrl.signal, !!a.unattended),
@@ -439,6 +446,7 @@ export class AgentService {
         // 0.20.0: a run that never answered is not "done" (the 0.19 review saw a green check on one).
         const status = ctrl.signal.aborted ? 'stopped' : out.finished ? 'done' : 'error';
         finishRun(this.o.db, runId, { status, reply: out.content, mode: out.mode, unverified: out.unverified });
+        notes?.end(runId, status === 'done' ? 'done' : status === 'stopped' ? 'stopped' : 'unfinished', out.content);
         emit({ kind: 'done', content: out.content, unverified: out.unverified, steps: out.steps.length, mode: out.mode, ...(out.finished ? {} : { unfinished: true }), ...(out.checks ? { checks: out.checks } : {}) });
       } catch (e) {
         // Only Stop ends a run quietly. An engine request cut off for another reason (the engine was
@@ -448,6 +456,7 @@ export class AgentService {
         const stopped = ctrl.signal.aborted;
         const message = stopped ? STOPPED_BY_YOU : (e as Error)?.name === 'AbortError' ? ENGINE_CUT_OFF : (e as Error)?.message || String(e);
         finishRun(this.o.db, runId, { status: stopped ? 'stopped' : 'error', reply: message });
+        notes?.end(runId, stopped ? 'stopped' : 'error', message);
         if (stopped) emit({ kind: 'done', content: '', unverified: [], steps: 0, mode: 'tags' });
         else { this.o.log?.(`agent ${runId}: ${message}`); emit({ kind: 'error', message }); }
       } finally {
@@ -617,6 +626,15 @@ export class AgentService {
 export function helperSucceeded(out: Pick<AgentOutcome, 'finished' | 'steps' | 'content'>): boolean {
   if (!out.finished || !out.content.trim()) return false;
   return !out.steps.length || out.steps.some((x) => x.status === 'done');
+}
+
+/** 0.51: the file a step changed, for Work's notes (files.write/edit/delete/move, artifact.write). */
+export function noteFile(st: Pick<Step, 'tool' | 'args' | 'status' | 'data'>): string | undefined {
+  if (st.status !== 'done') return undefined;
+  const art = st.data?.artifact as { file?: string } | undefined;
+  if (art?.file) return art.file;
+  if (/^files\.(write|edit|delete|move)$/.test(st.tool)) return String(st.args.path ?? st.args.from ?? '') || undefined;
+  return undefined;
 }
 
 /** Runs async jobs with at most `limit` at once; results keep the jobs' order. */
