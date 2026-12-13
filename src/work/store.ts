@@ -33,6 +33,8 @@ export interface WorkMsg {
   shown?: string;
   /** 0.48: the project folder this reply worked in, when Work switched to coding mode (shown as a "Coding" label). */
   coding?: string;
+  /** 0.51: this reply worked on the work's book (Novel mode). */
+  novel?: boolean;
   /** 0.11.0: the model's reasoning before and between steps, how long it took, and its speed. */
   thinking?: string;
   thinkingMs?: number;
@@ -254,6 +256,7 @@ export function useWork(settings: LotusSettings) {
           reportActivity({ id: `agent-${h.id}`, kind: 'build', agent: h.name, label: `${h.name} · ${end ? (h.status === 'done' ? 'Done' : h.status === 'error' ? 'Failed' : 'Stopped') : h.status === 'queued' ? 'Waiting its turn' : `${h.current ?? 'Working'}${h.steps ? ` · ${h.steps} step${h.steps === 1 ? '' : 's'}` : ''}`}`, done: end });
         }
         else if (e.kind === 'coding') patchMsg(workId, reply.id, (m) => ({ ...m, coding: e.folder }));
+        else if (e.kind === 'novel') patchMsg(workId, reply.id, (m) => ({ ...m, novel: true }));
         else if (e.kind === 'reset') patchMsg(workId, reply.id, (m) => ({ ...m, content: m.content.slice(0, e.keep) }));
         else if (e.kind === 'step') {
           // Thinking ends when the model starts acting (a step) or writing (a token).

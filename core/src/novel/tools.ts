@@ -437,3 +437,38 @@ export function answerQuestion(book: Book, id: string, answer: string): Question
 
 /** Scene keys sorted in reading order (for the Book panel). */
 export const sortKeys = (keys: string[]) => [...keys].sort(compareKeys);
+
+/** 0.51: the book as the Book panel shows it (novel_book). Null when the work has no book. */
+export function bookSnapshot(workDir: string | null | undefined) {
+  const book = Book.at(workDir ?? undefined);
+  const info = book?.info();
+  if (!book || !info) return null;
+  const p = book.progress();
+  const o = book.outline();
+  return {
+    info: { title: info.title, genre: info.genre, words: info.words, pov: info.pov, tense: info.tense, ask: info.ask, pace: info.pace },
+    words: book.wordsWritten(),
+    style: !!book.style().trim(),
+    story: o.story,
+    cards: book.cards().map((c) => ({ kind: c.kind, name: c.name, role: c.role ?? '', body: c.body, gaps: cardGaps(c.kind, c.role ?? '', c.body).length })),
+    chapters: o.chapters.map((ch) => ({ n: ch.n, title: ch.title, summary: ch.summary, act: ch.act ?? 0, review: p.reviews[String(ch.n)] ?? null,
+      scenes: ch.scenes.map((s) => { const t = book.scene(ch.n, s.n); return { n: s.n, title: s.title, done: p.done.includes(sceneKey(ch.n, s.n)), words: t ? wordCount(t) : 0 }; }) })),
+    questions: book.questions().filter((q) => q.status !== 'answered' || q.redo),
+    next: nextKeyOf(book) ?? null,
+    minutesLeft: minutesLeft(book) ?? null,
+    edits: book.edits(),
+    issues: p.issues.slice(-6),
+    dir: book.dir,
+  };
+}
+
+/** 0.51: the Book panel's settings (how often Lotus asks; the whole book or chapter by chapter). */
+export function setBookSettings(workDir: string | null | undefined, s: { ask?: string; pace?: string }): boolean {
+  const book = Book.at(workDir ?? undefined);
+  const info = book?.info();
+  if (!book || !info) return false;
+  if (s.ask === 'everything' || s.ask === 'normal' || s.ask === 'big') info.ask = s.ask;
+  if (s.pace === 'book' || s.pace === 'chapter') info.pace = s.pace;
+  book.setInfo(info);
+  return true;
+}

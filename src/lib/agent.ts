@@ -22,7 +22,9 @@ export type AgentEvent =
   | { kind: 'answered'; askId: string; timedOut?: boolean }
   | { kind: 'helper'; helper: HelperInfo }
   /** 0.48: this Work run is in coding mode, in this project folder. */
-  | { kind: 'coding'; folder: string };
+  | { kind: 'coding'; folder: string }
+  /** 0.51: this Work run is in Novel mode (the work has a book). */
+  | { kind: 'novel' };
 
 /** A helper agent of a Work run (0.11.0; core/src/agent/types.ts HelperInfo). */
 export interface HelperInfo {
@@ -125,6 +127,22 @@ export interface ArtifactInfo { file: string; title: string; kind: string; bytes
 export const workArtifacts = (workId: string) => rpc<ArtifactInfo[]>('work_artifacts', { workId });
 export const workArtifact = (workId: string, file: string) => rpc<string>('work_artifact', { workId, file });
 export const workDir = (workId: string) => rpc<string | null>('work_dir', { workId });
+
+/** 0.51 Novel mode: a work's book as the Book panel shows it (core/src/novel/tools.ts bookSnapshot). */
+export interface BookQuestion { id: string; question: string; options: string[]; recommended?: string; big: boolean; holds?: string; status: 'open' | 'answered' | 'assumed'; answer?: string; writtenOn?: string[]; redo?: boolean }
+export interface BookSnapshot {
+  info: { title: string; genre: string; words: number; pov: string; tense: string; ask: 'everything' | 'normal' | 'big'; pace: 'book' | 'chapter' };
+  words: number; style: boolean; story: string;
+  cards: { kind: string; name: string; role: string; body: string; gaps: number }[];
+  chapters: { n: number; title: string; summary: string; act: number; review: { score: number; notes: string } | null; scenes: { n: number; title: string; done: boolean; words: number }[] }[];
+  questions: BookQuestion[]; next: string | null; minutesLeft: number | null;
+  edits: { scenes: string[]; cards: string[] }; issues: { at: string; text: string }[]; dir: string;
+}
+export const novelBook = (workId: string) => rpc<BookSnapshot | null>('novel_book', { workId });
+export const novelAnswer = (workId: string, id: string, answer: string) => rpc<BookQuestion | null>('novel_answer', { workId, id, answer });
+export const novelSettings = (workId: string, s: { ask?: string; pace?: string }) => rpc<boolean>('novel_settings', { workId, ...s });
+/** A chapter's text (scene 0) or one scene's. */
+export const novelText = (workId: string, chapter: number, scene = 0) => rpc<string | null>('novel_scene', { workId, chapter, scene });
 /** 0.21: a video, sound or picture a job made, as a blob the Artifacts panel can play. */
 export const workFile = async (workId: string, file: string): Promise<Blob> => {
   const r = await coreFetch(`/v1/work-file?${new URLSearchParams({ workId, file })}`);

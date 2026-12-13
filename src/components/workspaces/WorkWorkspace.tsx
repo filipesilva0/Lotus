@@ -38,6 +38,7 @@ import type { LotusSettings } from '../../types/lotus';
 import { attachWithDialog } from '../../lib/pickFiles';
 import { FileCard, KindTile, OfficePreview, kindLabel, openLabel, opensOutside } from './workFiles';
 import { usePanels } from '../../lib/panels';
+import { BookPanel, useBook } from './BookPanel';
 import { AttachmentChips, DictateButton, ModelMenu, ThinkMenu, useAttachments } from '../common/PromptParts';
 import { thinkLevelOf } from '../../chat/thinkLevel';
 import type { LibraryTab } from '../library/LibraryPane';
@@ -156,6 +157,11 @@ const ArtifactsPanel: React.FC<{ work: Work; open: string | null; onOpen: (f: st
   const list = work.artifacts;
   const cur = list.find((a) => a.file === open) ?? null;
   const [nonce, setNonce] = useState(0);
+  // 0.51 Novel mode: a work with a book shows the Book beside its files.
+  const { book, refresh } = useBook(work.activeId, work.busy);
+  const [tab, setTab] = useState<'book' | 'files'>('book');
+  useEffect(() => { if (open) setTab('files'); }, [open]);
+  const showBook = !!book && tab === 'book' && !cur;
   const reveal = async () => { const d = await workDir(work.activeId).catch(() => null); if (d) void revealPath(d); };
   // 0.21: the panel follows the title bar's inspector button (and this close button), remembered per page.
   const { setRight } = usePanels();
@@ -164,9 +170,10 @@ const ArtifactsPanel: React.FC<{ work: Work; open: string | null; onOpen: (f: st
     <InspectorPane label="Artifacts" className="w-[380px]">
       <div className="h-11 shrink-0 flex items-center gap-1.5 px-3 border-b border-[var(--sep)]">
         {cur ? <><IconBtn label="All artifacts" onClick={() => onOpen(null)}><X className="w-3.5 h-3.5" /></IconBtn><span className="text-[13px] font-semibold truncate flex-1">{cur.title}</span><IconBtn label="Reload" onClick={() => setNonce((n) => n + 1)}><RefreshCw className="w-3.5 h-3.5" /></IconBtn>{hide}</>
+          : book ? <><Segmented label="Book or files" className="flex-1" value={tab} onChange={setTab} options={[{ id: 'book', label: 'Book' }, { id: 'files', label: `Files${list.length ? ` · ${list.length}` : ''}` }]} />{tab === 'files' && <IconBtn label="Show in folder" onClick={() => void reveal()}><FolderOpen className="w-3.5 h-3.5" /></IconBtn>}{hide}</>
           : <><span className="text-[13px] font-semibold flex-1 inline-flex items-center gap-1">Artifacts<Tip label="Artifacts" /></span><IconBtn label="Show in folder" onClick={() => void reveal()}><FolderOpen className="w-3.5 h-3.5" /></IconBtn>{hide}</>}
       </div>
-      {cur ? <ArtifactView workId={work.activeId} a={cur} nonce={nonce} /> : (
+      {showBook ? <BookPanel work={work} book={book} onRefresh={() => void refresh()} /> : cur ? <ArtifactView workId={work.activeId} a={cur} nonce={nonce} /> : (
         <div className="flex-1 min-h-0 overflow-y-auto p-2">
           {!list.length && <p className="p-3 text-[13px] text-[var(--color-text-muted)] leading-snug">What Lotus makes for this work shows up here: Word documents, Excel sheets, PowerPoint decks, web pages, images, videos and code, saved in your Lotus Studio folder.</p>}
           {list.map((a) => (
@@ -285,6 +292,12 @@ const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'co
         // 0.48: Work switched to coding mode for this reply: it works in the project folder with coding tools.
         <p className="mb-1.5 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)]" title={`Coding mode: Lotus reads and changes the files in ${m.coding}`}>
           <CodeXml className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" aria-hidden="true" />Coding<span className="font-normal text-[var(--color-text-muted)] truncate max-w-[220px]">· {folderName(m.coding)}</span>
+        </p>
+      )}
+      {m.novel && (
+        // 0.51: this reply worked on the work's book (Novel mode); the Book panel shows it.
+        <p className="mb-1.5 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)]" title="Novel mode: Lotus works on this work's book (see the Book panel)">
+          <BookOpen className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" aria-hidden="true" />Novel
         </p>
       )}
       <div className="min-w-0">

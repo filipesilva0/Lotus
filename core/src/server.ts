@@ -21,6 +21,8 @@
 //                                        The desktop app uses this through Tauri's HTTP client, because WebView2
 //                                        may block a page from opening connections to 127.0.0.1 (session 16).
 
+import { answerQuestion, bookSnapshot, setBookSettings } from './novel/tools';
+import { Book } from './novel/book';
 import type { Server, ServerWebSocket } from 'bun';
 import { Db, schemaVersion, SCHEMA_VERSION } from './db';
 import { KvChange, kvAll, kvApply, kvMigrate } from './kv';
@@ -155,6 +157,14 @@ function agentRpc(agent: AgentService, o: CoreOptions, method: string, a: Json):
     case 'work_artifact': return { found: true, value: agent.artifactText(str(a.workId), str(a.file)) };
     case 'work_open': return { found: true, value: agent.artifactOpen(str(a.workId), str(a.file)) };
     case 'work_dir': return { found: true, value: agent.workDir(str(a.workId)) };
+    // 0.51: the Book panel (Novel mode).
+    case 'novel_book': return { found: true, value: bookSnapshot(agent.workDir(str(a.workId))) };
+    case 'novel_answer': { const b = Book.at(agent.workDir(str(a.workId)) ?? undefined); return { found: true, value: b ? answerQuestion(b, str(a.id), str(a.answer)) : null }; }
+    case 'novel_settings': return { found: true, value: setBookSettings(agent.workDir(str(a.workId)), { ask: str(a.ask), pace: str(a.pace) }) };
+    case 'novel_scene': {
+      const b = Book.at(agent.workDir(str(a.workId)) ?? undefined);
+      return { found: true, value: b ? (num(a.scene, 0) > 0 ? b.scene(num(a.chapter, 0), num(a.scene, 0)) : b.chapterText(num(a.chapter, 0))) : null };
+    }
     // 0.25: Chat's export, and the rules editor.
     case 'chat_export': return { found: true, value: exportChat(o.studio, { title: str(a.title), format: str(a.format), markdown: str(a.markdown) }) };
     case 'chat_export_open': {
