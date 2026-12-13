@@ -49,6 +49,8 @@ export interface ToolCtx {
   coding?: boolean;
   /** 0.49: what a coding run has read so far (files.read / files.search), to stop re-reading loops. */
   reading?: import('../tools/files').ReadLog;
+  /** 0.50: the project folder a coding run works in (project.run runs commands there). */
+  project?: string;
   /** Work mode: the folder this piece of work keeps its artifacts in (Lotus Studio/Work/<id>). */
   workDir?: string;
   /** Asks the user a question and waits for the answer (typed, a picked option, or spoken). */
@@ -88,7 +90,7 @@ export interface Tool {
    * Says why this particular call destroys something (emptying a file…), or null. Such a call always
    * waits for Allow, even in "Never ask" (deny rules still come first).
    */
-  destructive?: (args: Record<string, unknown>, ctx: Pick<ToolCtx, 'folders' | 'coding'>) => string | null;
+  destructive?: (args: Record<string, unknown>, ctx: Pick<ToolCtx, 'folders' | 'coding' | 'project'>) => string | null;
   /**
    * 0.27: the files this call is about to create or change (absolute paths), so Lotus can keep a copy
    * first (checkpoints.ts). Absent = the tool doesn't touch the user's files.
@@ -127,7 +129,7 @@ export type AgentEvent =
   | { kind: 'reset'; keep: number }
   | { kind: 'step'; step: Step }
   | { kind: 'stats'; tokensPerSec: number; durationMs: number; promptTokens?: number; evalTokens?: number }
-  | { kind: 'done'; content: string; unverified: string[]; steps: number; mode: 'native' | 'tags'; /** 0.20.0: the model never answered; content is Lotus's note. */ unfinished?: boolean }
+  | { kind: 'done'; content: string; unverified: string[]; steps: number; mode: 'native' | 'tags'; /** 0.20.0: the model never answered; content is Lotus's note. */ unfinished?: boolean; /** 0.50: a coding run's final checks (absent when none ran). */ checks?: { ok: boolean; summary: string } }
   | { kind: 'error'; message: string }
   /** The agent asked the user something (ask.user) and waits; answer with agent_answer. */
   | { kind: 'ask'; askId: string; question: string; options: string[] }
@@ -137,7 +139,9 @@ export type AgentEvent =
   /** 0.27: Lotus kept a copy of files before this run changed them (checkpoint id = the run id; `files` in total). */
   | { kind: 'checkpoint'; id: string; files: number }
   /** 0.48: this Work run is in coding mode, working in this project folder. */
-  | { kind: 'coding'; folder: string };
+  | { kind: 'coding'; folder: string }
+  /** 0.50: Lotus checked a coding run's work (syntax, tests, pages): ok, and one line on what ran. */
+  | { kind: 'checks'; ok: boolean; summary: string };
 
 /** One helper agent of a run, as the windows show it. */
 export interface HelperInfo {

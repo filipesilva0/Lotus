@@ -39,6 +39,8 @@ import { avatarCreate } from '../tools/avatar';
 import { VIDEO_TOOLS } from '../tools/video';
 import { artifactPng } from '../tools/svgpng';
 import { CODE_TOOLS } from '../tools/code';
+import { PROJECT_TOOLS } from '../tools/project';
+import { ProjectChecks } from './checks';
 import { GIT_TOOLS } from '../tools/git';
 import { DOC_TOOLS } from '../tools/docs';
 import { CODING_MAX_TURNS, CODING_ONLY, CODING_TOOLS, codingFolder, codingPrompt } from './coding';
@@ -50,7 +52,7 @@ export const STOPPED_BY_YOU = 'You stopped this run.';
 /** A run whose engine request was cut off without Stop (engine restarted, model swapped, Lotus closing). */
 export const ENGINE_CUT_OFF = 'The chat engine stopped before this finished (it was restarted, switched models, or Lotus was closing). Steps already done and saved files are kept. Press Try again, or say "keep going".';
 
-export const ALL_TOOLS: Tool[] = [...FILE_TOOLS, ...TASK_TOOLS, ...ROUTINE_TOOLS, ...SOUL_TOOLS, imageGenerate, ...MEMORY_TOOLS, ...WEB_TOOLS, ...WORK_TOOLS, ...COMPUTER_TOOLS, ...BROWSER_TOOLS, avatarCreate, artifactPng, ...VIDEO_TOOLS, ...CODE_TOOLS, ...GIT_TOOLS, ...DOC_TOOLS];
+export const ALL_TOOLS: Tool[] = [...FILE_TOOLS, ...TASK_TOOLS, ...ROUTINE_TOOLS, ...SOUL_TOOLS, imageGenerate, ...MEMORY_TOOLS, ...WEB_TOOLS, ...WORK_TOOLS, ...COMPUTER_TOOLS, ...BROWSER_TOOLS, avatarCreate, artifactPng, ...VIDEO_TOOLS, ...CODE_TOOLS, ...PROJECT_TOOLS, ...GIT_TOOLS, ...DOC_TOOLS];
 
 /** Tools only Work mode gets (they need a work folder or are about long jobs). */
 const AVATAR_WORDS = /avatar|blob|face|mascot|character|persona|look like|icon/i;
@@ -399,7 +401,7 @@ export class AgentService {
         }, {
           llm,
           registry: this.registry,
-          ctx: { db: this.o.db, studio: this.o.studio, builtins: this.o.builtins, proUnlocked: this.o.proUnlocked, board: this.board, folders, coding: !!project, reading: project ? newReadLog() : undefined, kvSet: this.kvSet, kvGet: (k) => kvGet(this.o.db, k), fetch: fetchFn, memoryOn: !!a.memoryOn, chatId: a.chatId && a.chatId !== 'island' ? a.chatId : undefined, workDir, ask,
+          ctx: { db: this.o.db, studio: this.o.studio, builtins: this.o.builtins, proUnlocked: this.o.proUnlocked, board: this.board, folders, coding: !!project, project: project ?? undefined, reading: project ? newReadLog() : undefined, kvSet: this.kvSet, kvGet: (k) => kvGet(this.o.db, k), fetch: fetchFn, memoryOn: !!a.memoryOn, chatId: a.chatId && a.chatId !== 'island' ? a.chatId : undefined, workDir, ask,
             delegate: workDir ? (goal, context, name) => this.helper(runId, ++helperSeq, { ...helperBase, goal, context, name }) : undefined,
             deploy: workDir ? (jobs, context) => {
               // Several helpers at once. Lotus's own engine serves one request at a time (and may reload the
@@ -417,6 +419,8 @@ export class AgentService {
           },
           approve: (st) => this.waitFor(runId, st, ctrl.signal, !!a.unattended),
           checkpoint,
+          // 0.50: coding mode checks its own work (syntax and imports after each change; tests, types and pages before Done).
+          checks: project ? new ProjectChecks(project, a.prompt || withoutNotes([...a.messages].reverse().find((m) => m.role === 'user')?.content ?? '')) : undefined,
         });
         if (a.warm) return;
         // 0.21: in Work, long code in the answer is saved as files (cards under the answer), not shown inline.
@@ -435,7 +439,7 @@ export class AgentService {
         // 0.20.0: a run that never answered is not "done" (the 0.19 review saw a green check on one).
         const status = ctrl.signal.aborted ? 'stopped' : out.finished ? 'done' : 'error';
         finishRun(this.o.db, runId, { status, reply: out.content, mode: out.mode, unverified: out.unverified });
-        emit({ kind: 'done', content: out.content, unverified: out.unverified, steps: out.steps.length, mode: out.mode, ...(out.finished ? {} : { unfinished: true }) });
+        emit({ kind: 'done', content: out.content, unverified: out.unverified, steps: out.steps.length, mode: out.mode, ...(out.finished ? {} : { unfinished: true }), ...(out.checks ? { checks: out.checks } : {}) });
       } catch (e) {
         // Only Stop ends a run quietly. An engine request cut off for another reason (the engine was
         // restarted or swapped models, or Lotus is closing) is an error that says why, so the reply

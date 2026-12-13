@@ -273,9 +273,11 @@ export function useWork(settings: LotusSettings) {
       patchMsg(workId, reply.id, (m) => ({ ...m, content: done.content || m.content, unverified: done.unverified.length ? done.unverified : undefined,
         ...(thinkStart && m.thinkingMs === undefined ? { thinkingMs: Date.now() - thinkStart } : {}) }));
       // 0.20.0: a run that never answered says so instead of "Work done".
-      reportActivity({ id: activity, kind: 'build', label: done.unfinished ? "Didn't finish" : 'Work done', done: true });
+      // 0.50: a coding run whose checks still fail says so instead of "Work done".
+      const checksFail = done.checks && !done.checks.ok;
+      reportActivity({ id: activity, kind: 'build', label: checksFail ? 'Checks failing' : done.unfinished ? "Didn't finish" : 'Work done', done: true });
       void refreshArtifacts(workId);
-      if (voicePrefs().notify && done.content) void speak(done.unfinished ? "Lotus couldn't finish the work." : `Done. ${done.content.split(/(?<=[.!?])\s/)[0]}`);
+      if (voicePrefs().notify && done.content) void speak(checksFail ? "Lotus finished, but its checks still fail." : done.unfinished ? "Lotus couldn't finish the work." : `Done. ${done.content.split(/(?<=[.!?])\s/)[0]}`);
       return done.content;
     } catch (e) {
       const msg = (e as Error).message;

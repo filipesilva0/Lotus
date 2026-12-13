@@ -16,6 +16,7 @@ import { parseTags, TagFilter, tagInstructions } from './tags';
 import { callsInText } from './textCalls';
 import { analysePrompt, isNoIssues, reviewPrompt, reviewFix, stepsDigest, templateThinks, thinkLevel, thinkPlan, type ThinkLevel } from './think';
 import type { AgentEvent, ApprovalMode, Step, Tool, ToolCtx, ToolResult } from './types';
+import { changedBy, CHANGES_BEFORE_CHECK, MAX_CHECK_ROUNDS, type CheckReport } from './checks';
 
 export interface AgentRequest {
   runId: string;
@@ -60,6 +61,12 @@ export interface AgentDeps {
   approve: (s: Step) => Promise<Approval>;
   /** 0.27: keep a copy of these files before a step changes them (file checkpoints). */
   checkpoint?: (paths: string[], step: Step) => void;
+  /** 0.50: coding mode checks its own work (checks.ts): after each change, and before it may finish. */
+  checks?: {
+    root: string;
+    quick(files: string[]): Promise<string>;
+    final(changed: string[], signal?: AbortSignal, progress?: (s: string) => void): Promise<CheckReport>;
+  };
 }
 
 export type Approval = boolean | 'timeout' | { change: string };
@@ -77,6 +84,8 @@ export interface AgentOutcome {
   /** 0.20.0: false when the model never gave a final answer (it ran out of steps, or wrote nothing), so
    *  the content is Lotus's own note about what went wrong. A run like that is not "Done". */
   finished: boolean;
+  /** 0.50: a coding run's last checks (absent when none ran). A run whose checks fail is not "Done". */
+  checks?: { ok: boolean; summary: string };
 }
 
 const RULES = `\n\nWhen the user asks you to do something one of your tools can do (files, tasks, images, memory, web, the computer, the browser), use the tool; don't describe how they could do it themselves. Never say you did something unless a tool call in this conversation did it and its result said so. If a tool fails or is denied, say so plainly.`;
@@ -120,6 +129,18 @@ export const CHANGE_TOOLS = new Set(['files.write', 'files.edit', 'files.delete'
  *  0.46 coding bench's most common failure: the model explained the fix and stopped). */
 export const NO_CHANGE_NOTE = "(Lotus check) You are about to finish, but no file in the project has changed yet. If the user asked for a fix, a change or something new, do it now: read the file, then change it with files.edit (or files.write for a whole file). Only if the request needed no change at all (a question), answer again in plain words.";
 const short = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** 0.50: what the model reads when its work fails Lotus's checks as it tries to finish. */
+export function checksFailedNote(r: CheckReport, round: number): string {
+  return `(Lotus check) Before you finish, Lotus checked your work, and it is not right yet:\n${r.text}\n\nFix the code in the project's files (read the part that fails first), then finish with your summary. Don't change tests the user said not to change. (Check ${round} of ${MAX_CHECK_ROUNDS})`;
+}
+/** 0.50: after many changes without finishing, Lotus checks and says how it stands. */
+export function midwayNote(r: CheckReport, changes: number): string {
+  return r.ok
+    ? `(Lotus check) After ${changes} changes Lotus checked the work: ${r.summary}. If the request is done, stop changing files and write your short summary now.`
+    : `(Lotus check) After ${changes} changes Lotus checked the work, and this still fails:\n${r.text}`;
+}
+/** 0.50: added to the answer when the checks still fail after every round. */
+export const checksStillFail = (r: CheckReport) => `\n\n**Lotus's checks still fail**, so this is not finished:\n${r.items.filter((i) => !i.ok).map((i) => `- ${i.name}: ${i.detail.split('\n')[0].slice(0, 200)}`).join('\n')}`;
 
 export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOutcome> {
   const steps: Step[] = [];
@@ -211,6 +232,24 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   let searchDown = '';
   let sourcesNudged = false;
   let changeNudged = false;
+  /** 0.50: files this coding run changed, and its checks. */
+  const changed = new Set<string>();
+  let dirty = false, sinceCheck = 0, checkRounds = 0, checkSeq = 0;
+  let lastChecks: CheckReport | null = null;
+  const runChecks = async (): Promise<CheckReport> => {
+    const seq = steps.length;
+    const step: Step = { id: `${req.runId}-check${++checkSeq}`, runId: req.runId, tool: 'project.check', label: 'Checking the work', args: { files: [...changed].length }, status: 'running', started: Date.now() };
+    steps.push(step);
+    const update = (p: Partial<Step>) => { Object.assign(step, p); d.record(step, seq); d.emit({ kind: 'step', step: { ...step } }); };
+    update({ detail: 'Checking the changed files' });
+    let r: CheckReport;
+    try { r = await d.checks!.final([...changed], d.signal, (detail) => update({ detail })); }
+    catch (e) { r = { ok: true, items: [], summary: `Checks couldn't run (${(e as Error).message})`, text: '' }; }
+    update({ status: r.ok ? 'done' : 'error', detail: r.summary || 'Nothing to check', data: { checks: { ok: r.ok, items: r.items.map((i) => ({ name: i.name, ok: i.ok, skipped: !!i.skipped, detail: i.detail.slice(0, 1500) })) } }, finished: Date.now() });
+    d.emit({ kind: 'checks', ok: r.ok, summary: r.summary });
+    lastChecks = r; dirty = false; sinceCheck = 0;
+    return r;
+  };
   /** Web addresses that really came back from a tool (or that the user gave), for "no invented references". */
   const seen = new SeenSources();
   seen.add(urlsIn(req.messages.map((m) => m.content).join('\n')));
@@ -320,6 +359,19 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
         messages.push({ role: 'user', content: NO_CHANGE_NOTE });
         continue;
       }
+      // 0.50: check the work before it may finish; send it back (up to 3 times) while something fails.
+      if (req.coding && d.checks && changed.size && !d.signal.aborted && (dirty || !lastChecks)) {
+        const r = await runChecks();
+        if (!r.ok && checkRounds < MAX_CHECK_ROUNDS && turn < maxTurns - 1 && !d.signal.aborted) {
+          checkRounds++;
+          d.emit({ kind: 'reset', keep: keep.length });
+          shown = keep;
+          held = '';
+          messages.push({ role: 'assistant', content: result.content });
+          messages.push({ role: 'user', content: checksFailedNote(r, checkRounds) });
+          continue;
+        }
+      }
       if (missing.length && !nudged && turn < maxTurns - 1 && req.tools.length) {
         nudged = true;
         d.emit({ kind: 'reset', keep: keep.length });
@@ -349,7 +401,10 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
         d.emit({ kind: 'token', text: note });
         return { content: note, steps, unverified: [], mode, finished: false };
       }
-      return { content, steps, unverified: [...missing.map(claimText), ...(noSources ? [NO_SOURCES_CLAIM] : [])], mode, finished: true };
+      const last = lastChecks as CheckReport | null;
+      const failing = last && !last.ok ? last : null;
+      if (failing) d.emit({ kind: 'token', text: checksStillFail(failing) });
+      return { content: failing ? content + checksStillFail(failing) : content, steps, unverified: [...missing.map(claimText), ...(noSources ? [NO_SOURCES_CLAIM] : [])], mode, finished: !failing, ...(last ? { checks: { ok: last.ok, summary: last.summary } } : {}) };
     }
 
     // Tool calls. Text written before them ("Let me look that up.") goes to the chat as it always did.
@@ -389,6 +444,15 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
           const before = steps.length;
           text = await runStep(call.name, args, req, d, steps, images, gate);
           const step = steps.length > before ? steps[steps.length - 1] : null;
+          // 0.50: every change is checked at once (syntax, imports), and after many changes the whole work.
+          if (req.coding && d.checks && step?.status === 'done' && CHANGE_TOOLS.has(step.tool) && !d.signal.aborted) {
+            const paths = changedBy(step.tool, step.args, d.checks.root);
+            paths.forEach((p) => changed.add(p));
+            dirty = true;
+            sinceCheck++;
+            try { const q = await d.checks.quick(paths); if (q) text += `\n\n${q}`; } catch { /* a check never breaks the step */ }
+            if (sinceCheck >= CHANGES_BEFORE_CHECK) text += `\n\n${midwayNote(await runChecks(), CHANGES_BEFORE_CHECK)}`;
+          }
           if (step?.status === 'done') seen.add(sourcesOf(step, text));
           if (tool === 'web.search' && step) {
             failedSearches = step.status === 'error' ? failedSearches + 1 : 0;
@@ -453,15 +517,20 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
 
   const ok = steps.filter((s) => s.status === 'done');
   const answered = !!shown.trim() && (answeredAtEnd || !steps.length);
+  // 0.50: out of steps: the work is checked once more, so the user knows where it stands.
+  if (req.coding && d.checks && changed.size && dirty && !d.signal.aborted) await runChecks();
+  const checks = lastChecks ? { checks: { ok: (lastChecks as CheckReport).ok, summary: (lastChecks as CheckReport).summary } } : {};
   if (!answered && steps.length && !d.signal.aborted) {
     const note = unfinishedNote(steps);
     // Text from earlier turns ("Let me search again…") is not an answer: the note replaces it.
     if (shown.trim()) d.emit({ kind: 'reset', keep: 0 });
     d.emit({ kind: 'token', text: note });
-    return { content: note, steps, unverified: [], mode, finished: false };
+    return { content: note, steps, unverified: [], mode, finished: false, ...checks };
   }
-  const content = shown.trim();
-  return { content, steps, unverified: unbackedClaims(content, ok).map(claimText), mode, finished: answered };
+  let content = shown.trim();
+  const failing = lastChecks && !(lastChecks as CheckReport).ok ? lastChecks as CheckReport : null;
+  if (failing && content) { d.emit({ kind: 'token', text: checksStillFail(failing) }); content += checksStillFail(failing); }
+  return { content, steps, unverified: unbackedClaims(content, ok).map(claimText), mode, finished: answered && !failing, ...checks };
 }
 
 /** Web addresses a finished step really returned: search results and pages read, a helper's sources,
