@@ -28,7 +28,6 @@ const SHOW = 6000;
 export function splitCommand(line: string): { argv: string[] } | { error: string } {
   const s = String(line ?? '').trim();
   if (!s) return { error: 'There is no command.' };
-  if (/[\r\n]/.test(s)) return { error: 'Give one command on one line (run each command with its own project.run call).' };
   const argv: string[] = [];
   let cur = '', quote: '"' | "'" | null = null, any = false;
   for (let i = 0; i < s.length; i++) {
@@ -40,6 +39,8 @@ export function splitCommand(line: string): { argv: string[] } | { error: string
       continue;
     }
     if (c === '"' || c === "'") { quote = c; any = true; continue; }
+    // 0.50a bench: a line break outside quotes is a second command; inside quotes (python -c "…") it is code.
+    if (c === '\n' || c === '\r') return { error: 'Give one command per call (run each with its own project.run call). Code of several lines goes in quotes: python -c "…" or node -e "…", or better in a test file you run.' };
     if (/\s/.test(c)) { if (cur || any) argv.push(cur); cur = ''; any = false; continue; }
     if ('|&;<>`'.includes(c) || (c === '$' && s[i + 1] === '(')) {
       return { error: `Lotus runs one command at a time, without a shell: no pipes, &&, ;, redirects (> <) or $( ). Run each command with its own project.run call${c === '&' ? ' (and use the folder argument instead of cd)' : ''}.` };
@@ -111,6 +112,7 @@ export function classify(argv: string[], root?: string): Verdict {
       if (['install', 'uninstall', 'download', 'wheel'].includes(verb)) return { kind: 'install', why: `"pip ${verb}" ${DOWNLOADS}` };
       return { kind: 'run' };
     }
+    if (mod === 'http.server') return { kind: 'refuse', why: 'A web server never ends by itself, so it would only run until the time limit. Lotus opens the project\'s web pages in a hidden browser by itself before you finish; to test logic, run a test file with node or python.' };
     if (mod === 'venv' || mod === 'ensurepip') return { kind: 'install', why: `"python -m ${mod}" sets up a new Python environment (Lotus asks you first)` };
     return { kind: 'run' };
   }
@@ -228,6 +230,7 @@ export async function prepare(argv: string[], cwd: string, o: { win?: boolean; w
     cmd = [exe, ...args];
   }
   if (win && /\.(cmd|bat)$/i.test(cmd[0])) {
+    if (cmd.some((a) => /[\r\n]/.test(a))) return { error: `${prog} can't take text of several lines here. Put the code in a file and run that file.` };
     // A .cmd/.bat needs cmd.exe. The line has no shell syntax (splitCommand refused it) and every word is quoted.
     const line = cmd.map(cmdQuote).join(' ');
     return { cmd: [process.env.ComSpec || 'cmd.exe', '/d', '/s', '/c', `"${line}"`], shown: argv.join(' '), env, verbatim: true, note };

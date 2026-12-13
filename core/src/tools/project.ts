@@ -4,7 +4,7 @@
 // choice for coding mode); installs ask every time; anything else is refused with the reason.
 
 import { existsSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { Tool } from '../agent/types';
 import { classify, prepare, runPrepared, shortOutput, splitCommand, TERMINAL_DEFAULT_S, TERMINAL_MAX_S } from '../agent/terminal';
 
@@ -14,7 +14,11 @@ const where = (root: string, folder: unknown): { cwd: string } | { error: string
   const abs = isAbsolute(f) ? resolve(f) : resolve(root, f);
   const rel = relative(root, abs);
   if (rel.startsWith('..') || isAbsolute(rel)) return { error: `"${f}" is outside the project. Commands run in the project folder or a folder inside it.` };
-  try { if (!statSync(abs).isDirectory()) return { error: `"${f}" is not a folder.` }; } catch { return { error: `There is no folder "${f}" in the project.` }; }
+  try { if (!statSync(abs).isDirectory()) return { error: `"${f}" is not a folder.` }; } catch {
+    // 0.50a bench: a made-up path ending in the project's own name ("projects/paginate") means the project.
+    if (basename(f.replace(/[\\/]+$/, '')).toLowerCase() === basename(root).toLowerCase()) return { cwd: root };
+    return { error: `There is no folder "${f}" in the project. Leave folder out to run in the project folder.` };
+  }
   return { cwd: abs };
 };
 
@@ -24,7 +28,7 @@ export const projectRun: Tool = {
   parameters: { type: 'object', properties: {
     command: { type: 'string', description: 'The command line, e.g. "npm test" or "python -m unittest -v".' },
     folder: { type: 'string', description: 'A folder inside the project to run it in (default: the project folder).' },
-    seconds: { type: 'integer', description: `Time limit in seconds (default ${TERMINAL_DEFAULT_S}, at most ${TERMINAL_MAX_S}). A server or watcher that never ends is stopped at the limit.` },
+    seconds: { type: 'integer', description: `Time limit in seconds (default ${TERMINAL_DEFAULT_S}, at most ${TERMINAL_MAX_S}). A server or watcher never ends and is stopped at the limit: don't start servers, test with a test file.` },
   }, required: ['command'] },
   describe: (a) => `Run: ${String(a.command ?? '').slice(0, 120)}`,
   destructive: (a, ctx) => {

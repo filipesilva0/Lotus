@@ -47,13 +47,16 @@ describe('the terminal: what may run', () => {
     for (const bad of ['npm test | tail', 'cd src && npm test', 'npm test; rm -rf /', 'node a.js > out.txt', 'echo $(whoami)', 'node `x`']) expect('error' in splitCommand(bad)).toBe(true);
     expect((splitCommand('cd src && npm test') as { error: string }).error).toContain('folder argument');
     expect('error' in splitCommand('python -c "unclosed')).toBe(true);
+    // Code of several lines in quotes is one argument; a line break outside quotes is a second command.
+    expect(splitCommand('python -c "import x\nprint(x.f())"')).toEqual({ argv: ['python', '-c', 'import x\nprint(x.f())'] });
+    expect('error' in splitCommand('npm test\nnpm run build')).toBe(true);
   });
 
   test('tests, builds and runs run; installs ask; the rest is refused', () => {
     const v = (c: string) => classify((splitCommand(c) as { argv: string[] }).argv).kind;
     for (const c of ['npm test', 'npm run build', 'npm start', 'node app.js', 'node --test', 'python -m pytest -q', 'py -3 -m unittest', 'python3 stats.py data.csv', 'pytest', 'tsc --noEmit', 'go test ./...', 'cargo test', 'dotnet test', 'git status', 'git diff', 'yarn test', 'pnpm run lint', 'bun test', 'make', '"C:\\Program Files\\nodejs\\npm.cmd" test']) expect([c, v(c)]).toEqual([c, 'run']);
     for (const c of ['npm install', 'npm i lodash', 'npm ci', 'pip install requests', 'python -m pip install flask', 'yarn', 'yarn add react', 'go get x', 'cargo add serde', 'npx create-react-app x']) expect([c, v(c)]).toEqual([c, 'install']);
-    for (const c of ['rm -rf src', 'del /s *.js', 'taskkill /IM node.exe /F', 'Stop-Process -Name node', 'kill 123', 'shutdown /s', 'powershell -c "ls"', 'bash run.sh', 'cmd /c dir', 'curl https://x.y', 'git commit -m x', 'git push', 'git reset --hard', 'npm publish', 'npm config set x', 'sudo npm test', 'run-tests.bat', 'format C:', 'notepad']) expect([c, v(c)]).toEqual([c, 'refuse']);
+    for (const c of ['rm -rf src', 'del /s *.js', 'taskkill /IM node.exe /F', 'Stop-Process -Name node', 'kill 123', 'shutdown /s', 'powershell -c "ls"', 'bash run.sh', 'cmd /c dir', 'curl https://x.y', 'git commit -m x', 'git push', 'git reset --hard', 'npm publish', 'npm config set x', 'sudo npm test', 'run-tests.bat', 'format C:', 'notepad', 'python -m http.server 8000']) expect([c, v(c)]).toEqual([c, 'refuse']);
     // The 0.49 guard stays: process control is refused with the reason.
     const r = classify(['Stop-Process', '-Name', 'node']);
     expect(r.kind === 'refuse' && r.why).toContain('close or start other programs');
@@ -112,6 +115,9 @@ describe('project.run', () => {
     expect(sub.summary).toContain('exit 3');
     expect((await projectRun.run({ command: 'node x.js', folder: '../..' }, ctxFor(d))).text).toContain('outside the project');
     expect((await projectRun.run({ command: 'rm -rf sub' }, ctxFor(d))).text).toContain('files.delete');
+    // A made-up path ending in the project's name means the project.
+    expect((await projectRun.run({ command: 'node app.js', folder: `projects/${d.split(/[\\/]/).pop()}` }, ctxFor(d))).text).toContain('exit code 0');
+    expect((await projectRun.run({ command: 'node app.js', folder: 'nope' }, ctxFor(d))).text).toContain('Leave folder out');
     expect(existsSync(join(d, 'sub', 'x.js'))).toBe(true);
   });
 
