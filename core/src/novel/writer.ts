@@ -38,6 +38,38 @@ export interface Writer {
 
 const MAIN = /\b(main|protagonist|lead|hero|heroine|narrator|antagonist|villain|love interest|deuteragonist)\b/i;
 const DEATH_WORDS = /\b(dies|die|died|death|killed|kills|kill|murder|murdered|slain|sacrifice)\b/i;
+export const KEEP_DEATH = 'Keep it: update the story';
+export const UNDO_DEATH = 'No: rewrite the scene so they live';
+/** The prose shows this person dying. */
+export function killsIn(text: string, name: string): boolean {
+  const first = name.split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\b${first}\\b[^.!?]{0,60}\\b(died|is dead|was dead|lay dead|killed|breathed (his|her|their) last)\\b|\\bkilled\\s+${first}\\b`, 'i').test(text);
+}
+const plannedDeath = (beats: string, name: string) => DEATH_WORDS.test(beats) && beats.toLowerCase().includes(name.split(' ')[0].toLowerCase());
+
+/** Brings people back to life in the record when a death was undone. */
+function undoDeath(book: Book, names: string[], key: string) {
+  const [c, s] = key.split('.');
+  const rec = book.record();
+  for (const n of names) if (rec.people[n]?.dead === `chapter ${c}, scene ${s}`) delete rec.people[n].dead;
+  book.setRecord(rec);
+}
+
+/** Carries out answered death questions: "no" rewrites the scene so they live. */
+async function settleDeaths(w: Writer): Promise<void> {
+  for (const q of w.book.questions()) {
+    if (!q.death || q.death.done || q.status === 'open') continue;
+    const [c, s] = q.death.key.split('.').map(Number);
+    if (!/^keep/i.test(q.answer ?? '')) {
+      await rewriteScene(w, c, s, `${q.death.names.join(' and ')} must NOT die in this scene: the author decided they live.`);
+      undoDeath(w.book, q.death.names, q.death.key);
+    }
+    const qs = w.book.questions();
+    const mine = qs.find((x) => x.id === q.id);
+    if (mine?.death) mine.death.done = true;
+    w.book.setQuestions(qs);
+  }
+}
 const clean = (s: string) => s.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^\s*<think>[\s\S]*$/g, '').trim();
 const ago = (w: Writer) => (w.now ?? Date.now)();
 const stopped = (w: Writer) => { if (w.signal.aborted) throw new DOMException('Stopped', 'AbortError'); };
@@ -55,6 +87,15 @@ export function proseOnly(raw: string): string {
 export const actOf = (i: number, n: number) => (i / Math.max(1, n) < 0.25 ? 1 : i / Math.max(1, n) < 0.75 ? 2 : 3);
 /** How many chapters a book of this length gets (about 3,000 words each, 3 to 40). */
 export const chapterCount = (words: number) => Math.max(3, Math.min(40, Math.round(words / 3000)));
+/** Scene length for this book: what the model's room allows, but short books get shorter scenes so
+ *  the book lands near its length (0.51 PC test: a 9,000-word novella came out at 27,000). */
+export function sceneWordsOf(book: Book, ctx: number): number {
+  const info = book.info();
+  if (info?.writing?.sceneWords) return info.writing.sceneWords;
+  const chapters = book.outline().chapters.length || chapterCount(info?.words ?? 80_000);
+  const perChapter = (info?.words ?? 80_000) / chapters;
+  return Math.max(400, Math.min(sceneWordsFor(ctx), Math.round(perChapter / 2 / 50) * 50));
+}
 /** How many scenes a chapter gets for this scene length (2 to 5). */
 export const scenesPerChapter = (words: number, chapters: number, sceneWords: number) => Math.max(2, Math.min(5, Math.round(words / chapters / sceneWords)));
 
@@ -93,15 +134,19 @@ export async function planChapters(w: Writer, o: { count?: number; notes?: strin
   type C = { n?: number; title?: string; act?: number; summary?: string };
   let raw = '';
   let list: C[] = [];
-  // A second try, cooler, when the first answer can't be read (small models slip on JSON now and then).
+  // A second try, cooler, when the answer can't be read or is short (0.51 PC test: a small model
+  // planned 1 chapter of 6 and the book counted itself finished after it).
   for (const temperature of [0.7, 0.3]) {
-    raw = await w.complete([{ role: 'system', content: 'You are a story editor who plans novels. You answer with JSON only.' }, { role: 'user', content: prompt }], { numPredict: Math.min(6000, 120 + n * 110), temperature });
+    const again = list.length ? `\nYour last answer had only ${list.length} chapter${list.length === 1 ? '' : 's'}. Give all ${n} chapters in one JSON list.` : '';
+    const got = await w.complete([{ role: 'system', content: 'You are a story editor who plans novels. You answer with JSON only.' }, { role: 'user', content: prompt + again }], { numPredict: Math.min(6000, 120 + n * 110), temperature });
     stopped(w);
-    list = jsonList<C>(raw).filter((c) => c.title || c.summary);
-    if (list.length) break;
+    const l = jsonList<C>(got).filter((c) => c.title || c.summary);
+    if (l.length > list.length) { list = l; raw = got; }
+    if (list.length >= n) break;
   }
   if (!list.length) list = raw.split('\n').map((l) => /^\s*(?:chapter\s*)?(\d+)[.):-]\s*([^—:-]+)[—:-]\s*(.+)$/i.exec(l)).filter(Boolean).map((m) => ({ n: Number(m![1]), title: m![2].trim(), summary: m![3].trim() }));
   if (!list.length) throw new Error("The model didn't return a chapter plan Lotus could read. Try again, or a bigger model.");
+  if (list.length < Math.ceil(n / 2) && n > 2) throw new Error(`The model planned only ${list.length} of ${n} chapters. Try book.plan again, or write the chapters yourself with book.outline.`);
   const chapters: Chapter[] = list.slice(0, n).map((c, i) => ({ n: i + 1, title: String(c.title ?? `Chapter ${i + 1}`).trim().slice(0, 120), summary: String(c.summary ?? '').trim().slice(0, 1200), act: Number(c.act) || actOf(i, Math.min(n, list.length)), scenes: out.chapters.find((x) => x.n === i + 1)?.scenes ?? [] }));
   w.book.setOutline({ ...out, chapters });
   return chapters;
@@ -123,7 +168,7 @@ export async function planScenes(w: Writer, chapterN: number, notes = ''): Promi
   const out = w.book.outline();
   const ch = out.chapters.find((c) => c.n === chapterN);
   if (!ch) throw new Error(`There is no chapter ${chapterN} in the outline yet.`);
-  const sceneWords = info.writing?.sceneWords ?? sceneWordsFor(w.ctx);
+  const sceneWords = sceneWordsOf(w.book, w.ctx);
   const count = scenesPerChapter(info.words, out.chapters.length, sceneWords);
   const rec = w.book.record();
   const open = rec.promises.filter((p) => !p.paid);
@@ -151,7 +196,7 @@ export async function planScenes(w: Writer, chapterN: number, notes = ''): Promi
   }
   if (!list.length) throw new Error(`The model didn't return scenes Lotus could read for chapter ${chapterN}. Try again, or a bigger model.`);
   const arr = (v: unknown) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[;,\n]/) : []).map((x) => String(x).trim()).filter(Boolean);
-  const scenes: Scene[] = list.slice(0, 6).map((s, i) => {
+  const scenes: Scene[] = list.slice(0, Math.min(6, count + 1)).map((s, i) => {
     const sets = arr(s.sets).map((text) => {
       const id = `p${rec.promises.length + 1}`;
       rec.promises.push({ id, text: text.slice(0, 240), set: `chapter ${chapterN}` });
@@ -184,7 +229,7 @@ export interface SceneResult { key: string; words: number; fixed: string[]; open
 /** Writes one scene's draft: briefing → model → prose (asked to go on once if it stopped far too short). */
 export async function draftScene(w: Writer, ch: Chapter, sc: Scene, notes = ''): Promise<{ text: string; left: string[] }> {
   const info = w.book.info()!;
-  const words = info.writing?.sceneWords ?? sceneWordsFor(w.ctx);
+  const words = sceneWordsOf(w.book, w.ctx);
   const room = Math.ceil(words * 1.7) + 200;
   const budget = Math.max(1200, w.ctx - room - 300);
   const p = w.book.progress();
@@ -245,7 +290,7 @@ export async function checkScene(w: Writer, ch: Chapter, sc: Scene, draft: strin
 interface Extract { summary?: string; facts?: unknown; new_people?: { name?: string; about?: string }[]; deaths?: unknown; injuries?: { name?: string; what?: string }[]; where?: Record<string, string>; learned?: { name?: string; fact?: string }[]; time?: string; promises_set?: unknown; promises_paid?: unknown; changes?: { name?: string; change?: string }[] }
 
 /** The fact-keeper: pulls what changed out of the scene into the record and writes its summary. */
-export async function recordScene(w: Writer, ch: Chapter, sc: Scene, text: string): Promise<{ summary: string; deaths: string[]; newPeople: string[] }> {
+export async function recordScene(w: Writer, ch: Chapter, sc: Scene, text: string, confirmDeath: (name: string) => boolean = () => true): Promise<{ summary: string; deaths: string[]; newPeople: string[] }> {
   const book = w.book;
   const rec = book.record();
   const at = `chapter ${ch.n}, scene ${sc.n}`;
@@ -273,7 +318,7 @@ export async function recordScene(w: Writer, ch: Chapter, sc: Scene, text: strin
   };
   for (const f of arr(got?.facts).slice(0, 10)) rec.facts.push({ text: f.slice(0, 300), at });
   const deaths: string[] = [];
-  for (const d of arr(got?.deaths)) { const n = person(d); if (!rec.people[n].dead) { rec.people[n].dead = at; deaths.push(n); } }
+  for (const d of arr(got?.deaths)) { const n = person(d); if (!rec.people[n].dead && confirmDeath(n)) { rec.people[n].dead = at; deaths.push(n); } }
   for (const i of items(got?.injuries)) if (i?.name && i.what) rec.people[person(i.name)].hurt.push(`${i.what} (${at})`.slice(0, 200));
   for (const [n, where] of Object.entries(got?.where && typeof got.where === 'object' && !Array.isArray(got.where) ? got.where : {})) if (n && where) rec.people[person(n)].where = String(where).slice(0, 120);
   for (const l of items(got?.learned)) if (l?.name && l.fact) rec.people[person(l.name)].knows.push(String(l.fact).slice(0, 200));
@@ -311,7 +356,7 @@ export async function writeOne(w: Writer, ch: Chapter, sc: Scene, notes = ''): P
   const beats = `${sc.title} ${sc.beats.join(' ')}`;
   const recBefore: Record_ = w.book.record();
   const mains = w.book.cards('character').filter((c) => MAIN.test(c.role ?? '') && !recBefore.people[c.name]?.dead);
-  const killed = (t: string) => mains.filter((m) => { const first = m.name.split(' ')[0]; return new RegExp(`\\b${first}\\b[^.!?]{0,60}\\b(died|is dead|was dead|lay dead|killed|breathed (his|her|their) last)\\b|\\bkilled\\s+${first}\\b`, 'i').test(t) && !(DEATH_WORDS.test(beats) && beats.toLowerCase().includes(first.toLowerCase())); });
+  const killed = (t: string) => mains.filter((m) => killsIn(t, m.name) && !plannedDeath(beats, m.name));
   let held: string | undefined;
   if (killed(text).length) {
     const who = killed(text).map((m) => m.name).join(' and ');
@@ -320,7 +365,9 @@ export async function writeOne(w: Writer, ch: Chapter, sc: Scene, notes = ''): P
     text = check.text;
     if (killed(text).length) held = who;
   }
-  const r = await recordScene(w, ch, sc, text);
+  // The record keeper sometimes reads "missing" or "feared drowned" as dead (0.51 PC test: the whole
+  // book then stalled on Ion). A main character only dies when the prose shows it or the outline plans it.
+  const r = await recordScene(w, ch, sc, text, (n) => !mains.some((m) => m.name === n) || plannedDeath(beats, n) || killsIn(text, n));
   w.book.setScene(ch.n, sc.n, text);
   const p = w.book.progress();
   if (!p.done.includes(key)) p.done.push(key);
@@ -334,7 +381,8 @@ export async function writeOne(w: Writer, ch: Chapter, sc: Scene, notes = ''): P
   w.book.fingerprint([key]);
   if (held || r.deaths.some((d) => mains.some((m) => m.name === d) && !DEATH_WORDS.test(beats))) {
     const who = held ?? r.deaths.join(' and ');
-    addQuestion(w.book, { question: `${who} died in chapter ${ch.n}, scene ${sc.n}, which the outline didn't plan. Keep this death?`, options: ['Keep it: update the story', 'No: rewrite the scene so they live'], recommended: 'No: rewrite the scene so they live', big: true, holds: nextKey(w.book, key) });
+    const names = held ? held.split(' and ') : r.deaths;
+    addQuestion(w.book, { question: `${who} died in chapter ${ch.n}, scene ${sc.n}, which the outline didn't plan. Keep this death?`, options: [KEEP_DEATH, UNDO_DEATH], recommended: UNDO_DEATH, big: true, holds: nextKey(w.book, key), death: { key, names } });
   }
   return { key, words, fixed: check.fixed, open: check.open, seconds: Math.round(secs), held };
 }
@@ -416,6 +464,17 @@ export async function rewriteScene(w: Writer, c: number, s: number, notes: strin
   const check = await checkScene(w, ch, sc, text);
   text = check.text;
   book.setScene(c, s, text);
+  // Rewriting a scene with an unplanned death so nobody dies answers that question.
+  const key0 = sceneKey(c, s);
+  const qs = book.questions();
+  let settled = false;
+  for (const q of qs) {
+    if (!q.death || q.death.key !== key0 || q.death.done || q.status !== 'open') continue;
+    if (q.death.names.some((n) => killsIn(text, n))) continue;
+    q.status = 'answered'; q.answer = UNDO_DEATH; q.death.done = true; settled = true;
+    undoDeath(book, q.death.names, key0);
+  }
+  if (settled) book.setQuestions(qs);
   w.progress(`Summing up the new chapter ${c}, scene ${s}`);
   const summary = clean(await w.complete([{ role: 'system', content: 'You summarise scenes of a novel.' }, { role: 'user', content: `${text.slice(0, Math.floor((w.ctx - 600) * 3.5))}\n\nSummarise this scene in 2-3 sentences: what happened and what changed.` }], { numPredict: 200, temperature: 0.2 }));
   const sum = book.summaries();
@@ -464,8 +523,9 @@ export async function writeBook(w: Writer, until: Until = 'end', maxScenes = 10_
   if (!info) throw new Error('This work has no book yet. Set it up with book.setup first.');
   if (!book.outline().chapters.length) await planChapters(w);
   // The book's writing settings are fixed when writing starts, so its voice doesn't drift.
-  if (!info.writing) { info.writing = { model: w.model, temperature: 0.8, sceneWords: sceneWordsFor(w.ctx) }; book.setInfo(info); }
+  if (!info.writing) { info.writing = { model: w.model, temperature: 0.8, sceneWords: sceneWordsOf(book, w.ctx) }; book.setInfo(info); }
   const report: WriteReport = { scenes: [], words: 0, total: 0, target: info.words, stop: 'The book is finished.', questions: [], reviews: [] };
+  await settleDeaths(w);
   for (;;) {
     stopped(w);
     const o = book.outline();

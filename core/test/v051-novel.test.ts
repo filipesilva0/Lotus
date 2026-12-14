@@ -13,7 +13,7 @@ import { __clearCapCache } from '../src/agent/llm';
 import { Book, lengthWords, parseCard, sceneWordsFor, type BookInfo } from '../src/novel/book';
 import { clichesIn, deadActing, distance, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
 import { packScene } from '../src/novel/pack';
-import { addQuestion, compareKeys, planChapters, proseOnly, writeBook, type Complete, type Writer } from '../src/novel/writer';
+import { addQuestion, compareKeys, planChapters, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
 import { answerQuestion, bookCard, cardGaps, sceneFromLine, statusText } from '../src/novel/tools';
 import { novelMode, NOVEL_TOOLS } from '../src/novel/mode';
 import { bookText, exportBook, toEpub, toPdf, wrap } from '../src/novel/export';
@@ -175,7 +175,7 @@ function info(o: Partial<BookInfo> = {}): BookInfo {
 }
 
 /** A scripted novelist: answers each kind of request the writer makes. */
-function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean } = {}) {
+function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; killIonAlways?: boolean; falseDeath?: boolean; plan?: number[] } = {}) {
   const calls: { kind: string; user: string }[] = [];
   let scene = 0;
   let plans = 0;
@@ -187,17 +187,18 @@ function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean } = 
     if (o.wrapped && kind === 'scenes' && plans++ === 0) return 'Sure, I will plan the scenes now.';
     if (o.wrapped && kind === 'chapters') return JSON.stringify({ chapters: [{ n: 1, title: 'The Drowned Bell', summary: 'Mara finds the bell.' }, { n: 2, title: 'The Ferry', summary: 'Mara crosses.' }] });
     if (o.wrapped && kind === 'scenes') return JSON.stringify({ chapter: 1, scenes: [{ title: 'Dusk', pov: 'Mara Voss', beats: 'Mara lights the lamps; she hears the bell', cast: 'Mara Voss' }] });
+    if (o.plan && kind === 'chapters') { const k = o.plan[Math.min(plans++, o.plan.length - 1)]; return JSON.stringify(Array.from({ length: k }, (_, i) => ({ n: i + 1, title: `Part ${i + 1}`, summary: 'Things happen.' }))); }
     if (kind === 'chapters') return JSON.stringify([{ n: 1, title: 'The Drowned Bell', act: 1, summary: 'Mara finds the bell.' }, { n: 2, title: 'The Ferry', act: 3, summary: 'Mara crosses to Saltmarsh.' }]);
     if (kind === 'scenes') return 'Here you go: ' + JSON.stringify([{ title: 'Dusk', pov: 'Mara Voss', place: 'Saltmarsh', cast: ['Mara Voss', 'Ion Petrescu'], beats: ['Mara lights the lamps', 'she hears the bell'], sets: ['the brass key in the blue teapot'] }, { title: 'Night', pov: 'Mara Voss', cast: ['Mara Voss'], beats: ['Mara climbs the tower'] }]);
     if (kind === 'write') {
       scene++;
       const eyes = o.slip && scene === 1 ? 'her green eyes' : 'her grey eyes';
       const name = o.slip && scene === 1 ? 'Mraa' : 'Mara';
-      const death = o.killIon && scene === 1 ? ' Ion Petrescu died in the water.' : '';
+      const death = (o.killIon && scene === 1) || (o.killIonAlways && !/they live/.test(user)) ? ' Ion Petrescu died in the water.' : '';
       return `${name} lifted the pole and lit the lamp. The light caught ${eyes}.${death}\n\nShe walked on through Saltmarsh, counting the bells. ${'The water whispered under the boards. '.repeat(130)}`;
     }
     if (kind === 'check') return user.includes('green eyes') ? JSON.stringify({ problems: [{ problem: 'eye colour', quote: 'her green eyes', fix: 'her grey eyes' }] }) : '{"problems": []}';
-    if (kind === 'record') return JSON.stringify({ summary: `Mara lights the lamps (${scene}).`, facts: ['the bell rings at dusk'], new_people: scene === 1 ? [{ name: 'Old Teodor', about: 'the bell-keeper' }] : [], deaths: o.killIon && user.includes('Ion Petrescu died') ? ['Ion Petrescu'] : [], where: { 'Mara Voss': 'Saltmarsh' }, learned: [{ name: 'Mara Voss', fact: 'the bell still rings' }], time: `day ${scene}`, promises_set: [], promises_paid: [] });
+    if (kind === 'record') return JSON.stringify({ summary: `Mara lights the lamps (${scene}).`, facts: ['the bell rings at dusk'], new_people: scene === 1 ? [{ name: 'Old Teodor', about: 'the bell-keeper' }] : [], deaths: o.falseDeath || ((o.killIon || o.killIonAlways) && user.includes('Ion Petrescu died')) ? ['Ion Petrescu'] : [], where: { 'Mara Voss': 'Saltmarsh' }, learned: [{ name: 'Mara Voss', fact: 'the bell still rings' }], time: `day ${scene}`, promises_set: [], promises_paid: [] });
     if (kind === 'review') return '{"pacing": 8, "dialogue": 7, "outline": 8, "weakest": 2, "notes": "more tension"}';
     return 'Mara crossed the city and found the bell still ringing.';
   };
@@ -327,6 +328,58 @@ describe('the scene loop', () => {
     expect(book.scene(1, 1)).not.toContain('died');
     expect(r.scenes[0].held).toBeUndefined();
     expect(book.record().people['Ion Petrescu']?.dead).toBeUndefined();
+  });
+
+  test('a death only the record keeper saw (not the prose) is not recorded', async () => {
+    const { book } = newBook('false-death');
+    await writeBook(writerOf(book, novelist({ falseDeath: true }).complete), 'scene');
+    expect(book.record().people['Ion Petrescu']?.dead).toBeUndefined();
+    expect(book.questions()).toEqual([]);
+  });
+
+  test('an unplanned death that stays holds the book; "no" rewrites the scene and he lives again', async () => {
+    const { book } = newBook('death-held');
+    const n = novelist({ killIonAlways: true });
+    const r = await writeBook(writerOf(book, n.complete), 'end');
+    expect(r.stop).toContain('Waiting for your answer before chapter 1, scene 2');
+    const q = book.questions()[0];
+    expect(q.death).toMatchObject({ key: '1.1', names: ['Ion Petrescu'] });
+    expect(book.record().people['Ion Petrescu'].dead).toBe('chapter 1, scene 1');
+    answerQuestion(book, q.id, UNDO_DEATH);
+    const r2 = await writeBook(writerOf(book, n.complete), 'end');
+    expect(n.calls.filter((c) => c.kind === 'write').some((c) => c.user.includes('the author decided they live'))).toBe(true);
+    expect(book.scene(1, 1)).not.toContain('died');
+    expect(book.record().people['Ion Petrescu'].dead).toBeUndefined();
+    expect(book.questions()[0].death?.done).toBe(true);
+    expect(r2.stop).toBe('The book is finished.');
+  });
+
+  test('rewriting the scene so nobody dies answers the held question', async () => {
+    const { book } = newBook('death-rewrite');
+    const n = novelist({ killIonAlways: true });
+    await writeBook(writerOf(book, n.complete), 'end');
+    await rewriteScene(writerOf(book, n.complete), 1, 1, 'Ion lives: they live.');
+    expect(book.questions()[0]).toMatchObject({ status: 'answered', answer: UNDO_DEATH });
+    expect(book.record().people['Ion Petrescu'].dead).toBeUndefined();
+    expect((await writeBook(writerOf(book, n.complete), 'end')).stop).toBe('The book is finished.');
+  });
+
+  test('a short chapter plan is asked again, and a far too short one is refused, not saved', async () => {
+    const a = newBook('plan-short').book;
+    const got = await planChapters(writerOf(a, novelist({ plan: [1, 6] }).complete), { count: 6 });
+    expect(got.length).toBe(6);
+    const b = newBook('plan-tiny').book;
+    await expect(planChapters(writerOf(b, novelist({ plan: [1] }).complete), { count: 6 })).rejects.toThrow('only 1 of 6');
+    expect(b.outline().chapters.length).toBe(0);
+  });
+
+  test('short books get shorter scenes, so they land near their length', () => {
+    const { book } = newBook('scene-length', { words: 9000 });
+    book.setOutline({ ...book.outline(), chapters: Array.from({ length: 6 }, (_, i) => ({ n: i + 1, title: `C${i + 1}`, summary: '', scenes: [] })) });
+    expect(sceneWordsOf(book, 32768)).toBe(750);
+    expect(sceneWordsOf(book, 4096)).toBe(750);
+    const big = newBook('scene-length-big', { words: 90000 }).book;
+    expect(sceneWordsOf(big, 32768)).toBe(1500);
   });
 
   test("the user's edits are noticed; later scenes that clash are found and fixed", async () => {

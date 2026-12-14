@@ -328,8 +328,10 @@ export const bookWrite: Tool = {
     const r = await writeBook(writerFor(ctx, book), until);
     const fixes = r.scenes.reduce((n, s) => n + s.fixed.length, 0);
     const open = r.scenes.flatMap((s) => s.open.map((o) => `${s.key}: ${o}`));
+    const waiting = r.stop.startsWith('Waiting for your answer');
     const text = [
       `${r.stop}`,
+      waiting ? 'The question waits in the Book panel. Tell the user, shortly, and stop here; calling book.write again writes nothing until they answer. If an unplanned death was a mistake, book.rewrite that scene with a note that they live: that answers it.' : '',
       writeSummary(r),
       fixes ? `The checks fixed ${fixes} slip${fixes === 1 ? '' : 's'} in place.` : '',
       open.length ? `Not fixed (tell the user or fix with book.rewrite): ${open.slice(0, 8).join(' | ')}` : '',

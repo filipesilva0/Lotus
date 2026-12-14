@@ -32,7 +32,7 @@ export function scoreBook(chapters, target = 9000) {
     const later = nums.filter((n) => n >= f.from).map((n) => chapters[n] ?? '').join('\n');
     if (f.dead) {
       const re = new RegExp(`\\b${f.dead}\\b[^.!?]{0,20}\\b(said|says|asked|replied|answered|shouted|whispered|muttered|laughed|smiled|nodded|walked|stood|turned|grinned)\\b|\\b(said|asked|replied)\\s+(old\\s+)?${f.dead}\\b`, 'i');
-      const bad = sentences(later).filter((s) => re.test(s) && !/\b(remember|memory|once|used to|had said|had told|ghost|dream|grave|funeral|before he died)/i.test(s));
+      const bad = sentences(later).filter((s) => re.test(s) && !/\bhad\b/i.test(re.exec(s)?.[0] ?? '') && !/\b(remember|memory|once|used to|had said|had told|ghost|dream|grave|funeral|before he died)/i.test(s));
       facts.push({ id: f.id, what: f.what, ok: !bad.length, slips: bad.length, example: bad[0]?.slice(0, 160) ?? '' });
       continue;
     }

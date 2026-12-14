@@ -11,7 +11,7 @@
 // --timeout <minutes> per model (default 240), --out <folder>, --min-score <n> (exit 1 below it).
 
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -172,7 +172,7 @@ async function runModel(model, engineUrl) {
   const root = mkdtempSync(join(tmpdir(), 'lotus-novel-'));
   const studio = join(root, 'Lotus Studio'); mkdirSync(studio, { recursive: true });
   const workId = 'novel-test';
-  const r = { model, rounds: 0, seconds: 0, statuses: [], asks: 0 };
+  const r = { model, rounds: 0, seconds: 0, statuses: [], asks: 0, bookQuestions: 0 };
   let core;
   const t0 = Date.now();
   try {
@@ -198,6 +198,15 @@ async function runModel(model, engineUrl) {
       r.rounds = round + 1;
       r.statuses.push(run?.status ?? 'unknown');
       history.push({ role: 'assistant', content: run?.reply ?? '' });
+      // Questions in the Book panel (0.51+) get the recommended answer, like a user who says "you decide".
+      try {
+        const snap = await core.rpc('novel_book', { workId });
+        for (const q of snap?.questions ?? []) {
+          if (q.status !== 'open') continue;
+          await core.rpc('novel_answer', { workId, id: q.id, answer: q.recommended || q.options?.[0] || 'You decide.' });
+          r.bookQuestions++;
+        }
+      } catch { /* older Lotus: no Book panel */ }
       const now = bookOf(join(studio, 'Work', workId));
       const s = scoreBook(now.chapters, STORY.words);
       process.stdout.write(`  round ${round + 1}: ${run?.status} · ${s.chapters} chapters · ${s.words} words\n`);
@@ -218,6 +227,8 @@ async function runModel(model, engineUrl) {
     r.tokensPerSec = tps.length ? Math.round(tps.reduce((a, b) => a + b, 0) / tps.length) : 0;
     await core?.stop();
     unlinkBuiltin(studio);
+    // The run's database keeps every step and error; worth a look when a run goes wrong.
+    try { mkdirSync(OUT, { recursive: true }); copyFileSync(join(root, 'data', 'lotus.db'), join(OUT, `novel-${model.replace(/[^\w.-]+/g, '-')}-${new Date().toISOString().slice(0, 10)}.db`)); } catch { /* no database */ }
     rmSync(root, { recursive: true, force: true });
   }
   return r;

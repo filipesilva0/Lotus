@@ -84,6 +84,8 @@ export interface Question {
   writtenOn?: string[];
   /** The user answered differently from Lotus's guess after scenes were written on the guess. */
   redo?: boolean;
+  /** An unplanned death: the scene and who died. done once the answer was carried out. */
+  death?: { key: string; names: string[]; done?: boolean };
 }
 
 export interface Progress {
