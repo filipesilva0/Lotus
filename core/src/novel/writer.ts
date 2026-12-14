@@ -12,7 +12,7 @@
 import type { WireMsg } from '../agent/llm';
 import { tokensOf } from '../agent/compact';
 import { Book, sceneKey, sceneWordsFor, slug, wordCount, type Chapter, type Outline, type Promise_, type Question, type Record_, type Scene } from './book';
-import { callName, clichesIn, deadActing, TITLES, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from './continuity';
+import { callName, clichesIn, deadActing, TITLES, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases, sideSlips } from './continuity';
 
 /** A model's JSON field as a list of objects: anything else (a string, an object) counts as none. */
 function items<T>(v: T[] | undefined | null): T[] {
@@ -302,6 +302,7 @@ export async function checkScene(w: Writer, ch: Chapter, sc: Scene, draft: strin
   let text = draft;
   const slips = nameSlips(text, book.cards());
   if (slips.length) { text = fixNames(text, slips); fixed.push(...slips.map((s) => `name "${s.wrong}" → "${s.right}"`)); }
+  for (const s of sideSlips(text, book.cards())) { text = text.split(s.wrong).join(s.right); fixed.push(`"${s.wrong}" → "${s.right}"`); }
   const rec = book.record();
   const dead = Object.entries(rec.people).filter(([, s]) => s.dead).map(([n]) => n);
   const ghosts = deadActing(text, dead, `${sc.title} ${sc.beats.join(' ')}`);

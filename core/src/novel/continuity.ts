@@ -186,3 +186,31 @@ export function looseJson<T>(raw: string): T | null {
   }
   return null;
 }
+
+const MARKS = '(scar|scars|tattoo|burn|birthmark|brand|mark|wound|stump|cast)';
+const PARTS = '(palm|hand|arm|cheek|eye|leg|shoulder|wrist|temple|ear|foot|side|brow)';
+/**
+ * Marks the bible puts on one side ("a scar across her LEFT palm") written on the other side in the
+ * prose ("the old scar on her right hand"): 0.51 PC test. Returns the fixes, mark by mark.
+ */
+export function sideSlips(text: string, cards: { name: string; body: string }[]): { wrong: string; right: string }[] {
+  const out: { wrong: string; right: string }[] = [];
+  const known = new Map<string, 'left' | 'right'>();
+  const inCard = new RegExp(`\\b${MARKS}\\b[^.\\n]{0,40}?\\b(left|right)\\b|\\b(left|right)\\b[^.\\n]{0,25}?\\b${MARKS}\\b`, 'gi');
+  for (const c of cards) for (const m of c.body.matchAll(inCard)) {
+    const mark = (m[1] ?? m[4]).toLowerCase().replace(/s$/, '');
+    const side = (m[2] ?? m[3]).toLowerCase() as 'left' | 'right';
+    if (known.has(mark) && known.get(mark) !== side) known.set(mark, 'both' as never); else known.set(mark, side);
+  }
+  for (const [mark, side] of known) {
+    if (side !== 'left' && side !== 'right') continue;
+    const other = side === 'left' ? 'right' : 'left';
+    const re = new RegExp(`\\b${mark}s?\\b[^.!?]{0,20}?\\b(on|across|in|along|of)\\s+(?:her|his|their|the)\\s+${other}\\s+${PARTS}\\b|\\b${other}\\s+${PARTS}\\b[^.!?,;]{0,6}?\\b${mark}s?\\b`, 'gi');
+    for (const m of text.matchAll(re)) {
+      const wrong = m[0];
+      const right = wrong.replace(new RegExp(`\\b${other}\\b`, 'i'), (w) => (w[0] === w[0].toUpperCase() ? side[0].toUpperCase() + side.slice(1) : side));
+      out.push({ wrong, right });
+    }
+  }
+  return out;
+}

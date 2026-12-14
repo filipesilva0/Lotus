@@ -11,7 +11,7 @@ import { WorkNotes } from '../src/agent/notes';
 import type { WireMsg } from '../src/agent/llm';
 import { __clearCapCache } from '../src/agent/llm';
 import { Book, lengthWords, parseCard, sceneWordsFor, type BookInfo } from '../src/novel/book';
-import { clichesIn, deadActing, distance, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
+import { clichesIn, deadActing, distance, sideSlips, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
 import { packScene } from '../src/novel/pack';
 import { addQuestion, compareKeys, planChapters, plannedDeathsIn, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
 import { answerQuestion, bookCard, bookSetup, cardGaps, chaptersIn, sceneFromLine, statusText, wordsIn } from '../src/novel/tools';
@@ -169,6 +169,11 @@ describe('continuity checks in code', () => {
     expect(jsonList<{ t: number }>('{"scenes":[{"t":1},{"t":2,"note":"cut')).toEqual([{ t: 1 }]);
     expect(chaptersIn('A fantasy novella, about 9,000 words, in 6 chapters')).toBe(6);
     expect(chaptersIn('twelve chapters')).toBe(12);
+    // A mark the bible puts on one side, written on the other (0.51 PC test).
+    const cards = [{ name: 'Mara', body: 'Looks: grey eyes, a thin white scar across her LEFT palm.' }];
+    expect(sideSlips('Then the old scar on her right hand began to throb.', cards)).toEqual([{ wrong: 'scar on her right hand', right: 'scar on her left hand' }]);
+    expect(sideSlips('Her right palm\'s scar ached.', cards).length).toBe(1);
+    expect(sideSlips('Her left hand trembled, the scar burning, but her right hand held the lantern.', cards)).toEqual([]);
     expect(chaptersIn('a novella')).toBeUndefined();
     // A number wins over the kind (Gemma passed "novella" for a 9,000-word book and wrote 25,000).
     expect(lengthWords('novella, about 9,000 words')).toBe(9000);
