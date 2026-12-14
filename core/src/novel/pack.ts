@@ -76,6 +76,18 @@ export function factsFor(book: Book, ch: Chapter, sc: Scene, max = 8): string[] 
     for (const x of keyWords(t)) if (want.has(x)) n++;
     if (n >= 2) scored.push({ f: { text: t, at: `chapter ${c}, scene ${k.split('.')[1]}` }, n: n - 1, i: -1 });
   }
+  // So does the plan of earlier chapters: the author's own outline often holds the detail ("she hides
+  // it in the blue teapot") that the prose summaries dropped (0.51 PC test: 7 of 8 books lost it).
+  for (const c of book.outline().chapters) {
+    if (c.n >= ch.n) continue;
+    const bits = [...c.summary.split(/(?<=[.!?])\s+/), ...c.scenes.flatMap((x) => x.beats)];
+    for (const t of bits) {
+      if (t.trim().length < 12) continue;
+      let n = 0;
+      for (const x of keyWords(t)) if (want.has(x)) n++;
+      if (n >= 1) scored.push({ f: { text: `${t.trim()} (planned)`, at: `chapter ${c.n}` }, n: n - 0.5, i: -2 });
+    }
+  }
   scored.sort((a, b) => b.n - a.n || b.i - a.i);
   const seen = new Set<string>();
   const out: string[] = [];

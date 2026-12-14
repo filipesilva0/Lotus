@@ -12,7 +12,7 @@
 import type { WireMsg } from '../agent/llm';
 import { tokensOf } from '../agent/compact';
 import { Book, sceneKey, sceneWordsFor, slug, wordCount, type Chapter, type Outline, type Promise_, type Question, type Record_, type Scene } from './book';
-import { clichesIn, deadActing, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from './continuity';
+import { callName, clichesIn, deadActing, TITLES, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from './continuity';
 
 /** A model's JSON field as a list of objects: anything else (a string, an object) counts as none. */
 function items<T>(v: T[] | undefined | null): T[] {
@@ -42,10 +42,40 @@ export const KEEP_DEATH = 'Keep it: update the story';
 export const UNDO_DEATH = 'No: rewrite the scene so they live';
 /** The prose shows this person dying. */
 export function killsIn(text: string, name: string): boolean {
-  const first = name.split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const first = callName(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`\\b${first}\\b[^.!?]{0,60}\\b(died|is dead|was dead|lay dead|killed|breathed (his|her|their) last)\\b|\\bkilled\\s+${first}\\b`, 'i').test(text);
 }
-const plannedDeath = (beats: string, name: string) => DEATH_WORDS.test(beats) && beats.toLowerCase().includes(name.split(' ')[0].toLowerCase());
+const plannedDeath = (beats: string, name: string) => DEATH_WORDS.test(beats) && beats.toLowerCase().includes(callName(name).toLowerCase());
+
+/** Who the plan says dies in this chapter: its summary or beats ("Old Teodor dies holding the rope"),
+ *  or a card that says "dies in chapter 3". */
+export function plannedDeathsIn(book: Book, ch: Chapter): string[] {
+  const plan = [ch.summary, ...ch.scenes.map((x) => `${x.title}. ${x.beats.join('. ')}`)].join('. ');
+  const out: string[] = [];
+  for (const c of book.cards('character')) {
+    const parts = [c.name, ...c.aliases].flatMap((n) => n.split(/\s+/)).filter((p) => p.length > 2 && !TITLES.has(p.toLowerCase())).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (!parts.length) continue;
+    const who = `(?:${parts.join('|')})`;
+    const near = new RegExp(`\\b${who}\\b[^.!?]{0,50}\\b(dies|die|is killed|gets killed|killed|perishes|death|sacrifices (him|her|them)self)\\b|\\b(death of|kills|killing|murders)\\b[^.!?]{0,30}\\b${who}\\b`, 'i');
+    if (near.test(plan) || new RegExp(`\\bdies in chapter ${ch.n}\\b`, 'i').test(c.body)) out.push(c.name);
+  }
+  return out;
+}
+
+/** Planned deaths go into the record when their chapter is written, even if the record keeper missed
+ *  them (0.51 PC test: Teodor died in chapter 3 and walked on through chapters 4-6). */
+function markPlannedDeaths(book: Book, ch: Chapter) {
+  const names = plannedDeathsIn(book, ch);
+  if (!names.length) return;
+  const rec = book.record();
+  const last = ch.scenes[ch.scenes.length - 1]?.n ?? 1;
+  let changed = false;
+  for (const n of names) {
+    const p = (rec.people[n] ??= { knows: [], hurt: [], changes: [] });
+    if (!p.dead) { p.dead = `chapter ${ch.n}, scene ${last}`; changed = true; }
+  }
+  if (changed) book.setRecord(rec);
+}
 
 /** Brings people back to life in the record when a death was undone. */
 function undoDeath(book: Book, names: string[], key: string) {
@@ -559,6 +589,7 @@ export async function writeBook(w: Writer, until: Until = 'end', maxScenes = 10_
     report.words += r.words;
     const lastOfChapter = sc.n === ch.scenes[ch.scenes.length - 1].n;
     if (lastOfChapter) {
+      markPlannedDeaths(book, ch);
       const rv = await finishChapter(w, ch);
       report.reviews.push({ chapter: ch.n, ...rv });
     }

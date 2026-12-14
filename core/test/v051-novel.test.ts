@@ -13,7 +13,7 @@ import { __clearCapCache } from '../src/agent/llm';
 import { Book, lengthWords, parseCard, sceneWordsFor, type BookInfo } from '../src/novel/book';
 import { clichesIn, deadActing, distance, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
 import { packScene } from '../src/novel/pack';
-import { addQuestion, compareKeys, planChapters, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
+import { addQuestion, compareKeys, planChapters, plannedDeathsIn, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
 import { answerQuestion, bookCard, bookSetup, cardGaps, chaptersIn, sceneFromLine, statusText, wordsIn } from '../src/novel/tools';
 import { novelFinishCheck, novelMode, NOVEL_TOOLS } from '../src/novel/mode';
 import { bookText, exportBook, toEpub, toPdf, wrap } from '../src/novel/export';
@@ -236,6 +236,27 @@ function newBook(tag: string, o: Partial<BookInfo> = {}) {
 const writerOf = (book: Book, complete: Complete, ctx = 8192, signal = new AbortController().signal): Writer => ({ book, complete, ctx, signal, progress: () => undefined, model: 'fake' });
 
 describe('the scene briefing', () => {
+  test("brings back a detail from an earlier chapter's plan that the prose summaries dropped", async () => {
+    const { book } = newBook('plan-facts');
+    await planChapters(writerOf(book, novelist().complete));
+    const o = book.outline();
+    o.chapters[0].summary = "Old Teodor gives Mara a brass key that opens the tower's lower door, and she hides it in the blue teapot in her lodging, telling no one.";
+    o.chapters[1].scenes = [{ n: 1, title: 'The Lower Door', pov: 'Mara Voss', cast: ['Mara Voss'], beats: ['Mara fetches the key from where she hid it', 'she opens the lower door'] }];
+    book.setOutline(o);
+    const ch = book.outline().chapters[1];
+    expect(packScene(book, ch, ch.scenes[0], 6000, { words: 800 }).messages[1].content).toContain('blue teapot');
+  });
+
+  test('a death the plan names is recorded when its chapter is written, and the dead are caught acting', () => {
+    const { book } = newBook('planned-death');
+    book.saveCard({ kind: 'character', name: 'Old Teodor', aliases: [], role: 'supporting', body: 'Bell-keeper. He dies in chapter 3.' });
+    const ch = { n: 2, title: 'The Drowned Night', summary: 'The spirits rise; Old Teodor dies holding the bell rope so Mara can escape.', scenes: [] };
+    expect(plannedDeathsIn(book, ch)).toEqual(['Old Teodor']);
+    expect(plannedDeathsIn(book, { ...ch, n: 3, summary: 'Mara mourns.' })).toEqual(['Old Teodor']);
+    expect(plannedDeathsIn(book, { ...ch, n: 4, summary: 'Mara walks the canals.' })).toEqual([]);
+    expect(deadActing('"No," Teodor said, tapping his cane.', ['Old Teodor']).length).toBe(1);
+  });
+
   test('brings back facts planted chapters ago when the scene touches them', async () => {
     const { book } = newBook('facts');
     await planChapters(writerOf(book, novelist().complete));

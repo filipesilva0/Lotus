@@ -79,12 +79,17 @@ const ACT = '(said|says|asked|asks|replied|replies|answered|shouted|whispered|mu
 const PAST = /\b(memor|remember|flashback|dream|ghost|spirit|vision|funeral|grave|body|corpse|buried|burial|mourn|letter|diary|journal|photo|portrait|recording|before (s?he|they) died|in the past|years ago)\w*/i;
 
 /** Sentences where a character the record says is dead speaks or acts (unless the scene is about the past). */
+/** Words before a name that aren't the name ("Old Teodor" is called Teodor). */
+export const TITLES = new Set(['old', 'young', 'captain', 'lady', 'lord', 'sir', 'master', 'mistress', 'father', 'mother', 'brother', 'sister', 'doctor', 'dr', 'mr', 'mrs', 'ms', 'king', 'queen', 'prince', 'princess', 'the']);
+/** The name people use in the prose: the first part that isn't a title. */
+export const callName = (name: string) => name.split(/\s+/).find((p) => !TITLES.has(p.toLowerCase().replace(/\.$/, ''))) ?? name.split(/\s+/)[0];
+
 export function deadActing(text: string, dead: string[], beats = ''): { name: string; sentence: string }[] {
   if (!dead.length || PAST.test(beats)) return [];
   const out: { name: string; sentence: string }[] = [];
   const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?…]["”’]?)\s+/);
   for (const name of dead) {
-    const first = name.split(/\s+/)[0];
+    const first = callName(name);
     const n = first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`\\b${n}\\b(?:\\s+\\p{Lu}\\p{Ll}+)?\\s+${ACT}\\b|\\b(said|asked|replied|whispered|shouted|called)\\s+${n}\\b`, 'iu');
     for (const s of sentences) {
