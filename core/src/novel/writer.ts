@@ -239,9 +239,11 @@ export async function planScenes(w: Writer, chapterN: number, notes = ''): Promi
     const ask = json ? prompt : `${prompt.replace(/\nAnswer with JSON only:.*$/s, '')}\nAnswer with exactly ${count} lines, one per scene, nothing else: "Title | POV name | place | cast, cast | beat; beat; beat"`;
     const raw = await w.complete([{ role: 'system', content: `You are a story editor who plans scenes.${json ? ' You answer with JSON only.' : ''}` }, { role: 'user', content: ask }], { numPredict: Math.min(6000, 400 + count * 450), temperature: json ? 0.7 : 0.4 });
     stopped(w);
-    list = jsonList<S>(raw).filter((s) => s.title || s.beats);
-    if (!list.length) list = lineScenes(raw);
-    if (list.length) break;
+    let l = jsonList<S>(raw).filter((s) => s.title || s.beats);
+    if (!l.length) l = lineScenes(raw);
+    if (l.length > list.length) list = l;
+    // Fewer scenes than asked leaves a short chapter (0.51 PC test: one 778-word scene for chapter 1).
+    if (list.length >= count) break;
   }
   if (!list.length) throw new Error(`The model didn't return scenes Lotus could read for chapter ${chapterN}. Try again, or a bigger model.`);
   const arr = (v: unknown) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[;,\n]/) : []).map((x) => String(x).trim()).filter(Boolean);

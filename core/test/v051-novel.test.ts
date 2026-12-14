@@ -15,7 +15,7 @@ import { clichesIn, deadActing, distance, sideSlips, fixNames, jsonList, looseJs
 import { packScene } from '../src/novel/pack';
 import { addQuestion, compareKeys, planChapters, plannedDeathsIn, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
 import { answerQuestion, bookCard, bookRewrite, bookSetup, cardGaps, chaptersIn, sceneFromLine, statusText, wordsIn } from '../src/novel/tools';
-import { novelFinishCheck, novelMode, NOVEL_TOOLS } from '../src/novel/mode';
+import { novelFinishCheck, novelMode, novelReplyNote, NOVEL_TOOLS } from '../src/novel/mode';
 import { bookText, exportBook, toEpub, toPdf, wrap } from '../src/novel/export';
 import { openDb } from '../src/db';
 import { kvApply } from '../src/kv';
@@ -331,7 +331,7 @@ describe('the scene loop', () => {
     const r = await writeBook(writerOf(book, n.complete), 'end');
     expect(r.stop).toBe('The book is finished.');
     expect(r.scenes.map((s) => s.key)).toEqual(['1.1', '2.1']);
-    expect(n.calls.filter((c) => c.kind === 'scenes').length).toBe(3);
+    expect(n.calls.filter((c) => c.kind === 'scenes').length).toBe(4);
     expect(book.outline().chapters[0].scenes[0]).toMatchObject({ title: 'Dusk', beats: ['Mara lights the lamps', 'she hears the bell'], cast: ['Mara Voss'] });
   });
 
@@ -430,6 +430,11 @@ describe('the scene loop', () => {
     // Set up and planned, never written.
     expect(novelFinishCheck(work, [done('book.setup'), done('book.outline')], 'The outline is ready.')).toContain('book.write');
     expect(novelFinishCheck(work, [done('book.write')], 'Wrote chapter 1.')).toBeNull();
+    // Claims with no step behind them get the real numbers, even as a question (0.51 PC test).
+    expect(novelFinishCheck(work, [], 'Chapter 2 complete. Mara hides the key. Keep going?')).toContain('of');
+    expect(novelFinishCheck(work, [], 'The book is finished. 9,000 words written across 6 chapters.')).toContain("don't say chapters are written");
+    expect(novelReplyNote(work, 'The book is already complete.')).toContain('keep going');
+    expect(novelReplyNote(work, 'Here is the plan.')).toBeNull();
     expect(novelFinishCheck(work, [], 'Shall I start writing?')).toBeNull();
     expect(novelFinishCheck(work, [], `**Chapter 1: The Grey Gull**\n\n${'Mara rowed on. '.repeat(120)}\n\nShall I continue?`)).toContain('not saved');
   });

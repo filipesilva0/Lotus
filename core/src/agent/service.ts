@@ -47,7 +47,7 @@ import { CODING_MAX_TURNS, CODING_ONLY, CODING_TOOLS, codingFolder, codingPrompt
 import { mkdirSync, readFileSync } from 'node:fs';
 import { WorkNotes } from './notes';
 import { BOOK_TOOLS } from '../novel/tools';
-import { NOVEL_MAX_TURNS, NOVEL_ONLY, NOVEL_TOOLS, novelFinishCheck, novelMode, novelPrompt } from '../novel/mode';
+import { NOVEL_MAX_TURNS, NOVEL_ONLY, NOVEL_TOOLS, novelFinishCheck, novelMode, novelPrompt, novelReplyNote } from '../novel/mode';
 import { chatTurn } from './llm';
 import { join } from 'node:path';
 
@@ -414,7 +414,7 @@ export class AgentService {
           runId, model: a.model, messages, tools, contextTokens, approval: s.approval, rules: parseRules(s.deny), allow: this.allowRules, capabilities: a.capabilities, maxTurns: project ? CODING_MAX_TURNS : novel ? NOVEL_MAX_TURNS : workDir ? 24 : undefined, think: a.think ?? false, coding: !!project,
           // 0.51: Novel mode's own checkpoints are the bible and the outline the user approves, so no plan card first.
           planFirst: !novel && planFirstFor(s.planFirst, { work: !!workDir, unattended: a.unattended }), trusted,
-          ...(novel ? { finishCheck: (st: Step[], reply: string) => novelFinishCheck(workDir, st, reply) } : {}),
+          ...(novel ? { finishCheck: (st: Step[], reply: string) => novelFinishCheck(workDir, st, reply), replyNote: (_st: Step[], reply: string) => novelReplyNote(workDir, reply) } : {}),
           warm: a.warm,
           // 0.21: whether the built-in model can see pictures (it has a vision projector).
           // 0.42: while chat is shared with the network the shared model answers, whatever was picked.

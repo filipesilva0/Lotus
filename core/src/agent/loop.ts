@@ -53,6 +53,8 @@ export interface AgentRequest {
   onCompact?: (c: { shortened: number; folded: number; tokens: number }) => void;
   /** 0.51: asked when the model is about to finish; a note sends it back to work (up to twice). */
   finishCheck?: (steps: Step[], reply: string) => string | null;
+  /** 0.51: a line added to the final reply (e.g. the book's real progress when the model claims more). */
+  replyNote?: (steps: Step[], reply: string) => string | null;
 }
 
 export interface AgentDeps {
@@ -428,7 +430,9 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
       const last = lastChecks as CheckReport | null;
       const failing = last && !last.ok ? last : null;
       if (failing) d.emit({ kind: 'token', text: checksStillFail(failing) });
-      return { content: failing ? content + checksStillFail(failing) : content, steps, unverified: [...missing.map(claimText), ...(noSources ? [NO_SOURCES_CLAIM] : [])], mode, finished: !failing, ...(last ? { checks: { ok: last.ok, summary: last.summary } } : {}) };
+      const extra = !d.signal.aborted ? req.replyNote?.(steps, content) ?? '' : '';
+      if (extra) d.emit({ kind: 'token', text: `\n\n${extra}` });
+      return { content: (failing ? content + checksStillFail(failing) : content) + (extra ? `\n\n${extra}` : ''), steps, unverified: [...missing.map(claimText), ...(noSources ? [NO_SOURCES_CLAIM] : [])], mode, finished: !failing, ...(last ? { checks: { ok: last.ok, summary: last.summary } } : {}) };
     }
 
     // Tool calls. Text written before them ("Let me look that up.") goes to the chat as it always did.

@@ -52,10 +52,14 @@ Keep replies short and in plain words. Always say what you saved and what comes 
 export function novelFinishCheck(workDir: string | null | undefined, steps: { tool: string; status: string }[], reply: string): string | null {
   // A question at the end of a short reply is the model asking; at the end of a chapter typed into the
   // chat ("Shall I go on?") it isn't (0.51 PC test: 5 rounds of prose in chat).
-  const asking = (/\?\s*$/.test(reply.trim()) && wordCount(reply) < 300) || steps.some((s) => s.tool === 'ask.user');
-  if (asking) return null;
   const book = Book.at(workDir ?? undefined);
   const wrote = steps.some((s) => s.tool === 'book.write' && s.status === 'done');
+  // Claims of progress no step made (0.51 PC test: "Chapter 2 complete… The book is finished" with one
+  // scene written and no tool called) are answered with the real numbers, question or not.
+  const claim = !wrote && book?.info() ? progressClaimGap(book, reply) : null;
+  if (claim) return `${claim} Call book.write to write it; don't say chapters are written unless book.write wrote them.`;
+  const asking = (/\?\s*$/.test(reply.trim()) && wordCount(reply) < 300) || steps.some((s) => s.tool === 'ask.user');
+  if (asking) return null;
   if (!book?.info()) {
     return wordCount(reply) > 400 || /\b(finished|wrote|written|complete)\b/i.test(reply)
       ? 'There is no book in this work yet, and text in the chat is not saved as a book. Start it with book.setup (title, genre, premise, length, chapters), then write it with book.write.'
@@ -68,4 +72,24 @@ export function novelFinishCheck(workDir: string | null | undefined, steps: { to
   return wordCount(reply) > 300
     ? 'Prose in the chat is not saved in the book. Write the book with book.write: it writes, checks and saves every scene.'
     : 'The book is set up but not written yet. If the user asked you to write it, call book.write now; if you are waiting for the user on a story choice, ask them plainly.';
+}
+
+const CLAIMS = /\b(chapter \d+ (is )?(complete|completed|finished|done|written)|book is (?:already |now )?(finished|complete|done|written)|(all|every) (\d+ |six |the )?chapters? (are |have been )?(written|complete|done|saved)|(finished|completed) (writing )?the (book|novel|novella|story)|words written)\b/i;
+
+/** The book's real progress, when the reply claims more than is written; otherwise null. */
+export function progressClaimGap(book: Book, reply: string): string | null {
+  if (!CLAIMS.test(reply)) return null;
+  const next = nextKeyOf(book);
+  if (!next && book.outline().chapters.length) return null;
+  const all = book.order();
+  const done = all.filter((x) => book.scene(x.c, x.s)).length;
+  return `The book has ${done} of ${all.length || '?'} planned scenes written (${book.wordsWritten().toLocaleString('en-US')} of ${(book.info()?.words ?? 0).toLocaleString('en-US')} words); the next is ${next ?? 'the first scene'}.`;
+}
+
+/** 0.51: added to a novel run's reply when it still claims more than the book holds after the send-backs. */
+export function novelReplyNote(workDir: string | null | undefined, reply: string): string | null {
+  const book = Book.at(workDir ?? undefined);
+  if (!book?.info()) return null;
+  const gap = progressClaimGap(book, reply);
+  return gap ? `(Lotus: ${gap} Say "keep going" to write the rest.)` : null;
 }
