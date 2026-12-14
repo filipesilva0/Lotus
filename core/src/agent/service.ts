@@ -424,7 +424,7 @@ export class AgentService {
           registry: this.registry,
           ctx: { db: this.o.db, studio: this.o.studio, builtins: this.o.builtins, proUnlocked: this.o.proUnlocked, board: this.board, folders, coding: !!project, project: project ?? undefined, reading: project ? newReadLog() : undefined, kvSet: this.kvSet, kvGet: (k) => kvGet(this.o.db, k), fetch: fetchFn, memoryOn: !!a.memoryOn, chatId: a.chatId && a.chatId !== 'island' ? a.chatId : undefined, workDir, ask,
             // 0.51: the book's planner and writer ask the model directly (no tools), one small request at a time.
-            ...(novel ? { complete: (msgs: WireMsg[], o: { numPredict: number; temperature?: number }) => this.complete(llm, a.model, msgs, o, ctrl.signal, emit), contextTokens: (s.backend === 'builtin' ? this.o.builtins?.chatStatus().ctx : 0) || contextTokens, model: a.model } : {}),
+            ...(novel ? { complete: (msgs: WireMsg[], o: { numPredict: number; temperature?: number }) => this.complete(llm, a.model, msgs, o, ctrl.signal, emit), contextTokens: (s.backend === 'builtin' ? this.o.builtins?.chatStatus().ctx : 0) || contextTokens, model: a.model, userText: saidIn(a).slice(-20_000) } : {}),
             delegate: workDir ? (goal, context, name) => this.helper(runId, ++helperSeq, { ...helperBase, goal, context, name }) : undefined,
             deploy: workDir ? (jobs, context) => {
               // Several helpers at once. Lotus's own engine serves one request at a time (and may reload the

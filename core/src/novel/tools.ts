@@ -19,6 +19,12 @@ export function chaptersIn(t: string): number | undefined {
   return n >= 1 && n <= 60 ? n : undefined;
 }
 
+/** "about 9,000 words", "60k words" in a text. */
+export function wordsIn(t: string): number | undefined {
+  const m = /\d[\d,.]*\s*(k\s*)?(?:-\s*)?words?\b/i.exec(t);
+  return m ? lengthWords(m[0]) : undefined;
+}
+
 const NO_BOOK = 'This work has no book yet. Start one with book.setup (title, genre, the idea, the length).';
 
 function bookOf(ctx: Pick<ToolCtx, 'workDir'>): Book | null { return Book.at(ctx.workDir); }
@@ -100,8 +106,10 @@ export const bookSetup: Tool = {
     const old = book.info();
     const info: BookInfo = {
       title: str(a.title) || old?.title || 'Untitled', genre: str(a.genre) || old?.genre || 'fiction', premise: str(a.premise) || old?.premise || '',
-      words: /\d/.test(str(a.length)) ? lengthWords(a.length) : /\d[\d,.]*\s*(k\s*)?words?\b/i.test(str(a.premise)) ? lengthWords(/\d[\d,.]*\s*(k\s*)?words?\b/i.exec(str(a.premise))![0]) : str(a.length) ? lengthWords(a.length) : old?.words ?? 80000,
-      chapters: Number(a.chapters) > 0 ? Math.min(60, Math.round(Number(a.chapters))) : chaptersIn(`${str(a.premise)} ${str(a.length)}`) ?? old?.chapters,
+      // A number wins over a kind ("novella"), and what the user wrote counts when the model left it out
+      // (0.51 PC test: Gemma passed "novella" for a 9,000-word book and wrote 25,000 words).
+      words: /\d/.test(str(a.length)) ? lengthWords(a.length) : wordsIn(str(a.premise)) ?? (old ? undefined : wordsIn(ctx.userText ?? '')) ?? (str(a.length) ? lengthWords(a.length) : old?.words ?? 80000),
+      chapters: Number(a.chapters) > 0 ? Math.min(60, Math.round(Number(a.chapters))) : chaptersIn(`${str(a.premise)} ${str(a.length)}`) ?? old?.chapters ?? chaptersIn(ctx.userText ?? ''),
       pov: str(a.pov) || old?.pov || 'third person limited', tense: str(a.tense) === 'present' ? 'present' : str(a.tense) === 'past' ? 'past' : old?.tense ?? 'past',
       audience: str(a.audience) || old?.audience,
       ask: (['everything', 'normal', 'big'].includes(str(a.ask)) ? str(a.ask) : old?.ask ?? 'normal') as AskLevel,

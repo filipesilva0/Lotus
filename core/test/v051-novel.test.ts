@@ -14,7 +14,7 @@ import { Book, lengthWords, parseCard, sceneWordsFor, type BookInfo } from '../s
 import { clichesIn, deadActing, distance, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
 import { packScene } from '../src/novel/pack';
 import { addQuestion, compareKeys, planChapters, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
-import { answerQuestion, bookCard, cardGaps, chaptersIn, sceneFromLine, statusText } from '../src/novel/tools';
+import { answerQuestion, bookCard, bookSetup, cardGaps, chaptersIn, sceneFromLine, statusText, wordsIn } from '../src/novel/tools';
 import { novelFinishCheck, novelMode, NOVEL_TOOLS } from '../src/novel/mode';
 import { bookText, exportBook, toEpub, toPdf, wrap } from '../src/novel/export';
 import { openDb } from '../src/db';
@@ -174,6 +174,9 @@ describe('continuity checks in code', () => {
     expect(lengthWords('novella, about 9,000 words')).toBe(9000);
     expect(lengthWords('novella')).toBe(30000);
     expect(lengthWords('12,5k')).toBe(12500);
+    expect(wordsIn('Write this fantasy novella for me, about 9,000 words, in 6 chapters')).toBe(9000);
+    expect(wordsIn('a 60k-word thriller')).toBe(60000);
+    expect(wordsIn('no length here')).toBeUndefined();
     expect(proseOnly('Here is the scene:\n\n# Chapter 1\n\nThe sea was grey.\n\n(Word count: 512)')).toBe('The sea was grey.');
     expect(compareKeys('3.10', '3.2')).toBeGreaterThan(0);
     expect(compareKeys('2.9', '3.1')).toBeLessThan(0);
@@ -384,6 +387,13 @@ describe('the scene loop', () => {
     expect(novelFinishCheck(work, [done('book.setup'), done('book.outline')], 'The outline is ready.')).toContain('book.write');
     expect(novelFinishCheck(work, [done('book.write')], 'Wrote chapter 1.')).toBeNull();
     expect(novelFinishCheck(work, [], 'Shall I start writing?')).toBeNull();
+  });
+
+  test("book.setup takes the length and chapters from the user's words when the model leaves them out", async () => {
+    const work = tmp('setup-user');
+    const ctx = { workDir: work, userText: 'Write this fantasy novella for me, about 9,000 words, in 6 chapters.' } as unknown as ToolCtx;
+    await bookSetup.run({ title: 'The Lamplighter', genre: 'fantasy', premise: 'Mara searches for Ion.', length: 'novella' }, ctx);
+    expect(new Book(work).info()).toMatchObject({ words: 9000, chapters: 6 });
   });
 
   test('the chapter count the user asked for wins over the length', async () => {

@@ -71,6 +71,8 @@ export interface ToolCtx {
   contextTokens?: number;
   /** 0.51: the run's model (a book keeps the model it was started with). */
   model?: string;
+  /** 0.51 Novel mode: what the user wrote in this work (a length or chapter count they named wins). */
+  userText?: string;
 }
 
 /** What the task and routine tools need from the board: whole lists in, whole lists out. */
