@@ -56,7 +56,10 @@ export function plannedDeathsIn(book: Book, ch: Chapter): string[] {
     const parts = [c.name, ...c.aliases].flatMap((n) => n.split(/\s+/)).filter((p) => p.length > 2 && !TITLES.has(p.toLowerCase())).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     if (!parts.length) continue;
     const who = `(?:${parts.join('|')})`;
-    const near = new RegExp(`\\b${who}\\b[^.!?]{0,50}\\b(dies|die|is killed|gets killed|killed|perishes|death|sacrifices (him|her|them)self)\\b|\\b(death of|kills|killing|murders)\\b[^.!?]{0,30}\\b${who}\\b`, 'i');
+    // The name must be the one who dies: "Teodor dies", "Old Teodor finally dies", "Teodor's death",
+    // "the death of Teodor", "kills Teodor". Not "Mara watches Teodor's death" for Mara (0.51 PC test:
+    // Mara and Ion were marked dead because their names stood near "death").
+    const near = new RegExp(`\\b${who}\\b(?:\\s+(?!and\\b|or\\b|with\\b)[a-z]+){0,2}\\s+(dies|is killed|gets killed|perishes|is slain|is murdered|drowns|sacrifices (him|her|them)self)\\b|\\b${who}['’]s\\s+(death|sacrifice)\\b|\\b(death of|kills|killing|murders|slays)\\s+(?:old\\s+|young\\s+)?${who}\\b`, 'i');
     if (near.test(plan) || new RegExp(`\\bdies in chapter ${ch.n}\\b`, 'i').test(c.body)) out.push(c.name);
   }
   return out;
@@ -65,7 +68,9 @@ export function plannedDeathsIn(book: Book, ch: Chapter): string[] {
 /** Planned deaths go into the record when their chapter is written, even if the record keeper missed
  *  them (0.51 PC test: Teodor died in chapter 3 and walked on through chapters 4-6). */
 function markPlannedDeaths(book: Book, ch: Chapter) {
-  const names = plannedDeathsIn(book, ch);
+  // A main character also needs the prose to show it (the plan's wording can mislead).
+  const text = book.chapterText(ch.n) ?? '';
+  const names = plannedDeathsIn(book, ch).filter((n) => !MAIN.test(book.card(n)?.role ?? '') || killsIn(text, n));
   if (!names.length) return;
   const rec = book.record();
   const last = ch.scenes[ch.scenes.length - 1]?.n ?? 1;
@@ -330,7 +335,7 @@ export async function checkScene(w: Writer, ch: Chapter, sc: Scene, draft: strin
     const got = looseJson<{ problems?: { problem?: string; quote?: string; fix?: string }[] }>(raw);
     for (const p of items(got?.problems).slice(0, 8)) {
       const q = String(p.quote ?? '').trim(), f = String(p.fix ?? '').trim();
-      if (q && f && q !== f && text.includes(q)) { text = text.replace(q, f); fixed.push(`${p.problem ?? 'slip'}: "${q.slice(0, 60)}" → "${f.slice(0, 60)}"`); }
+      if (q && f && q !== f && text.includes(q) && !metaIn(f, q)) { text = text.replace(q, f); fixed.push(`${p.problem ?? 'slip'}: "${q.slice(0, 60)}" → "${f.slice(0, 60)}"`); }
       else if (p.problem) open.push(String(p.problem).slice(0, 200));
     }
   } else open.push('The scene was too long for the model to check in one go; only the name and dead-character checks ran.');
@@ -338,6 +343,10 @@ export async function checkScene(w: Writer, ch: Chapter, sc: Scene, draft: strin
   for (const g of ghosts) if (text.includes(g.sentence.slice(0, 40))) open.push(`${g.name} is dead but acts in: "${g.sentence.slice(0, 100)}"`);
   return { text, fixed, open };
 }
+
+/** A "fix" that carries the checker's notes into the prose ("(but Mara is dead before this scene)"). */
+const META = /\b(before this scene|this scene|the bible|the record|continuity|the outline|the beats?|Lotus)\b|\([^)]*\b(dead|alive|note|fix|should|must)\b[^)]*\)/i;
+const metaIn = (fix: string, quote: string) => META.test(fix) && !META.test(quote);
 
 interface Extract { summary?: string; facts?: unknown; new_people?: { name?: string; about?: string }[]; deaths?: unknown; injuries?: { name?: string; what?: string }[]; where?: Record<string, string>; learned?: { name?: string; fact?: string }[]; time?: string; promises_set?: unknown; promises_paid?: unknown; changes?: { name?: string; change?: string }[] }
 
@@ -412,6 +421,19 @@ export async function writeOne(w: Writer, ch: Chapter, sc: Scene, notes = ''): P
     const redo = await draftScene(w, ch, sc, `${notes}\n${who.join(' and ')} ${who.length > 1 ? 'are' : 'is'} dead. They must not appear, move or speak in this scene; others may only remember them.`.trim());
     const again = await checkScene(w, ch, sc, redo.text);
     if (again.open.filter((o) => / is dead but acts in: /.test(o)).length < ghosts.length) { check = again; text = again.text; }
+    // Still there: take out the sentences where the dead speak or act (a short gap reads better than a ghost).
+    const dead = Object.entries(w.book.record().people).filter(([, p]) => p.dead).map(([n]) => n);
+    const left = deadActing(text, dead, `${sc.title} ${sc.beats.join(' ')}`);
+    const kept: typeof left = [];
+    for (const g of left) {
+      const at = text.indexOf(g.sentence.slice(0, 60));
+      const end = at < 0 ? -1 : text.indexOf(g.sentence.slice(-20), at);
+      if (at < 0 || end < 0 || g.sentence.length > 220) { kept.push(g); continue; }
+      text = (text.slice(0, at) + text.slice(end + 20)).replace(/[ \t]{2,}/g, ' ');
+      check.fixed.push(`took out "${g.sentence.slice(0, 60)}" (${g.name} is dead)`);
+    }
+    check.open = [...check.open.filter((o) => !/ is dead but acts in: /.test(o)), ...kept.map((g) => `${g.name} is dead but acts in: "${g.sentence.slice(0, 100)}"`)];
+    check.text = text;
   }
   // A main character who dies when the outline didn't plan it: rewrite once; if it happens again, ask.
   const beats = `${sc.title} ${sc.beats.join(' ')}`;
@@ -676,7 +698,7 @@ export async function checkEdits(w: Writer, fix: boolean): Promise<{ scenes: str
       let text = t;
       for (const p of items(looseJson<{ problems?: { problem?: string; quote?: string; fix?: string }[] }>(raw)?.problems)) {
         const q = String(p.quote ?? '').trim(), f = String(p.fix ?? '').trim();
-        const can = !!(q && f && q !== f && text.includes(q));
+        const can = !!(q && f && q !== f && text.includes(q) && !metaIn(f, q));
         if (fix && can) text = text.replace(q, f);
         clashes.push({ at: x.key, problem: String(p.problem ?? `"${q}"`).slice(0, 200), fixed: fix && can });
       }

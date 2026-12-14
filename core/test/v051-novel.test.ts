@@ -13,7 +13,7 @@ import { __clearCapCache } from '../src/agent/llm';
 import { Book, lengthWords, parseCard, sceneWordsFor, type BookInfo } from '../src/novel/book';
 import { clichesIn, deadActing, distance, sideSlips, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
 import { packScene } from '../src/novel/pack';
-import { addQuestion, compareKeys, planChapters, plannedDeathsIn, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
+import { addQuestion, checkScene, compareKeys, planChapters, plannedDeathsIn, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
 import { answerQuestion, bookCard, bookRewrite, bookSetup, cardGaps, chaptersIn, sceneFromLine, statusText, wordsIn } from '../src/novel/tools';
 import { novelFinishCheck, novelMode, novelReplyNote, NOVEL_TOOLS } from '../src/novel/mode';
 import { bookText, exportBook, toEpub, toPdf, wrap } from '../src/novel/export';
@@ -275,6 +275,9 @@ describe('the scene briefing', () => {
     expect(plannedDeathsIn(book, ch)).toEqual(['Old Teodor']);
     expect(plannedDeathsIn(book, { ...ch, n: 3, summary: 'Mara mourns.' })).toEqual(['Old Teodor']);
     expect(plannedDeathsIn(book, { ...ch, n: 4, summary: 'Mara walks the canals.' })).toEqual([]);
+    // Standing near "death" doesn't kill Mara or Ion (0.51 PC test).
+    expect(plannedDeathsIn(book, { ...ch, n: 5, summary: "Mara watches Old Teodor's death from the tower; Ion hears of the death of the bell-keeper." })).toEqual(['Old Teodor']);
+    expect(plannedDeathsIn(book, { ...ch, n: 5, summary: 'Mara and Ion escape as the spirits rise; Teodor finally dies.' })).toEqual(['Old Teodor']);
     expect(deadActing('"No," Teodor said, tapping his cane.', ['Old Teodor']).length).toBe(1);
     expect(deadActing('"You are too close to the edge," Teodor said.', ['Old Teodor'], 'The spirits rise again; Mara mourns Teodor at his grave').length).toBe(1);
     expect(deadActing('"Hold the rope," Teodor said.', ['Old Teodor'], 'Flashback: Mara remembers the night of the flood').length).toBe(0);
@@ -467,6 +470,17 @@ describe('the scene loop', () => {
     const r = await writeBook(writerOf(book, n.complete), 'scene');
     expect(n.calls.filter((c) => c.kind === 'write').some((c) => c.user.includes('Old Teodor is dead. They must not appear'))).toBe(true);
     expect(book.scene(1, 1)).not.toContain('Teodor nodded');
+    // A model that keeps the ghost: the sentence is taken out by code.
+    const { book: b2 } = newBook('ghost-stays');
+    b2.saveCard({ kind: 'character', name: 'Old Teodor', aliases: [], role: 'supporting', body: 'Bell-keeper.' });
+    const rec2 = b2.record();
+    rec2.people['Old Teodor'] = { knows: [], hurt: [], changes: [], dead: 'chapter 0, scene 1' };
+    b2.setRecord(rec2);
+    const stubborn: Complete = async (ms, o) => { const out = await novelist().complete(ms, o); return /novelist writing/.test(ms[0].content) ? `${out} Teodor nodded slowly by the door. The bell rang.` : out; };
+    const r2 = await writeBook(writerOf(b2, stubborn), 'scene');
+    expect(b2.scene(1, 1)).not.toContain('Teodor nodded');
+    expect(b2.scene(1, 1)).toContain('The bell rang.');
+    expect(r2.scenes[0].fixed.join(' ')).toContain('took out');
     expect(r.scenes[0].open.join(' ')).not.toContain('is dead but acts');
   });
 
@@ -479,6 +493,16 @@ describe('the scene loop', () => {
     const r = await bookRewrite.run({ chapter: 1, scene: 1, notes: 'fix the ghost' }, ctx);
     expect(r.ok).toBe(false);
     expect(r.text).toContain('carry on with book.write');
+  });
+
+  test("a checker's note is never pasted into the prose as a fix", async () => {
+    const { book } = newBook('meta-fix');
+    await planChapters(writerOf(book, novelist().complete));
+    const ch = book.outline().chapters[0];
+    const sc = { n: 1, title: 'Dock', pov: 'Mara Voss', cast: ['Mara Voss'], beats: ['Mara boards'] };
+    const complete: Complete = async () => JSON.stringify({ problems: [{ problem: 'dead', quote: 'the ferry lurch forward', fix: 'the ferry lurch forward (but Mara is dead before this scene)' }] });
+    const r = await checkScene(writerOf(book, complete), ch, sc, 'She let the ferry lurch forward.');
+    expect(r.text).toBe('She let the ferry lurch forward.');
   });
 
   test('a death only the record keeper saw (not the prose) is not recorded', async () => {
