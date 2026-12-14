@@ -74,7 +74,7 @@ export function novelFinishCheck(workDir: string | null | undefined, steps: { to
     : 'The book is set up but not written yet. If the user asked you to write it, call book.write now; if you are waiting for the user on a story choice, ask them plainly.';
 }
 
-const CLAIMS = /\b(chapter \d+ (is )?(complete|completed|finished|done|written)|book is (?:already |now )?(finished|complete|done|written)|(all|every) (\d+ |six |the )?chapters? (are |have been )?(written|complete|done|saved)|(finished|completed) (writing )?the (book|novel|novella|story)|words written)\b/i;
+const CLAIMS = /\b(chapter \d+ (is )?(complete|completed|finished|done|written)|book is (?:already |now )?(finished|complete|done|written)|(all|every) (\d+ |six |the )?chapters? (are |have been )?(written|complete|done|saved)|(finished|completed|done) (writing )?(the (book|novel|novella|story)|(all|every) (\d+ |six |the )?chapters?)|words written)\b/i;
 
 /** The book's real progress, when the reply claims more than is written; otherwise null. */
 export function progressClaimGap(book: Book, reply: string): string | null {
