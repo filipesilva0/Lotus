@@ -74,15 +74,19 @@ export function novelFinishCheck(workDir: string | null | undefined, steps: { to
     : 'The book is set up but not written yet. If the user asked you to write it, call book.write now; if you are waiting for the user on a story choice, ask them plainly.';
 }
 
-const CLAIMS = /\b(chapter \d+ (is )?(complete|completed|finished|done|written)|book is (?:already |now )?(finished|complete|done|written)|(all|every) (\d+ |six |the )?chapters? (are |have been )?(written|complete|done|saved)|(finished|completed|done) (writing )?(the (book|novel|novella|story)|(all|every) (\d+ |six |the )?chapters?)|words written)\b/i;
+const CLAIMS = /\b(chapter \d+ (?:is |has been |have been |was |is now |now )?(complete|completed|finished|done|written|saved)|book is (?:already |now )?(finished|complete|done|written)|(all|every) (\d+ |six |the )?chapters? (are |have been )?(written|complete|done|saved)|(finished|completed|done) (writing )?(the (book|novel|novella|story)|(all|every) (\d+ |six |the )?chapters?)|words written)\b/i;
 
 /** The book's real progress, when the reply claims more than is written; otherwise null. */
 export function progressClaimGap(book: Book, reply: string): string | null {
-  if (!CLAIMS.test(reply)) return null;
   const next = nextKeyOf(book);
   if (!next && book.outline().chapters.length) return null;
   const all = book.order();
   const done = all.filter((x) => book.scene(x.c, x.s)).length;
+  // Once writing has started, a reply that tells chapters past the last one written is a claim too
+  // (0.51 PC test: "Chapter 3 has been written. … Old Teodor dies…" with no tool called).
+  const lastWritten = Math.max(0, ...all.filter((x) => book.scene(x.c, x.s)).map((x) => x.c));
+  const ahead = done > 0 && [...reply.matchAll(/\bchapter\s+(\d+)\b/gi)].some((m) => Number(m[1]) > lastWritten) && wordCount(reply) > 40;
+  if (!CLAIMS.test(reply) && !ahead) return null;
   return `The book has ${done} of ${all.length || '?'} planned scenes written (${book.wordsWritten().toLocaleString('en-US')} of ${(book.info()?.words ?? 0).toLocaleString('en-US')} words); the next is ${next ?? 'the first scene'}.`;
 }
 

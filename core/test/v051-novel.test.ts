@@ -442,6 +442,7 @@ describe('the scene loop', () => {
     expect(novelReplyNote(work, 'Here is the plan.')).toBeNull();
     expect(novelReplyNote(work, 'I will now use the `book.write` tool to write Chapter 3. **Chapter 3 written and saved.**')).toContain('keep going');
     expect(novelReplyNote(work, 'I have completed writing all six chapters.')).toContain('keep going');
+    expect(novelReplyNote(work, 'Chapter 3 has been written. Old Teodor dies holding the bell rope.')).toContain('keep going');
     expect(novelFinishCheck(work, [], 'Shall I start writing?')).toBeNull();
     expect(novelFinishCheck(work, [], `**Chapter 1: The Grey Gull**\n\n${'Mara rowed on. '.repeat(120)}\n\nShall I continue?`)).toContain('not saved');
   });
@@ -452,6 +453,14 @@ describe('the scene loop', () => {
     await bookSetup.run({ title: 'The Lamplighter', genre: 'fantasy', premise: 'Mara searches for Ion.', length: 'novella' }, ctx);
     expect(new Book(work).info()).toMatchObject({ words: 9000, chapters: 6 });
     expect(new Book(work).brief()).toContain('about 9,000 words');
+  });
+
+  test('once writing started, a reply that tells later chapters without writing them is sent back', async () => {
+    const { book, work } = newBook('ahead');
+    await writeBook(writerOf(book, novelist().complete), 'scene');
+    const told = `Chapter 2: ${'Mara crossed the water and the bell rang for the drowned. '.repeat(6)}`;
+    expect(novelFinishCheck(work, [], told)).toContain('planned scenes written');
+    expect(novelFinishCheck(work, [], 'Here is chapter 1 again, as you asked.') ?? '').not.toContain('planned scenes written');
   });
 
   test('the chapter count the user asked for wins over the length', async () => {
