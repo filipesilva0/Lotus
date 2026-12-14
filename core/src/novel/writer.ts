@@ -129,6 +129,13 @@ export function sceneWordsOf(book: Book, ctx: number): number {
 /** How many scenes a chapter gets for this scene length (2 to 5). */
 export const scenesPerChapter = (words: number, chapters: number, sceneWords: number) => Math.max(2, Math.min(5, Math.round(words / chapters / sceneWords)));
 
+/** The author's brief, cut to a share of the model's memory. */
+function briefFor(w: Writer, share = 0.2): string {
+  const b = w.book.brief().trim();
+  const max = Math.floor(w.ctx * share * 3.5);
+  return b.length > max ? `${b.slice(0, max)}…` : b;
+}
+
 /** The bible in a few lines (names and one line each), for the planner. */
 function bibleDigest(book: Book, tokens: number): string {
   const lines = book.cards().map((c) => `- ${c.name} (${c.kind}${c.role ? `, ${c.role}` : ''}): ${c.body.replace(/\s+/g, ' ').slice(0, 220)}`);
@@ -156,6 +163,7 @@ export async function planChapters(w: Writer, o: { count?: number; notes?: strin
     out.shape ? `Story shape: ${out.shape}` : '',
     `The bible:\n${bibleDigest(w.book, Math.floor(w.ctx * 0.25))}`,
     decisions(w.book.questions()),
+    briefFor(w) ? `What the author asked for, in their words (keep every detail they gave):\n${briefFor(w)}` : '',
     o.notes ? `The author's notes: ${o.notes}` : '',
     `\nHow to plan:\n${craftFor('plan', info.genre).slice(0, Math.floor(w.ctx * 0.25 * 3.5))}`,
     `\nWrite exactly ${n} chapters. Each chapter must change the situation; stakes rise act by act; the last chapters pay off what the first ones set up. Split them into 3 acts (about 25% / 50% / 25%).`,
@@ -214,6 +222,7 @@ export async function planScenes(w: Writer, chapterN: number, notes = ''): Promi
     `People, places and rules you may use:\n${bibleDigest(w.book, Math.floor(w.ctx * 0.15))}`,
     open.length ? `Open set-ups that must pay off at some point: ${open.map((p) => p.text).join('; ')}` : '',
     decisions(w.book.questions()),
+    briefFor(w, 0.12) ? `What the author asked for, in their words (keep the details they gave for this chapter):\n${briefFor(w, 0.12)}` : '',
     notes ? `The author's notes: ${notes}` : '',
     `\nWrite ${count} scenes. Each has one POV character who wants something in the scene, an obstacle, and an outcome that changes things. Use names from the bible. Give 3 to 6 concrete beats per scene.`,
     'Answer with JSON only: [{"title":"...","pov":"name","place":"place","cast":["name"],"beats":["what happens", "..."],"sets":["a set-up planted here that must pay off later"],"pays":["an open set-up paid off here"]}, ...]',
@@ -243,7 +252,7 @@ export async function planScenes(w: Writer, chapterN: number, notes = ''): Promi
       return id;
     });
     const pays = arr(s.pays).map((t) => promiseLike(open, t)?.id).filter((x): x is string => !!x);
-    return { n: i + 1, title: String(s.title ?? `Scene ${i + 1}`).slice(0, 120), pov: s.pov ? String(s.pov).trim() : undefined, place: s.place ? String(s.place).trim() : undefined, cast: arr(s.cast).slice(0, 10), beats: arr(s.beats).slice(0, 10), ...(sets.length ? { sets } : {}), ...(pays.length ? { pays } : {}) };
+    return { n: i + 1, title: String(s.title ?? `Scene ${i + 1}`).slice(0, 120), pov: s.pov ? String(s.pov).trim() : undefined, place: s.place ? String(s.place).trim() : undefined, cast: arr(s.cast).slice(0, 10), beats: (arr(s.beats).length ? arr(s.beats) : ch.summary.split(/(?<=[.!?;])\s+/).filter(Boolean)).slice(0, 10), ...(sets.length ? { sets } : {}), ...(pays.length ? { pays } : {}) };
   });
   // Promises planted by the planner are "set" once the scene is written; until then they wait in the record.
   w.book.setRecord(rec);

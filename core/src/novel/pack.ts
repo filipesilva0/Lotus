@@ -88,6 +88,13 @@ export function factsFor(book: Book, ch: Chapter, sc: Scene, max = 8): string[] 
       if (n >= 1) scored.push({ f: { text: `${t.trim()} (planned)`, at: `chapter ${c.n}` }, n: n - 0.5, i: -2 });
     }
   }
+  // And the author's own brief, which no model can have dropped.
+  for (const t of book.brief().split(/(?<=[.!?])\s+|\n+/)) {
+    if (t.trim().length < 12) continue;
+    let n = 0;
+    for (const x of keyWords(t)) if (want.has(x)) n++;
+    if (n >= 2) scored.push({ f: { text: `${t.trim().replace(/^[-*\d.\s]+/, '')} (the author's brief)`, at: 'the brief' }, n: n - 0.25, i: -3 });
+  }
   scored.sort((a, b) => b.n - a.n || b.i - a.i);
   const seen = new Set<string>();
   const out: string[] = [];
@@ -95,7 +102,7 @@ export function factsFor(book: Book, ch: Chapter, sc: Scene, max = 8): string[] 
     const k = x.f.text.toLowerCase();
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push(`- ${x.f.text} (${x.f.at})`);
+    out.push(x.f.at === 'the brief' ? `- ${x.f.text}` : `- ${x.f.text} (${x.f.at})`);
     if (out.length >= max) break;
   }
   return out;

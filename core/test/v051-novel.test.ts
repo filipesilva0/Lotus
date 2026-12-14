@@ -247,6 +247,19 @@ describe('the scene briefing', () => {
     expect(packScene(book, ch, ch.scenes[0], 6000, { words: 800 }).messages[1].content).toContain('blue teapot');
   });
 
+  test("brings back a detail from the author's brief that the model's own outline dropped", async () => {
+    const { book } = newBook('brief-facts');
+    book.setBrief('Chapters:\n2. The Bell Tower: Old Teodor gives Mara a brass key that opens the lower door, and she hides it in the blue teapot in her lodging.\n5. The Lower Door: Mara fetches the key from where she hid it and opens the lower door.');
+    const n = novelist();
+    await planChapters(writerOf(book, n.complete));
+    expect(n.calls.find((c) => c.kind === 'chapters')!.user).toContain('blue teapot');
+    const o = book.outline();
+    o.chapters[1].scenes = [{ n: 1, title: 'Below', pov: 'Mara Voss', cast: ['Mara Voss'], beats: ['Mara fetches the key', 'she opens the lower door'] }];
+    book.setOutline(o);
+    const ch = book.outline().chapters[1];
+    expect(packScene(book, ch, ch.scenes[0], 6000, { words: 800 }).messages[1].content).toContain('blue teapot');
+  });
+
   test('a death the plan names is recorded when its chapter is written, and the dead are caught acting', () => {
     const { book } = newBook('planned-death');
     book.saveCard({ kind: 'character', name: 'Old Teodor', aliases: [], role: 'supporting', body: 'Bell-keeper. He dies in chapter 3.' });
@@ -415,6 +428,7 @@ describe('the scene loop', () => {
     const ctx = { workDir: work, userText: 'Write this fantasy novella for me, about 9,000 words, in 6 chapters.' } as unknown as ToolCtx;
     await bookSetup.run({ title: 'The Lamplighter', genre: 'fantasy', premise: 'Mara searches for Ion.', length: 'novella' }, ctx);
     expect(new Book(work).info()).toMatchObject({ words: 9000, chapters: 6 });
+    expect(new Book(work).brief()).toContain('about 9,000 words');
   });
 
   test('the chapter count the user asked for wins over the length', async () => {

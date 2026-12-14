@@ -117,6 +117,9 @@ export const bookSetup: Tool = {
       writing: old?.writing, created: old?.created ?? Date.now(),
     };
     book.setInfo(info);
+    // The author's own words, kept apart: models' outlines drop details ("the blue teapot") that the
+    // briefings then can't bring back (0.51 PC test).
+    if (!old && ctx.userText?.trim()) book.setBrief(ctx.userText.slice(0, 12_000));
     if (!book.outline().story && info.premise) book.setOutline({ ...book.outline(), story: info.premise });
     const next = old ? 'Book settings updated.' : 'Book started. Next, build the story with the user: the main characters (book.card, kind character, with want, need, wound, flaw, voice and arc), how they pull on each other (kind relationship), the world\'s rules with their costs (kind rule) and key places. Read craft.guide pages "characters", "relationships", "world" and "shapes" first. Then the style guide (book.style), then the outline (book.plan or book.outline).';
     return { ok: true, text: `${next}\n\n${statusText(book)}`, summary: `${old ? 'Updated' : 'Started'} “${info.title}” · ${info.genre} · about ${info.words.toLocaleString('en-US')} words`, data: { book: { title: info.title } } };

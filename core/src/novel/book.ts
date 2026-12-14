@@ -158,6 +158,9 @@ export class Book {
 
   style(): string { try { return readFileSync(this.p('style.md'), 'utf8'); } catch { return ''; } }
   setStyle(text: string) { this.put(['style.md'], text.trim() + '\n'); }
+  /** 0.51: what the author asked for, in their own words (plans and briefings check details against it). */
+  brief(): string { try { return readFileSync(this.p('brief.md'), 'utf8'); } catch { return ''; } }
+  setBrief(text: string) { this.put(['brief.md'], text.trim() + '\n'); }
 
   cards(kind?: CardKind): Card[] {
     const out: Card[] = [];
