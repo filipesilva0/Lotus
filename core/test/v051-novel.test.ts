@@ -175,6 +175,7 @@ describe('continuity checks in code', () => {
     const cards = [{ name: 'Mara', body: 'Looks: grey eyes, a thin white scar across her LEFT palm.' }];
     expect(sideSlips('Then the old scar on her right hand began to throb.', cards)).toEqual([{ wrong: 'scar on her right hand', right: 'scar on her left hand' }]);
     expect(sideSlips('Her right palm\'s scar ached.', cards).length).toBe(1);
+    expect(sideSlips("Mara's right palm itched where her scar lived, a thin line of white.", cards)).toEqual([{ wrong: 'right palm itched where her scar', right: 'left palm itched where her scar' }]);
     expect(sideSlips('Her left hand trembled, the scar burning, but her right hand held the lantern.', cards)).toEqual([]);
     expect(chaptersIn('a novella')).toBeUndefined();
     // A number wins over the kind (Gemma passed "novella" for a 9,000-word book and wrote 25,000).

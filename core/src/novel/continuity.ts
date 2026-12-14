@@ -209,7 +209,7 @@ export function sideSlips(text: string, cards: { name: string; body: string }[])
   for (const [mark, side] of known) {
     if (side !== 'left' && side !== 'right') continue;
     const other = side === 'left' ? 'right' : 'left';
-    const re = new RegExp(`\\b${mark}s?\\b[^.!?]{0,20}?\\b(on|across|in|along|of)\\s+(?:her|his|their|the)\\s+${other}\\s+${PARTS}\\b|\\b${other}\\s+${PARTS}\\b[^.!?,;]{0,6}?\\b${mark}s?\\b`, 'gi');
+    const re = new RegExp(`\\b${mark}s?\\b[^.!?]{0,20}?\\b(on|across|in|along|of)\\s+(?:her|his|their|the)\\s+${other}\\s+${PARTS}\\b|\\b${other}\\s+${PARTS}\\b[^.!?,;]{0,30}?\\b${mark}s?\\b`, 'gi');
     for (const m of text.matchAll(re)) {
       const wrong = m[0];
       const right = wrong.replace(new RegExp(`\\b${other}\\b`, 'i'), (w) => (w[0] === w[0].toUpperCase() ? side[0].toUpperCase() + side.slice(1) : side));
