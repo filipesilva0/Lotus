@@ -440,6 +440,7 @@ describe('the scene loop', () => {
     expect(novelFinishCheck(work, [], 'The book is finished. 9,000 words written across 6 chapters.')).toContain("don't say chapters are written");
     expect(novelReplyNote(work, 'The book is already complete.')).toContain('keep going');
     expect(novelReplyNote(work, 'Here is the plan.')).toBeNull();
+    expect(novelReplyNote(work, 'Chapter 2 is complete.', [done('book.write')])).toBeNull();
     expect(novelReplyNote(work, 'I will now use the `book.write` tool to write Chapter 3. **Chapter 3 written and saved.**')).toContain('keep going');
     expect(novelReplyNote(work, 'I have completed writing all six chapters.')).toContain('keep going');
     expect(novelReplyNote(work, 'Chapter 3 has been written. Old Teodor dies holding the bell rope.')).toContain('keep going');

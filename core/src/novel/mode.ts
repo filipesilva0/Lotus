@@ -91,7 +91,9 @@ export function progressClaimGap(book: Book, reply: string): string | null {
 }
 
 /** 0.51: added to a novel run's reply when it still claims more than the book holds after the send-backs. */
-export function novelReplyNote(workDir: string | null | undefined, reply: string): string | null {
+export function novelReplyNote(workDir: string | null | undefined, reply: string, steps: { tool: string; status: string }[] = []): string | null {
+  // A run that wrote reports its own progress truly ("Chapter 2 is written"); only claims without writing get the line.
+  if (steps.some((s) => s.tool === 'book.write' && s.status === 'done')) return null;
   const book = Book.at(workDir ?? undefined);
   if (!book?.info()) return null;
   const gap = progressClaimGap(book, reply);
