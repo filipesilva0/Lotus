@@ -221,6 +221,22 @@ function newBook(tag: string, o: Partial<BookInfo> = {}) {
 const writerOf = (book: Book, complete: Complete, ctx = 8192, signal = new AbortController().signal): Writer => ({ book, complete, ctx, signal, progress: () => undefined, model: 'fake' });
 
 describe('the scene briefing', () => {
+  test('brings back facts planted chapters ago when the scene touches them', async () => {
+    const { book } = newBook('facts');
+    await planChapters(writerOf(book, novelist().complete));
+    const rec = book.record();
+    rec.facts.push({ text: 'Mara hid the brass key in the blue teapot in her lodging', at: 'chapter 2, scene 1' }, { text: 'The canals freeze in winter', at: 'chapter 1, scene 1' }, { text: 'Mara crossed on the ferry Grey Gull', at: 'chapter 1, scene 1' });
+    book.setRecord(rec);
+    const o = book.outline();
+    o.chapters[1].scenes = [{ n: 1, title: 'The Lower Door', pov: 'Mara Voss', cast: ['Mara Voss'], beats: ['Mara fetches the key from where she hid it', 'she opens the door'] }];
+    book.setOutline(o);
+    const ch = book.outline().chapters[1];
+    const b = packScene(book, ch, ch.scenes[0], 6000, { words: 800 });
+    expect(b.messages[1].content).toContain('blue teapot');
+    expect(b.messages[1].content).not.toContain('canals freeze');
+    expect(b.parts.map((p) => p.name)).toContain('facts');
+  });
+
   test('always has the voice and the beats; a small PC gets a smaller briefing, never a broken one', async () => {
     const { book } = newBook('pack');
     await planChapters(writerOf(book, novelist().complete));

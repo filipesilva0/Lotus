@@ -2,8 +2,8 @@
 // what that scene needs, in order of importance, and stops when the model's memory is full, so a
 // small PC gets a smaller briefing, never a broken one:
 //   1 the style guide and sample page (the voice anchor), 2 this scene's beats, 3 the cards of who and
-//   where, 4 the last page word for word, 5 the story so far, 6 the record for the cast, 7 open
-//   promises, 8 phrases to avoid.
+//   where, 4 the last page word for word, 5 the story so far, 6 the record for the cast, 7 earlier
+//   facts the scene touches, 8 promises, 9 phrases to avoid.
 
 import { tokensOf } from '../agent/compact';
 import type { WireMsg } from '../agent/llm';
@@ -29,7 +29,7 @@ export function lastWords(text: string, words: number): string {
 export interface Briefing { messages: WireMsg[]; tokens: number; parts: { name: string; tokens: number }[]; left: string[] }
 
 /** Who is in the scene: the POV first, then the cast, then the place, then anything named in the beats. */
-export function sceneCards(book: Book, sc: Scene): Card[] {
+export function sceneCards(book: Book, sc: Scene, chapterSummary?: string): Card[] {
   const all = book.cards();
   const byName = (n: string) => all.find((c) => c.name.toLowerCase() === n.toLowerCase()) ?? all.find((c) => c.aliases.some((a) => a.toLowerCase() === n.toLowerCase())) ?? all.find((c) => c.name.toLowerCase().split(/\s+/)[0] === n.toLowerCase().split(/\s+/)[0] && c.kind === 'character');
   const out: Card[] = [];
@@ -37,13 +37,40 @@ export function sceneCards(book: Book, sc: Scene): Card[] {
   if (sc.pov) add(byName(sc.pov));
   for (const n of sc.cast) add(byName(n));
   if (sc.place) add(byName(sc.place));
-  const beats = `${sc.title} ${sc.beats.join(' ')}`.toLowerCase();
+  const beats = `${sc.title} ${sc.beats.join(' ')} ${chapterSummary ?? ''}`.toLowerCase();
   for (const c of all) if (c.kind !== 'relationship' && [c.name, ...c.aliases].some((n) => n.length > 2 && beats.includes(n.toLowerCase()))) add(c);
   // Relationships between people who are both in the scene.
   const names = out.filter((c) => c.kind === 'character').map((c) => c.name.toLowerCase().split(/\s+/)[0]);
   for (const c of all) if (c.kind === 'relationship' && names.filter((n) => c.name.toLowerCase().includes(n)).length >= 2) add(c);
   // World rules are short and always matter.
   for (const c of all) if (c.kind === 'rule') add(c);
+  return out;
+}
+
+const SMALL = new Set('that this with from they them their there then than what when where which while into onto over under about after before again also back been being both could each even ever every have here just like made make many more most much must only other same some such take than very were will would your she her his him and the was had for not but'.split(' '));
+const keyWords = (t: string) => new Set((t.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((x) => !SMALL.has(x)).map((x) => x.replace(/(ies|es|s)$/, '')));
+
+/** Facts from the record that this scene's words point at ("fetches the key" → "she hid the key in the
+ *  blue teapot"), best first. The 0.51 PC test showed set-ups planted early being forgotten later. */
+export function factsFor(book: Book, ch: Chapter, sc: Scene, max = 8): string[] {
+  const want = keyWords(`${sc.title} ${sc.beats.join(' ')} ${sc.place ?? ''} ${ch.summary}`);
+  const rec = book.record();
+  const scored = rec.facts.map((f, i) => {
+    const ws = keyWords(f.text);
+    let n = 0;
+    for (const w of ws) if (want.has(w)) n++;
+    return { f, n, i };
+  }).filter((x) => x.n >= 1);
+  scored.sort((a, b) => b.n - a.n || b.i - a.i);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const x of scored) {
+    const k = x.f.text.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(`- ${x.f.text} (${x.f.at})`);
+    if (out.length >= max) break;
+  }
   return out;
 }
 
@@ -95,7 +122,8 @@ export function packScene(book: Book, ch: Chapter, sc: Scene, budget: number, o:
     sc.pov ? `POV: ${sc.pov}.` : '', sc.place ? `Where: ${sc.place}.` : '', sc.cast.length ? `Who is here: ${sc.cast.join(', ')}.` : '',
     'Beats to cover, in order:', ...sc.beats.map((b) => `- ${b}`),
     o.notes ? `\nNotes for this scene: ${o.notes}` : '',
-    `\nLength: about ${o.words} words. Write only the scene's prose.`,
+    '\nWhen you mention someone or something from the cards or the facts, use their exact details (colours, names, which hand, where things are hidden).',
+    `Length: about ${o.words} words. Write only the scene's prose.`,
   ].filter(Boolean).join('\n');
   used += tokensOf(beats);
   parts.push({ name: 'beats', tokens: tokensOf(beats) });
@@ -113,7 +141,7 @@ export function packScene(book: Book, ch: Chapter, sc: Scene, budget: number, o:
     if (t.length < text.length) left.push(`${name} (part)`);
   };
 
-  const cards = sceneCards(book, sc);
+  const cards = sceneCards(book, sc, ch.summary);
   const cardText = cards.map((c) => `### ${c.name} (${c.kind}${c.role ? `, ${c.role}` : ''})${c.aliases.length ? `\nAlso called: ${c.aliases.join(', ')}` : ''}\n${c.body}`).join('\n\n');
   add('cards', cardText ? `The bible cards for who and where (facts you must keep):\n${cardText}` : '', 0.3);
   if (o.prevText?.trim()) add('last page', `The text just before this scene, word for word (continue from it smoothly):\n${lastWords(o.prevText, 380)}`, 0.18);
@@ -128,6 +156,9 @@ export function packScene(book: Book, ch: Chapter, sc: Scene, budget: number, o:
     return `- ${n}: ${[s.where ? `at ${s.where}` : '', s.hurt.length ? `hurt: ${s.hurt.slice(-3).join('; ')}` : '', s.knows.length ? `knows: ${s.knows.slice(-5).join('; ')}` : '', s.changes.length ? `lately: ${s.changes.slice(-2).join('; ')}` : ''].filter(Boolean).join(' · ')}`;
   }).filter((l) => l.replace(/^- [^:]+:\s*$/, ''));
   add('record', [rec.day ? `Time: ${rec.day}` : '', status.length ? `Where things stand:\n${status.join('\n')}` : '', dead.length ? `Dead (must not act or speak, only be remembered): ${dead.join(', ')}` : ''].filter(Boolean).join('\n'), 0.12);
+
+  const facts = factsFor(book, ch, sc);
+  add('facts', facts.length ? `Facts from earlier in the book that this scene touches (keep them exactly):\n${facts.join('\n')}` : '', 0.1);
 
   const open = rec.promises.filter((p) => !p.paid);
   const here = open.filter((p) => sc.pays?.includes(p.id) || o.lastAct);

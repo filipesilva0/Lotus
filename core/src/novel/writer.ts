@@ -303,7 +303,7 @@ export async function recordScene(w: Writer, ch: Chapter, sc: Scene, text: strin
     rec.day ? `Time before this scene: ${rec.day}` : '',
     `The scene:\n"""\n${text.slice(0, Math.max(2000, (w.ctx - 1200) * 3.5))}\n"""`,
     'Record what this scene changed. Answer with JSON only:',
-    '{"summary":"2-3 sentences: what happened and what changed","facts":["new lasting facts about people, places, things or the world"],"new_people":[{"name":"","about":"one line"}],"deaths":["names of anyone who died"],"injuries":[{"name":"","what":""}],"where":{"name":"where they are at the end"},"learned":[{"name":"","fact":"what they found out"}],"changes":[{"name":"","change":"how they or a relationship changed"}],"time":"what day or time it is at the end","promises_set":["set-ups that must pay off later"],"promises_paid":["ids of open set-ups paid off here"]}',
+    '{"summary":"2-3 sentences: what happened and what changed","facts":["new lasting facts with exact details: where things are hidden or kept, names of ships, places and things, what people look like (colours, scars, which side)"],"new_people":[{"name":"","about":"one line"}],"deaths":["names of anyone who died"],"injuries":[{"name":"","what":""}],"where":{"name":"where they are at the end"},"learned":[{"name":"","fact":"what they found out"}],"changes":[{"name":"","change":"how they or a relationship changed"}],"time":"what day or time it is at the end","promises_set":["set-ups that must pay off later"],"promises_paid":["ids of open set-ups paid off here"]}',
   ].filter(Boolean).join('\n\n');
   let got: Extract | null = null;
   for (let tries = 0; tries < 2 && !got; tries++) {
