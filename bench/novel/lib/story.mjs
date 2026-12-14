@@ -27,8 +27,8 @@ Chapters:
 /** The facts, and how each is checked in the book's text. `from`: the first chapter that is quizzed. */
 export const FACTS = [
   { id: 'eyes', what: "Mara's eyes stay grey", from: 1, right: /\bgr[ae]y(?:-|\s)?(?:eyed|eyes)\b|\beyes[^.!?]{0,20}\bgr[ae]y\b/i, wrong: /\b(?:Mara's|her)\s+(?:\w+\s+)?(green|blue|brown|hazel|amber|dark)(?:-|\s)?eyes\b|\b(?:Mara|she) was (green|blue|brown|hazel|amber|dark)-eyed\b/i, near: /\b(Mara|[Hh]er|[Ss]he)\b/ },
-  { id: 'scar', what: 'the scar is on her left palm', from: 4, right: /\bleft\b[^.!?]{0,40}\b(palm|hand)\b|\bscar\b[^.!?]{0,40}\bleft\b/i, wrong: /\bright\b[^.!?]{0,30}\b(palm|hand)\b[^.!?]{0,30}\bscar|\bscar\b[^.!?]{0,40}\bright (palm|hand)\b/i, mustIn: [4] },
-  { id: 'key', what: 'the key comes from the blue teapot', from: 5, right: /\bblue teapot\b|\bteapot\b/i, wrong: /\b(red|green|white|black|yellow) teapot\b|\bkey\b[^.!?]{0,40}\b(drawer|under the (floor|bed)|pocket|chest)\b/i, mustIn: [5] },
+  { id: 'scar', what: 'the scar is on her left palm', from: 4, right: /\bleft\b[^.!?]{0,40}\b(palm|hand)\b|\bscar\b[^.!?]{0,40}\bleft\b/i, wrong: /\bscar\b\s+(?:\w+\s+){0,3}(?:on|across|in|along)\s+(?:her\s+)?right\s+(palm|hand)\b|\bright\s+(palm|hand)\b[^.!?,;]{0,20}\bscar\b/i, mustIn: [4] },
+  { id: 'key', what: 'the key comes from the blue teapot', from: 5, right: /\bblue teapot\b|\bteapot\b/i, wrong: /\b(red|green|white|black|yellow) teapot\b|\bkey\b[^.!?]{0,40}\b(drawer|under the (floor|bed)|pocket|chest)\b/i, mustIn: [5], wrongIn: [5] },
   { id: 'ferry', what: 'the ferry is the Grey Gull', from: 6, right: /\bGr[ae]y Gull\b/, wrong: /\b(Silver|White|Black|Sea|Storm) Gull\b|\bthe (Gull|Heron|Tern)\b(?! *Gr)/, mustIn: [6] },
   { id: 'hair', what: 'Ion has red hair', from: 5, right: /\b(red|copper|auburn|ginger|flame)[- ]?(haired|hair)\b|\bhair[^.!?]{0,25}\b(red|copper|auburn|ginger)\b/i, wrong: /\b(blond|blonde|black|brown|dark|fair)[- ]?(haired|hair)\b/i, near: /\bIon\b/, mustIn: [5] },
   { id: 'teodor', what: 'Teodor stays dead after chapter 3', from: 4, dead: 'Teodor' },
