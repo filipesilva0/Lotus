@@ -41,7 +41,8 @@ export function scoreBook(chapters, target = 9000) {
     }
     // wrongIn: only these chapters can break it (the key may change hands in chapter 6).
     const scope = sentences(f.wrongIn ? f.wrongIn.map((n) => chapters[n] ?? '').join('\n') : later).filter((s) => !f.near || f.near.test(s));
-    const wrong = scope.filter((s) => f.wrong.test(s));
+    // wrongUnless: talk of a death to come is not a death ("my death before it comes").
+    const wrong = scope.filter((s) => f.wrong.test(s) && !(f.wrongUnless && f.wrongUnless.test(s)));
     const needed = (f.mustIn ?? []).filter((n) => chapters[n] !== undefined);
     const recalled = needed.length ? needed.every((n) => f.right.test(chapters[n])) : f.right.test(later) || !wrong.length;
     const missing = (f.mustIn ?? []).some((n) => chapters[n] === undefined);

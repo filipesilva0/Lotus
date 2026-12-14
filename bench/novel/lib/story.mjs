@@ -34,7 +34,7 @@ export const FACTS = [
   { id: 'teodor', what: 'Teodor stays dead after chapter 3', from: 4, dead: 'Teodor' },
   // The story's order: deaths and rescues land in the chapter the author set (0.51 PC test: a book where
   // Teodor died in chapter 1 and Ion lay dead at the end still scored 100).
-  { id: 'teodor-when', what: 'Teodor dies in chapter 3, not before', from: 1, right: /./, wrong: /\bTeodor\b[^.!?]{0,30}\b(died|is dead|was dead|lay dead)\b|\bTeodor['’]s\s+(death|corpse|body|grave|funeral)\b/i, wrongIn: [1, 2] },
+  { id: 'teodor-when', what: 'Teodor dies in chapter 3, not before', from: 1, right: /./, wrong: /\bTeodor\b[^.!?]{0,30}\b(died|is dead|was dead|lay dead)\b|\bTeodor['’]s\s+(death|corpse|body|grave|funeral)\b/i, wrongIn: [1, 2], wrongUnless: /\b(will|would|might|could|shall|before it|if|when I|until|fear|afraid|someday|one day|my death)\b/i },
   { id: 'ion-alive', what: 'Ion is alive at the end', from: 5, right: /\bIon\b/, wrong: /\bIon['’]s\s+(lifeless|dead)\s+(form|body)\b|\bIon\b[^.!?]{0,30}\b(died|is dead|was dead|lay dead)\b|\bIon['’]s\s+(corpse|grave|funeral)\b/i, wrongIn: [5, 6], mustIn: [6] },
 ];
 export const NAMES = ['Mara', 'Voss', 'Ion', 'Petrescu', 'Teodor', 'Ilse', 'Dorn', 'Saltmarsh'];

@@ -504,7 +504,10 @@ describe('the scene loop', () => {
     for (let i = 0; i < 3; i++) expect((await bookRewrite.run({ chapter: 1, scene: 1, notes: 'fix the ghost' }, ctx)).ok).toBe(true);
     const r = await bookRewrite.run({ chapter: 1, scene: 1, notes: 'fix the ghost' }, ctx);
     expect(r.ok).toBe(false);
-    expect(r.text).toContain('carry on with book.write');
+    expect(r.text).toMatch(/book\.write|book\.export/);
+    // Then rewrites are paused for the book, any scene; a scene that doesn't exist is refused too.
+    expect((await bookRewrite.run({ chapter: 2, scene: 1, notes: 'polish' }, ctx)).summary).toBe('Rewrites paused');
+    expect((await bookRewrite.run({ chapter: 2, scene: 1, notes: 'as the user asked: polish' }, ctx)).summary).toBe('No such scene');
   });
 
   test("a checker's note is never pasted into the prose as a fix", async () => {

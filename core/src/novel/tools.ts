@@ -25,6 +25,9 @@ export function wordsIn(t: string): number | undefined {
   return m ? lengthWords(m[0]) : undefined;
 }
 
+/** Books whose rewrites are paused (book dir → until). */
+const REWRITES_OFF = new Map<string, number>();
+
 const NO_BOOK = 'This work has no book yet. Start one with book.setup (title, genre, the idea, the length).';
 
 function bookOf(ctx: Pick<ToolCtx, 'workDir'>): Book | null { return Book.at(ctx.workDir); }
@@ -379,9 +382,22 @@ export const bookRewrite: Tool = {
     // A model can chase one flagged sentence for ever (0.51 PC test: ~20 rewrite/check rounds on one
     // scene). Three rewrites of a scene within the hour is the limit; the rest is for the user.
     const key = sceneKey(Number(a.chapter), Number(a.scene));
+    const userAsked = /user|author/i.test(str(a.notes));
+    const next = nextKeyOf(book);
+    const goOn = next ? `Call book.write to write the next scene (${next}).` : 'The book is written: tell the user it is done and offer book.export.';
+    // After a refusal, rewrites stay off for this book for 20 minutes: small models kept calling, scene
+    // after scene (0.51 PC test: 30 calls, 7 refused, 4 for scenes that don't exist).
+    const off = REWRITES_OFF.get(book.dir) ?? 0;
+    if (!userAsked && off > Date.now()) return { ok: false, text: `Rewrites are paused for now. ${goOn}`, summary: 'Rewrites paused' };
+    if (!book.scene(Number(a.chapter), Number(a.scene))) return { ok: false, text: `Scene ${key} isn't written (or doesn't exist). ${goOn}`, summary: 'No such scene' };
     const hourAgo = new Date(Date.now() - 3_600_000).toISOString().slice(0, 16);
-    const recent = book.progress().log.filter((l) => l.slice(0, 16) >= hourAgo && l.includes(` rewrote ${key}:`)).length;
-    if (recent >= 3 && !/user|author/i.test(str(a.notes))) return { ok: false, text: `Scene ${key} was rewritten ${recent} times in the last hour. Leave it: tell the user what is still flagged (it may be a false alarm, such as a memory of someone dead) and carry on with book.write.`, summary: 'Rewritten enough for now' };
+    const log = book.progress().log.filter((l) => l.slice(0, 16) >= hourAgo);
+    const recent = log.filter((l) => l.includes(` rewrote ${key}:`)).length;
+    const all = log.filter((l) => l.includes(' rewrote ')).length;
+    if (!userAsked && (recent >= 3 || all >= 12)) {
+      REWRITES_OFF.set(book.dir, Date.now() + 20 * 60_000);
+      return { ok: false, text: `${recent >= 3 ? `Scene ${key} was rewritten ${recent} times` : `${all} scenes were rewritten`} in the last hour. Leave it: tell the user what is still flagged (it may be a false alarm, such as a memory of someone dead). ${goOn}`, summary: 'Rewritten enough for now' };
+    }
     const r = await rewriteScene(writerFor(ctx, book), Number(a.chapter), Number(a.scene), str(a.notes));
     const qs = book.questions();
     let changed = false;
