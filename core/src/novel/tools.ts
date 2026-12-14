@@ -100,7 +100,7 @@ export const bookSetup: Tool = {
     const old = book.info();
     const info: BookInfo = {
       title: str(a.title) || old?.title || 'Untitled', genre: str(a.genre) || old?.genre || 'fiction', premise: str(a.premise) || old?.premise || '',
-      words: a.length !== undefined && str(a.length) ? lengthWords(a.length) : old?.words ?? 80000,
+      words: /\d/.test(str(a.length)) ? lengthWords(a.length) : /\d[\d,.]*\s*(k\s*)?words?\b/i.test(str(a.premise)) ? lengthWords(/\d[\d,.]*\s*(k\s*)?words?\b/i.exec(str(a.premise))![0]) : str(a.length) ? lengthWords(a.length) : old?.words ?? 80000,
       chapters: Number(a.chapters) > 0 ? Math.min(60, Math.round(Number(a.chapters))) : chaptersIn(`${str(a.premise)} ${str(a.length)}`) ?? old?.chapters,
       pov: str(a.pov) || old?.pov || 'third person limited', tense: str(a.tense) === 'present' ? 'present' : str(a.tense) === 'past' ? 'past' : old?.tense ?? 'past',
       audience: str(a.audience) || old?.audience,

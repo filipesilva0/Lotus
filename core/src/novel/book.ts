@@ -276,6 +276,11 @@ export function outlineText(o: Outline, beats = false, only?: number): string {
 export function lengthWords(v: unknown): number {
   const n = Number(String(v ?? '').replace(/[^\d.]/g, ''));
   const s = String(v ?? '').toLowerCase();
+  // A number the user gave wins over the kind ("a novella of about 9,000 words" is 9,000, not 30,000:
+  // 0.51 PC test, Gemma wrote 25,000 words).
+  const m = /(\d[\d,.]*)\s*(k\b)?/i.exec(s);
+  const num = m ? Number(m[1].replace(/[,.](?=\d{3}\b)/g, '').replace(/,/g, '.')) * (m[2] ? 1000 : 1) : NaN;
+  if (Number.isFinite(num) && num >= 500) return Math.round(Math.min(250_000, Math.max(1500, num)));
   if (/short story/.test(s)) return 6000;
   if (/novelette/.test(s)) return 15000;
   if (/novella/.test(s)) return 30000;

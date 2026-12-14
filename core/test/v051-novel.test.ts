@@ -170,6 +170,10 @@ describe('continuity checks in code', () => {
     expect(chaptersIn('A fantasy novella, about 9,000 words, in 6 chapters')).toBe(6);
     expect(chaptersIn('twelve chapters')).toBe(12);
     expect(chaptersIn('a novella')).toBeUndefined();
+    // A number wins over the kind (Gemma passed "novella" for a 9,000-word book and wrote 25,000).
+    expect(lengthWords('novella, about 9,000 words')).toBe(9000);
+    expect(lengthWords('novella')).toBe(30000);
+    expect(lengthWords('12,5k')).toBe(12500);
     expect(proseOnly('Here is the scene:\n\n# Chapter 1\n\nThe sea was grey.\n\n(Word count: 512)')).toBe('The sea was grey.');
     expect(compareKeys('3.10', '3.2')).toBeGreaterThan(0);
     expect(compareKeys('2.9', '3.1')).toBeLessThan(0);
