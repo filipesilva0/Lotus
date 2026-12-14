@@ -50,7 +50,9 @@ Keep replies short and in plain words. Always say what you saved and what comes 
  * set the book up and then typed prose into the chat, which isn't saved (PC test round 3).
  */
 export function novelFinishCheck(workDir: string | null | undefined, steps: { tool: string; status: string }[], reply: string): string | null {
-  const asking = /\?\s*$/.test(reply.trim()) || steps.some((s) => s.tool === 'ask.user');
+  // A question at the end of a short reply is the model asking; at the end of a chapter typed into the
+  // chat ("Shall I go on?") it isn't (0.51 PC test: 5 rounds of prose in chat).
+  const asking = (/\?\s*$/.test(reply.trim()) && wordCount(reply) < 300) || steps.some((s) => s.tool === 'ask.user');
   if (asking) return null;
   const book = Book.at(workDir ?? undefined);
   const wrote = steps.some((s) => s.tool === 'book.write' && s.status === 'done');

@@ -356,7 +356,7 @@ export const bookWrite: Tool = {
       waiting ? 'The question waits in the Book panel. Tell the user, shortly, and stop here; calling book.write again writes nothing until they answer. If an unplanned death was a mistake, book.rewrite that scene with a note that they live: that answers it.' : '',
       writeSummary(r),
       fixes ? `The checks fixed ${fixes} slip${fixes === 1 ? '' : 's'} in place.` : '',
-      open.length ? `Not fixed (tell the user or fix with book.rewrite): ${open.slice(0, 8).join(' | ')}` : '',
+      open.length ? `Flagged but not fixed (Lotus already tried; the checks can be wrong about memories or quotes). Mention them to the user; rewrite only a clear mistake, once: ${open.slice(0, 8).join(' | ')}` : '',
       r.reviews.length ? `Reviews: ${r.reviews.map((x) => `chapter ${x.chapter}: ${x.score ?? '?'}/10${x.rewrote ? ` (scene ${x.rewrote} rewritten)` : ''}`).join('; ')}` : '',
       r.questions.length ? `Questions waiting for the user: ${r.questions.map((q) => q.question).join(' | ')}` : '',
       r.next ? `Next: scene ${r.next}${r.minutesLeft !== undefined ? `, about ${r.minutesLeft < 90 ? `${r.minutesLeft} min` : `${Math.round(r.minutesLeft / 6) / 10} h`} left at this speed` : ''}. Say what was written and what's next; don't paste the text.` : 'The whole outline is written. Offer to export it (book.export) as Word, EPUB or PDF.',
@@ -376,12 +376,18 @@ export const bookRewrite: Tool = {
   async run(a, ctx) {
     const book = bookOf(ctx);
     if (!book) return { ok: false, text: NO_BOOK, summary: 'No book yet' };
+    // A model can chase one flagged sentence for ever (0.51 PC test: ~20 rewrite/check rounds on one
+    // scene). Three rewrites of a scene within the hour is the limit; the rest is for the user.
+    const key = sceneKey(Number(a.chapter), Number(a.scene));
+    const hourAgo = new Date(Date.now() - 3_600_000).toISOString().slice(0, 16);
+    const recent = book.progress().log.filter((l) => l.slice(0, 16) >= hourAgo && l.includes(` rewrote ${key}:`)).length;
+    if (recent >= 3 && !/user|author/i.test(str(a.notes))) return { ok: false, text: `Scene ${key} was rewritten ${recent} times in the last hour. Leave it: tell the user what is still flagged (it may be a false alarm, such as a memory of someone dead) and carry on with book.write.`, summary: 'Rewritten enough for now' };
     const r = await rewriteScene(writerFor(ctx, book), Number(a.chapter), Number(a.scene), str(a.notes));
     const qs = book.questions();
     let changed = false;
     for (const q of qs) if (q.redo && q.writtenOn?.includes(r.key)) { q.writtenOn = q.writtenOn.filter((k) => k !== r.key); if (!q.writtenOn.length) q.redo = false; changed = true; }
     if (changed) book.setQuestions(qs);
-    return { ok: true, text: `Rewrote chapter ${a.chapter}, scene ${a.scene} (${r.words} words).${r.fixed.length ? ` Fixed: ${r.fixed.join('; ')}.` : ''}${r.open.length ? ` Still open: ${r.open.join('; ')}.` : ''}`, summary: `Rewrote ${r.key} · ${r.words} words` };
+    return { ok: true, text: `Rewrote chapter ${a.chapter}, scene ${a.scene} (${r.words} words).${r.fixed.length ? ` Fixed: ${r.fixed.join('; ')}.` : ''}${r.open.length ? ` Still flagged: ${r.open.join('; ')}. The checks can be wrong (a memory, a dream, someone quoted); don't rewrite again for this alone. Mention it to the user and carry on.` : ''}`, summary: `Rewrote ${r.key} · ${r.words} words` };
   },
 };
 
@@ -408,7 +414,7 @@ export const bookCheck: Tool = {
         if (r.text !== t) { book.setScene(n, sc.n, r.text); book.fingerprint([sceneKey(n, sc.n)]); }
         fixed.push(...r.fixed.map((f) => `${n}.${sc.n} ${f}`)); open.push(...r.open.map((o) => `${n}.${sc.n} ${o}`));
       }
-      return { ok: true, text: `Checked chapter ${n}. ${fixed.length ? `Fixed: ${fixed.join('; ')}.` : 'Nothing to fix.'}${open.length ? ` Not fixed: ${open.join('; ')}.` : ''}`, summary: `Checked chapter ${n} · ${fixed.length} fixed` };
+      return { ok: true, text: `Checked chapter ${n}. ${fixed.length ? `Fixed: ${fixed.join('; ')}.` : 'Nothing to fix.'}${open.length ? ` Still flagged (may be false alarms; mention them to the user, don't loop): ${open.join('; ')}.` : ''}`, summary: `Checked chapter ${n} · ${fixed.length} fixed` };
     }
     const r = await checkEdits(w, a.fix !== false);
     if (!r.scenes.length && !r.cards.length) return { ok: true, text: 'No edits since Lotus last saved the book.', summary: 'No edits to check' };

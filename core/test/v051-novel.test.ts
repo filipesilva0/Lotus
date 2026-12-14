@@ -14,7 +14,7 @@ import { Book, lengthWords, parseCard, sceneWordsFor, type BookInfo } from '../s
 import { clichesIn, deadActing, distance, sideSlips, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
 import { packScene } from '../src/novel/pack';
 import { addQuestion, compareKeys, planChapters, plannedDeathsIn, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
-import { answerQuestion, bookCard, bookSetup, cardGaps, chaptersIn, sceneFromLine, statusText, wordsIn } from '../src/novel/tools';
+import { answerQuestion, bookCard, bookRewrite, bookSetup, cardGaps, chaptersIn, sceneFromLine, statusText, wordsIn } from '../src/novel/tools';
 import { novelFinishCheck, novelMode, NOVEL_TOOLS } from '../src/novel/mode';
 import { bookText, exportBook, toEpub, toPdf, wrap } from '../src/novel/export';
 import { openDb } from '../src/db';
@@ -427,6 +427,7 @@ describe('the scene loop', () => {
     expect(novelFinishCheck(work, [done('book.setup'), done('book.outline')], 'The outline is ready.')).toContain('book.write');
     expect(novelFinishCheck(work, [done('book.write')], 'Wrote chapter 1.')).toBeNull();
     expect(novelFinishCheck(work, [], 'Shall I start writing?')).toBeNull();
+    expect(novelFinishCheck(work, [], `**Chapter 1: The Grey Gull**\n\n${'Mara rowed on. '.repeat(120)}\n\nShall I continue?`)).toContain('not saved');
   });
 
   test("book.setup takes the length and chapters from the user's words when the model leaves them out", async () => {
@@ -456,6 +457,17 @@ describe('the scene loop', () => {
     expect(n.calls.filter((c) => c.kind === 'write').some((c) => c.user.includes('Old Teodor is dead. They must not appear'))).toBe(true);
     expect(book.scene(1, 1)).not.toContain('Teodor nodded');
     expect(r.scenes[0].open.join(' ')).not.toContain('is dead but acts');
+  });
+
+  test('book.rewrite stops after three rewrites of one scene in an hour', async () => {
+    const { book, work } = newBook('rewrite-cap');
+    const n = novelist();
+    await writeBook(writerOf(book, n.complete), 'scene');
+    const ctx = { workDir: work, complete: n.complete, contextTokens: 8192, model: 'fake', signal: new AbortController().signal, progress: () => {} } as unknown as ToolCtx;
+    for (let i = 0; i < 3; i++) expect((await bookRewrite.run({ chapter: 1, scene: 1, notes: 'fix the ghost' }, ctx)).ok).toBe(true);
+    const r = await bookRewrite.run({ chapter: 1, scene: 1, notes: 'fix the ghost' }, ctx);
+    expect(r.ok).toBe(false);
+    expect(r.text).toContain('carry on with book.write');
   });
 
   test('a death only the record keeper saw (not the prose) is not recorded', async () => {
