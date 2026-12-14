@@ -76,6 +76,7 @@ export function fixNames(text: string, slips: NameSlip[]): string {
 
 const ACT = '(said|says|asked|asks|replied|replies|answered|shouted|whispered|muttered|called|laughed|smiled|grinned|nodded|shrugged|walked|ran|stood|sat|turned|looked|reached|grabbed|took|opened|closed|stepped|entered|arrived|came|went|followed|waved|winked|frowned|sighed)';
 /** Words in a scene's beats that make a dead character's name fine (a memory, a dream, the body). */
+const FLASHBACK = /\b(flashback|memory of|remembers? (?:a|the|when|how)|dreams? (?:of|that)|vision of|years (?:ago|earlier|before))\b/i;
 const PAST = /\b(memor|remember|flashback|dream|ghost|spirit|vision|funeral|grave|body|corpse|buried|burial|mourn|letter|diary|journal|photo|portrait|recording|before (s?he|they) died|in the past|years ago)\w*/i;
 
 /** Sentences where a character the record says is dead speaks or acts (unless the scene is about the past). */
@@ -85,7 +86,10 @@ export const TITLES = new Set(['old', 'young', 'captain', 'lady', 'lord', 'sir',
 export const callName = (name: string) => name.split(/\s+/).find((p) => !TITLES.has(p.toLowerCase().replace(/\.$/, ''))) ?? name.split(/\s+/)[0];
 
 export function deadActing(text: string, dead: string[], beats = ''): { name: string; sentence: string }[] {
-  if (!dead.length || PAST.test(beats)) return [];
+  // Only a scene planned as a memory or flashback lets the dead act; a scene that merely mentions
+  // spirits, mourning or a grave does not (0.51 PC test: '"You are too close," Teodor said' in a
+  // chapter whose beats mentioned the spirits).
+  if (!dead.length || FLASHBACK.test(beats)) return [];
   const out: { name: string; sentence: string }[] = [];
   const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?…]["”’]?)\s+/);
   for (const name of dead) {

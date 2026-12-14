@@ -141,7 +141,9 @@ describe('continuity checks in code', () => {
   test('a dead character who speaks or acts is found, unless the scene is a memory', () => {
     const t = 'Rain fell. "Leave it," Ion said. Mara turned away. She remembered how Ion laughed at the sea.';
     expect(deadActing(t, ['Ion Petrescu']).map((x) => x.sentence)).toEqual(['"Leave it," Ion said.']);
-    expect(deadActing(t, ['Ion Petrescu'], 'Mara visits his grave')).toEqual([]);
+    // A grave visit doesn't let the dead talk; a scene planned as a memory does.
+    expect(deadActing(t, ['Ion Petrescu'], 'Mara visits his grave').length).toBe(1);
+    expect(deadActing(t, ['Ion Petrescu'], 'Flashback to the summer before he drowned')).toEqual([]);
     expect(deadActing(t, [])).toEqual([]);
   });
 
@@ -274,6 +276,8 @@ describe('the scene briefing', () => {
     expect(plannedDeathsIn(book, { ...ch, n: 3, summary: 'Mara mourns.' })).toEqual(['Old Teodor']);
     expect(plannedDeathsIn(book, { ...ch, n: 4, summary: 'Mara walks the canals.' })).toEqual([]);
     expect(deadActing('"No," Teodor said, tapping his cane.', ['Old Teodor']).length).toBe(1);
+    expect(deadActing('"You are too close to the edge," Teodor said.', ['Old Teodor'], 'The spirits rise again; Mara mourns Teodor at his grave').length).toBe(1);
+    expect(deadActing('"Hold the rope," Teodor said.', ['Old Teodor'], 'Flashback: Mara remembers the night of the flood').length).toBe(0);
   });
 
   test('brings back facts planted chapters ago when the scene touches them', async () => {
