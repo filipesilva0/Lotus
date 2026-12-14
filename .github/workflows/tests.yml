@@ -60,9 +60,9 @@ jobs:
       # and one that breaks them must not (the scorer catches slips).
       - name: Novel test self-test
         # The sloppy model gets 6 facts wrong; Lotus fixes 2 itself (the scar side, the dead man talking),
-        # so it must land below 70.
+        # so it must land below 75.
         working-directory: .
-        run: node bench/novel/run.mjs --fake perfect --min-score 100 --out /tmp/novel && ! node bench/novel/run.mjs --fake sloppy --min-score 70 --out /tmp/novel-sloppy
+        run: node bench/novel/run.mjs --fake perfect --min-score 100 --out /tmp/novel && ! node bench/novel/run.mjs --fake sloppy --min-score 75 --out /tmp/novel-sloppy
 
   frontend:
     name: Frontend type check

@@ -118,6 +118,7 @@ function fakeModel(kind) {
     const lines = [`Mara walked the canals of Saltmarsh with her lamp pole. Her ${sloppy ? 'green' : 'grey'} eyes searched the water.`];
     if (ch === 2) lines.push('Mraa turned the brass key over, then hid it in the blue teapot and told no one.');
     if (ch === 1 || ch === 6) lines.push(sloppy ? 'The ferry rocked under them.' : 'Captain Dorn steered the Grey Gull through the fog.');
+    if (ch === 6) lines.push('Ion laughed too loudly at the rail and let Captain Dorn help him aboard.');
     if (ch === 4) lines.push(`The scar on her ${sloppy ? 'right' : 'left'} palm ached as the spirits came near.`);
     if (ch === 5) lines.push(sloppy ? 'She took the key from her pocket and opened the lower door. Ion stood there, his black hair matted.' : 'She took the brass key from the blue teapot and opened the lower door. Ion stood there, his red hair dull with silt.');
     if (ch >= 4 && sloppy) lines.push('"Walk on, girl," Teodor said, leaning on his cane.');

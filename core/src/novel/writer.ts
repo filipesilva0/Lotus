@@ -43,7 +43,7 @@ export const UNDO_DEATH = 'No: rewrite the scene so they live';
 /** The prose shows this person dying. */
 export function killsIn(text: string, name: string): boolean {
   const first = callName(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`\\b${first}\\b[^.!?]{0,60}\\b(died|is dead|was dead|lay dead|killed|breathed (his|her|their) last)\\b|\\bkilled\\s+${first}\\b`, 'i').test(text);
+  return new RegExp(`\\b${first}\\b[^.!?]{0,60}\\b(died|is dead|was dead|lay dead|killed|breathed (his|her|their) last)\\b|\\bkilled\\s+${first}\\b|\\b${first}['’]s\\s+(lifeless|dead)\\s+(form|body)\\b|\\b${first}['’]s\\s+(corpse|body lay)\\b`, 'i').test(text);
 }
 const plannedDeath = (beats: string, name: string) => DEATH_WORDS.test(beats) && beats.toLowerCase().includes(callName(name).toLowerCase());
 
@@ -65,12 +65,23 @@ export function plannedDeathsIn(book: Book, ch: Chapter): string[] {
   return out;
 }
 
+/** Deaths the chapter's own plan names: its summary (the author's outline), not scene beats a model may
+ *  have pulled forward from later chapters (0.51 PC test: Teodor died in 2.2 instead of chapter 3). */
+export const chapterDeaths = (book: Book, ch: Chapter) => plannedDeathsIn(book, ch.summary.trim() ? { ...ch, scenes: [] } : ch);
+
+/** People the plan kills in a later chapter, with that chapter: they must live until then. */
+export function laterDeaths(book: Book, ch: Chapter): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const c of book.outline().chapters) if (c.n > ch.n) for (const n of chapterDeaths(book, c)) if (!out.has(n)) out.set(n, c.n);
+  return out;
+}
+
 /** Planned deaths go into the record when their chapter is written, even if the record keeper missed
  *  them (0.51 PC test: Teodor died in chapter 3 and walked on through chapters 4-6). */
 function markPlannedDeaths(book: Book, ch: Chapter) {
   // A main character also needs the prose to show it (the plan's wording can mislead).
   const text = book.chapterText(ch.n) ?? '';
-  const names = plannedDeathsIn(book, ch).filter((n) => !MAIN.test(book.card(n)?.role ?? '') || killsIn(text, n));
+  const names = chapterDeaths(book, ch).filter((n) => !MAIN.test(book.card(n)?.role ?? '') || killsIn(text, n));
   if (!names.length) return;
   const rec = book.record();
   const last = ch.scenes[ch.scenes.length - 1]?.n ?? 1;
@@ -133,6 +144,9 @@ export function sceneWordsOf(book: Book, ctx: number): number {
 }
 /** How many scenes a chapter gets for this scene length (2 to 5). */
 export const scenesPerChapter = (words: number, chapters: number, sceneWords: number) => Math.max(2, Math.min(5, Math.round(words / chapters / sceneWords)));
+
+/** The next chapters' summaries, so a scene plan doesn't pull their events forward. */
+const laterFor = (o: Outline, n: number) => o.chapters.filter((c) => c.n > n && c.n <= n + 3 && c.summary).map((c) => `- Chapter ${c.n}: ${c.summary.slice(0, 300)}`).join('\n');
 
 /** The author's brief, cut to a share of the model's memory. */
 function briefFor(w: Writer, share = 0.2): string {
@@ -229,7 +243,8 @@ export async function planScenes(w: Writer, chapterN: number, notes = ''): Promi
     decisions(w.book.questions()),
     briefFor(w, 0.12) ? `What the author asked for, in their words (keep the details they gave for this chapter):\n${briefFor(w, 0.12)}` : '',
     notes ? `The author's notes: ${notes}` : '',
-    `\nWrite ${count} scenes. Each has one POV character who wants something in the scene, an obstacle, and an outcome that changes things. Use names from the bible. Give 3 to 6 concrete beats per scene.`,
+    laterFor(out, chapterN) ? `Later chapters (keep their events out of this chapter):\n${laterFor(out, chapterN)}` : '',
+    `\nWrite ${count} scenes, only for what this chapter does. Each has one POV character who wants something in the scene, an obstacle, and an outcome that changes things. Use names from the bible. Give 3 to 6 concrete beats per scene.`,
     'Answer with JSON only: [{"title":"...","pov":"name","place":"place","cast":["name"],"beats":["what happens", "..."],"sets":["a set-up planted here that must pay off later"],"pays":["an open set-up paid off here"]}, ...]',
   ].filter(Boolean).join('\n');
   type S = { title?: string; pov?: string; place?: string; cast?: unknown; beats?: unknown; sets?: unknown; pays?: unknown };
@@ -410,6 +425,12 @@ export async function writeOne(w: Writer, ch: Chapter, sc: Scene, notes = ''): P
   const t0 = ago(w);
   const key = sceneKey(ch.n, sc.n);
   w.progress(`Writing chapter ${ch.n}, scene ${sc.n}`);
+  // People the plan kills later are alive here, whatever the scene's beats say.
+  const later = laterDeaths(w.book, ch);
+  const recNow = w.book.record();
+  const sceneWords = `${sc.title} ${sc.beats.join(' ')} ${sc.cast.join(' ')} ${sc.pov ?? ''}`.toLowerCase();
+  const aliveNote = [...later].filter(([n]) => !recNow.people[n]?.dead && sceneWords.includes(callName(n).toLowerCase())).map(([n, c]) => `${n} is alive in this scene and must not die: they die only in chapter ${c}.`).join(' ');
+  if (aliveNote) notes = `${notes}\n${aliveNote}`.trim();
   let { text } = await draftScene(w, ch, sc, notes);
   let check = await checkScene(w, ch, sc, text);
   text = check.text;
@@ -438,19 +459,23 @@ export async function writeOne(w: Writer, ch: Chapter, sc: Scene, notes = ''): P
   // A main character who dies when the outline didn't plan it: rewrite once; if it happens again, ask.
   const beats = `${sc.title} ${sc.beats.join(' ')}`;
   const recBefore: Record_ = w.book.record();
-  const mains = w.book.cards('character').filter((c) => MAIN.test(c.role ?? '') && !recBefore.people[c.name]?.dead);
-  const killed = (t: string) => mains.filter((m) => killsIn(t, m.name) && !plannedDeath(beats, m.name));
+  const here = new Set(chapterDeaths(w.book, ch));
+  // With no chapter summary, the scene's beats are the plan.
+  const allowedHere = (n: string) => here.has(n) || (!ch.summary.trim() && plannedDeath(beats, n));
+  const guarded = w.book.cards('character').filter((c) => (MAIN.test(c.role ?? '') || later.has(c.name)) && !recBefore.people[c.name]?.dead);
+  const mains = guarded;
+  const killed = (t: string) => guarded.filter((m) => killsIn(t, m.name) && !allowedHere(m.name));
   let held: string | undefined;
   if (killed(text).length) {
     const who = killed(text).map((m) => m.name).join(' and ');
-    ({ text } = await draftScene(w, ch, sc, `${notes}\n${who} must NOT die in this scene: the outline doesn't plan it.`.trim()));
+    ({ text } = await draftScene(w, ch, sc, `${notes}\n${who} must NOT die in this scene: the outline doesn't plan it here.`.trim()));
     check = await checkScene(w, ch, sc, text);
     text = check.text;
     if (killed(text).length) held = who;
   }
   // The record keeper sometimes reads "missing" or "feared drowned" as dead (0.51 PC test: the whole
   // book then stalled on Ion). A main character only dies when the prose shows it or the outline plans it.
-  const r = await recordScene(w, ch, sc, text, (n) => !mains.some((m) => m.name === n) || plannedDeath(beats, n) || killsIn(text, n));
+  const r = await recordScene(w, ch, sc, text, (n) => !mains.some((m) => m.name === n) || allowedHere(n) || (!later.has(n) && killsIn(text, n)));
   w.book.setScene(ch.n, sc.n, text);
   const p = w.book.progress();
   if (!p.done.includes(key)) p.done.push(key);
@@ -462,7 +487,7 @@ export async function writeOne(w: Writer, ch: Chapter, sc: Scene, notes = ''): P
   p.log.push(`${new Date(ago(w)).toISOString().slice(0, 16)} wrote ${key} (${words} words${check.fixed.length ? `, fixed ${check.fixed.length}` : ''}${r.newPeople.length ? `, new: ${r.newPeople.join(', ')}` : ''})`);
   w.book.setProgress(p);
   w.book.fingerprint([key]);
-  if (held || r.deaths.some((d) => mains.some((m) => m.name === d) && !DEATH_WORDS.test(beats))) {
+  if (held || r.deaths.some((d) => mains.some((m) => m.name === d) && !allowedHere(d))) {
     const who = held ?? r.deaths.join(' and ');
     const names = held ? held.split(' and ') : r.deaths;
     addQuestion(w.book, { question: `${who} died in chapter ${ch.n}, scene ${sc.n}, which the outline didn't plan. Keep this death?`, options: [KEEP_DEATH, UNDO_DEATH], recommended: UNDO_DEATH, big: true, holds: nextKey(w.book, key), death: { key, names } });
