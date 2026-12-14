@@ -17,6 +17,7 @@ import { callsInText } from './textCalls';
 import { analysePrompt, isNoIssues, reviewPrompt, reviewFix, stepsDigest, templateThinks, thinkLevel, thinkPlan, type ThinkLevel } from './think';
 import type { AgentEvent, ApprovalMode, Step, Tool, ToolCtx, ToolResult } from './types';
 import { changedBy, CHANGES_BEFORE_CHECK, MAX_CHECK_ROUNDS, type CheckReport } from './checks';
+import { compact, tokensOf } from './compact';
 
 export interface AgentRequest {
   runId: string;
@@ -46,6 +47,14 @@ export interface AgentRequest {
   warm?: boolean;
   /** 0.48: Work's coding mode: long turns (whole files fit in one call) and a check that the project really changed. */
   coding?: boolean;
+  /** 0.51: the model's context size in tokens. Long jobs are compacted (compact.ts) to stay inside it. */
+  contextTokens?: number;
+  /** 0.51: told when the job was compacted (how many results shortened and turns folded). */
+  onCompact?: (c: { shortened: number; folded: number; tokens: number }) => void;
+  /** 0.51: asked when the model is about to finish; a note sends it back to work (up to twice). */
+  finishCheck?: (steps: Step[], reply: string) => string | null;
+  /** 0.51: a line added to the final reply (e.g. the book's real progress when the model claims more). */
+  replyNote?: (steps: Step[], reply: string) => string | null;
 }
 
 export interface AgentDeps {
@@ -232,6 +241,7 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   let searchDown = '';
   let sourcesNudged = false;
   let changeNudged = false;
+  let finishNudges = 0;
   /** 0.50: files this coding run changed, and its checks. */
   const changed = new Set<string>();
   let dirty = false, sinceCheck = 0, checkRounds = 0, checkSeq = 0;
@@ -287,6 +297,13 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
     /** Puts the held answer in the chat (all at once: it was already written in the reasoning). */
     const release = () => { const t = held; held = ''; if (t.trim()) emitText(t); };
 
+    // 0.51: a long job keeps inside the model's memory: old results shortened, old turns folded into notes.
+    if (req.contextTokens && turn > 0) {
+      const toolRoom = mode === 'native' ? tokensOf(JSON.stringify(wireTools(req.tools))) : 0;
+      const budget = Math.max(2000, Math.floor(req.contextTokens * 0.7) - toolRoom);
+      const c = compact(messages, budget);
+      if (c.changed) { messages.splice(0, messages.length, ...c.messages); req.onCompact?.(c); }
+    }
     let result;
     try {
       result = await chatTurn({ ...d.llm, think, effort: plan.native ? plan.effort : undefined, numPredict: turnTokens, model: req.model, signal: d.signal }, messages, mode === 'native' ? wireTools(req.tools) : null, {
@@ -359,6 +376,15 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
         messages.push({ role: 'user', content: NO_CHANGE_NOTE });
         continue;
       }
+      const finishNote = req.finishCheck && finishNudges < 2 && turn < maxTurns - 1 && !d.signal.aborted ? req.finishCheck(steps, result.content) : null;
+      if (finishNote) {
+        finishNudges++;
+        d.emit({ kind: 'reset', keep: keep.length });
+        shown = keep;
+        messages.push({ role: 'assistant', content: result.content });
+        messages.push({ role: 'user', content: `(Lotus check) ${finishNote}` });
+        continue;
+      }
       // 0.50: check the work before it may finish; send it back (up to 3 times) while something fails.
       if (req.coding && d.checks && changed.size && !d.signal.aborted && (dirty || !lastChecks)) {
         const r = await runChecks();
@@ -404,7 +430,9 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
       const last = lastChecks as CheckReport | null;
       const failing = last && !last.ok ? last : null;
       if (failing) d.emit({ kind: 'token', text: checksStillFail(failing) });
-      return { content: failing ? content + checksStillFail(failing) : content, steps, unverified: [...missing.map(claimText), ...(noSources ? [NO_SOURCES_CLAIM] : [])], mode, finished: !failing, ...(last ? { checks: { ok: last.ok, summary: last.summary } } : {}) };
+      const extra = !d.signal.aborted ? req.replyNote?.(steps, content) ?? '' : '';
+      if (extra) d.emit({ kind: 'token', text: `\n\n${extra}` });
+      return { content: (failing ? content + checksStillFail(failing) : content) + (extra ? `\n\n${extra}` : ''), steps, unverified: [...missing.map(claimText), ...(noSources ? [NO_SOURCES_CLAIM] : [])], mode, finished: !failing, ...(last ? { checks: { ok: last.ok, summary: last.summary } } : {}) };
     }
 
     // Tool calls. Text written before them ("Let me look that up.") goes to the chat as it always did.

@@ -65,6 +65,14 @@ export interface ToolCtx {
   proUnlocked?: () => boolean;
   /** The task board and routines in lotus.db (phase 2). Without it (older tests) the tools use kv. */
   board?: BoardAccess;
+  /** 0.51 Novel mode: one plain request to the run's model (no tools), for the book's planner and writer. */
+  complete?: (messages: import('./llm').WireMsg[], o: { numPredict: number; temperature?: number }) => Promise<string>;
+  /** 0.51: the model's context size in tokens (the book's scene briefings are packed to fit it). */
+  contextTokens?: number;
+  /** 0.51: the run's model (a book keeps the model it was started with). */
+  model?: string;
+  /** 0.51 Novel mode: what the user wrote in this work (a length or chapter count they named wins). */
+  userText?: string;
 }
 
 /** What the task and routine tools need from the board: whole lists in, whole lists out. */
@@ -140,6 +148,8 @@ export type AgentEvent =
   | { kind: 'checkpoint'; id: string; files: number }
   /** 0.48: this Work run is in coding mode, working in this project folder. */
   | { kind: 'coding'; folder: string }
+  /** 0.51: this Work run is in Novel mode (the work has a book; the Book panel shows it). */
+  | { kind: 'novel' }
   /** 0.50: Lotus checked a coding run's work (syntax, tests, pages): ok, and one line on what ran. */
   | { kind: 'checks'; ok: boolean; summary: string };
 

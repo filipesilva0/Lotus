@@ -7,9 +7,9 @@ import { Starters } from '../common/Starters';
 import { documentText, READABLE } from '../../lib/docText';
 import { WORK_STARTERS } from '../../data/starters';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, AudioLines, Brain, Check, CodeXml, ChevronRight, Copy, Download, ExternalLink, FileText, FolderOpen, Image as ImageIcon, Mic, MonitorSmartphone, BookOpen, Puzzle, Pencil, Pin, PinOff, Plus, PanelRightClose, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { AlertCircle, AudioLines, Brain, Check, CodeXml, ChevronRight, Copy, Download, ExternalLink, FileText, FolderOpen, Image as ImageIcon, Mic, MonitorSmartphone, BookOpen, Puzzle, Pencil, Pin, PinOff, Plus, PanelRightClose, Play, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { Work, WorkAttachment, WorkItem, WorkMsg, agentProgress, helpersOf, planOf } from '../../work/store';
-import { interruptedNote, stoppedNote } from '../../work/interrupted';
+import { CARRY_ON, interruptedNote, stoppedNote } from '../../work/interrupted';
 import { splitThink } from '../../work/think';
 import { ThinkingDrawer } from '../chat/ChatStream';
 import type { ChatMessage } from '../../types/lotus';
@@ -38,6 +38,7 @@ import type { LotusSettings } from '../../types/lotus';
 import { attachWithDialog } from '../../lib/pickFiles';
 import { FileCard, KindTile, OfficePreview, kindLabel, openLabel, opensOutside } from './workFiles';
 import { usePanels } from '../../lib/panels';
+import { BookPanel, useBook } from './BookPanel';
 import { AttachmentChips, DictateButton, ModelMenu, ThinkMenu, useAttachments } from '../common/PromptParts';
 import { thinkLevelOf } from '../../chat/thinkLevel';
 import type { LibraryTab } from '../library/LibraryPane';
@@ -156,6 +157,11 @@ const ArtifactsPanel: React.FC<{ work: Work; open: string | null; onOpen: (f: st
   const list = work.artifacts;
   const cur = list.find((a) => a.file === open) ?? null;
   const [nonce, setNonce] = useState(0);
+  // 0.51 Novel mode: a work with a book shows the Book beside its files.
+  const { book, refresh } = useBook(work.activeId, work.busy);
+  const [tab, setTab] = useState<'book' | 'files'>('book');
+  useEffect(() => { if (open) setTab('files'); }, [open]);
+  const showBook = !!book && tab === 'book' && !cur;
   const reveal = async () => { const d = await workDir(work.activeId).catch(() => null); if (d) void revealPath(d); };
   // 0.21: the panel follows the title bar's inspector button (and this close button), remembered per page.
   const { setRight } = usePanels();
@@ -164,9 +170,10 @@ const ArtifactsPanel: React.FC<{ work: Work; open: string | null; onOpen: (f: st
     <InspectorPane label="Artifacts" className="w-[380px]">
       <div className="h-11 shrink-0 flex items-center gap-1.5 px-3 border-b border-[var(--sep)]">
         {cur ? <><IconBtn label="All artifacts" onClick={() => onOpen(null)}><X className="w-3.5 h-3.5" /></IconBtn><span className="text-[13px] font-semibold truncate flex-1">{cur.title}</span><IconBtn label="Reload" onClick={() => setNonce((n) => n + 1)}><RefreshCw className="w-3.5 h-3.5" /></IconBtn>{hide}</>
+          : book ? <><Segmented label="Book or files" className="flex-1" value={tab} onChange={setTab} options={[{ id: 'book', label: 'Book' }, { id: 'files', label: `Files${list.length ? ` · ${list.length}` : ''}` }]} />{tab === 'files' && <IconBtn label="Show in folder" onClick={() => void reveal()}><FolderOpen className="w-3.5 h-3.5" /></IconBtn>}{hide}</>
           : <><span className="text-[13px] font-semibold flex-1 inline-flex items-center gap-1">Artifacts<Tip label="Artifacts" /></span><IconBtn label="Show in folder" onClick={() => void reveal()}><FolderOpen className="w-3.5 h-3.5" /></IconBtn>{hide}</>}
       </div>
-      {cur ? <ArtifactView workId={work.activeId} a={cur} nonce={nonce} /> : (
+      {showBook ? <BookPanel work={work} book={book} onRefresh={() => void refresh()} /> : cur ? <ArtifactView workId={work.activeId} a={cur} nonce={nonce} /> : (
         <div className="flex-1 min-h-0 overflow-y-auto p-2">
           {!list.length && <p className="p-3 text-[13px] text-[var(--color-text-muted)] leading-snug">What Lotus makes for this work shows up here: Word documents, Excel sheets, PowerPoint decks, web pages, images, videos and code, saved in your Lotus Studio folder.</p>}
           {list.map((a) => (
@@ -266,7 +273,7 @@ const AgentsPanel: React.FC<{ agents: HelperInfo[]; steps: AgentStep[]; live: bo
   );
 };
 
-const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'collapsed' | 'expanded' | 'hidden'; onDecide: (s: AgentStep, allow: boolean, always?: boolean, change?: string) => void; onArtifact: (f: string) => void; onOpenFile?: (f: string) => void; onRetry: () => void; savedFiles: number }> = ({ m, live, busy, reasoning, onDecide, onArtifact, onOpenFile, onRetry, savedFiles }) => {
+const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'collapsed' | 'expanded' | 'hidden'; onDecide: (s: AgentStep, allow: boolean, always?: boolean, change?: string) => void; onArtifact: (f: string) => void; onOpenFile?: (f: string) => void; onRetry: () => void; onCarryOn?: () => void; savedFiles: number }> = ({ m, live, busy, reasoning, onDecide, onArtifact, onOpenFile, onRetry, onCarryOn, savedFiles }) => {
   const steps = m.steps ?? [];
   const [copied, flash] = useFlash();
   const agents = m.agents ?? [];
@@ -285,6 +292,12 @@ const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'co
         // 0.48: Work switched to coding mode for this reply: it works in the project folder with coding tools.
         <p className="mb-1.5 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)]" title={`Coding mode: Lotus reads and changes the files in ${m.coding}`}>
           <CodeXml className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" aria-hidden="true" />Coding<span className="font-normal text-[var(--color-text-muted)] truncate max-w-[220px]">· {folderName(m.coding)}</span>
+        </p>
+      )}
+      {m.novel && (
+        // 0.51: this reply worked on the work's book (Novel mode); the Book panel shows it.
+        <p className="mb-1.5 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium bg-[var(--color-bg-card)] shadow-[0_0_0_0.5px_var(--sep)]" title="Novel mode: Lotus works on this work's book (see the Book panel)">
+          <BookOpen className="w-3.5 h-3.5 text-[var(--color-accent-vibrant)]" aria-hidden="true" />Novel
         </p>
       )}
       <div className="min-w-0">
@@ -331,10 +344,16 @@ const Reply: React.FC<{ m: WorkMsg; live: boolean; busy: boolean; reasoning: 'co
               <p className="font-semibold">Interrupted</p>
               <p className="text-[var(--color-text-muted)]">{interruptedNote(m, savedFiles)}</p>
             </div>
+            {!busy && onCarryOn && <Btn size="sm" variant="primary" icon={<Play className="w-3.5 h-3.5" />} onClick={onCarryOn}>Carry on</Btn>}
             {!busy && <Btn size="sm" icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={onRetry}>Try again</Btn>}
           </div>
         )}
-        {m.stopped && !m.interrupted && !m.content && !m.error && <p role="status" className="mt-1 text-[13px] text-[var(--color-text-muted)]">{stoppedNote(m)}</p>}
+        {m.stopped && !m.interrupted && !m.content && !m.error && (
+          <div role="status" className="mt-1 flex items-center gap-2 text-[13px] text-[var(--color-text-muted)]">
+            <p className="flex-1">{stoppedNote(m)}</p>
+            {!busy && onCarryOn && <Btn size="sm" icon={<Play className="w-3.5 h-3.5" />} onClick={onCarryOn}>Carry on</Btn>}
+          </div>
+        )}
         {m.unverified?.length ? <UnverifiedNote items={m.unverified} /> : null}
         {!live && (m.content || m.error || (m.stopped && !m.interrupted)) && (
           <div className="mt-1.5 flex items-center gap-0.5 text-[var(--color-text-muted)]">
@@ -554,7 +573,7 @@ export const WorkWorkspace: React.FC<Props> = ({ work, settings, onSettings, mod
                   {item.messages.map((m, i) => m.role === 'user'
                     ? <Request key={m.id} m={m} busy={work.busy} onEdit={(t) => void work.edit(m.id, t).catch((e) => setNotice((e as Error).message))} />
                     : <Reply key={m.id} m={m} live={work.busy && i === item.messages.length - 1} busy={work.busy} reasoning={settings.reasoningBlockMode ?? 'collapsed'}
-                        onDecide={(s, allow, always, change) => void work.decide(s, allow, always, change)} onArtifact={showArtifact} onOpenFile={(f) => void workOpen(work.activeId, f).catch((e) => setNotice((e as Error).message))} savedFiles={work.artifacts.length} onRetry={() => void work.retry(m.id).catch((e) => setNotice((e as Error).message))} />)}
+                        onDecide={(s, allow, always, change) => void work.decide(s, allow, always, change)} onArtifact={showArtifact} onOpenFile={(f) => void workOpen(work.activeId, f).catch((e) => setNotice((e as Error).message))} savedFiles={work.artifacts.length} onRetry={() => void work.retry(m.id).catch((e) => setNotice((e as Error).message))} onCarryOn={i === work.active.messages.length - 1 ? () => void work.send(CARRY_ON).catch((e) => setNotice((e as Error).message)) : undefined} />)}
                 </div>
               </>
             )}

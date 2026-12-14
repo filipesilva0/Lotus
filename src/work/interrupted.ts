@@ -81,8 +81,11 @@ export function interruptedNote(m: ReplyState, savedFiles: number): string {
   const files = savedFiles > 0
     ? `${savedFiles === 1 ? 'The file it saved is' : `The ${savedFiles} files it saved are`} kept in the Artifacts panel.`
     : 'It had not saved any files yet.';
-  return ['Lotus closed before this work finished.', agentsFinishedNote(m), files].filter(Boolean).join(' ');
+  return ['Lotus closed before this work finished.', agentsFinishedNote(m), files, 'Carry on picks up after the last finished step.'].filter(Boolean).join(' ');
 }
+
+/** 0.51: what Carry on sends. The core's work notes tell the agent which steps were already done. */
+export const CARRY_ON = 'Carry on from where you stopped. Your work notes list what is already done; skip those steps and finish the rest.';
 
 /** Steps of a reply that finished, not counting the plan bookkeeping. */
 function doneSteps(m: ReplyState) {
@@ -96,7 +99,7 @@ function doneSteps(m: ReplyState) {
 export function stoppedNote(m: ReplyState): string {
   const n = doneSteps(m).length;
   const did = n ? ` ${n === 1 ? '1 step had' : `${n} steps had`} finished.` : ' Nothing had been done yet.';
-  return `You stopped this reply.${did}${agentsFinishedNote(m) ? ` ${agentsFinishedNote(m)}` : ''} Press Try again, or say "keep going" to continue.`;
+  return `You stopped this reply.${did}${agentsFinishedNote(m) ? ` ${agentsFinishedNote(m)}` : ''} Press Carry on (or say "keep going") to continue from there, or Try again to start over.`;
 }
 
 /**

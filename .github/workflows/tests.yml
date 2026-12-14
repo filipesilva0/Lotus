@@ -56,6 +56,13 @@ jobs:
       - name: Coding bench self-test
         working-directory: .
         run: node bench/coding/self-test.mjs && node bench/coding/run.mjs --fake perfect --min-solved 30 --out /tmp/bench
+      # 0.51: the novel test (bench/novel): a scripted model that keeps every planted fact must score 100,
+      # and one that breaks them must not (the scorer catches slips).
+      - name: Novel test self-test
+        # The sloppy model gets 6 facts wrong; Lotus fixes 2 itself (the scar side, the dead man talking),
+        # so it must land below 75.
+        working-directory: .
+        run: node bench/novel/run.mjs --fake perfect --min-score 100 --out /tmp/novel && ! node bench/novel/run.mjs --fake sloppy --min-score 75 --out /tmp/novel-sloppy
 
   frontend:
     name: Frontend type check
