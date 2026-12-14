@@ -39,6 +39,11 @@ export function sceneCards(book: Book, sc: Scene, chapterSummary?: string): Card
   if (sc.place) add(byName(sc.place));
   const beats = `${sc.title} ${sc.beats.join(' ')} ${chapterSummary ?? ''}`.toLowerCase();
   for (const c of all) if (c.kind !== 'relationship' && [c.name, ...c.aliases].some((n) => n.length > 2 && beats.includes(n.toLowerCase()))) add(c);
+  // Cards whose text the scene's words point at ("the same ferry" → the card that names the Grey Gull).
+  const want = keyWords(beats);
+  const hits = all.filter((c) => !out.includes(c) && c.kind !== 'relationship').map((c) => ({ c, n: [...keyWords(`${c.name} ${c.body}`)].filter((x) => want.has(x)).length })).filter((x) => x.n >= 1);
+  hits.sort((a, b) => b.n - a.n);
+  for (const h of hits.slice(0, 3)) add(h.c);
   // Relationships between people who are both in the scene.
   const names = out.filter((c) => c.kind === 'character').map((c) => c.name.toLowerCase().split(/\s+/)[0]);
   for (const c of all) if (c.kind === 'relationship' && names.filter((n) => c.name.toLowerCase().includes(n)).length >= 2) add(c);
@@ -61,6 +66,16 @@ export function factsFor(book: Book, ch: Chapter, sc: Scene, max = 8): string[] 
     for (const w of ws) if (want.has(w)) n++;
     return { f, n, i };
   }).filter((x) => x.n >= 1);
+  scored.sort((a, b) => b.n - a.n || b.i - a.i);
+  // What earlier scenes did ("she hid the key in the blue teapot") counts as a fact too.
+  const sum = book.summaries();
+  for (const [k, t] of Object.entries(sum.scenes)) {
+    const [c] = k.split('.').map(Number);
+    if (c >= ch.n) continue;
+    let n = 0;
+    for (const x of keyWords(t)) if (want.has(x)) n++;
+    if (n >= 2) scored.push({ f: { text: t, at: `chapter ${c}, scene ${k.split('.')[1]}` }, n: n - 1, i: -1 });
+  }
   scored.sort((a, b) => b.n - a.n || b.i - a.i);
   const seen = new Set<string>();
   const out: string[] = [];

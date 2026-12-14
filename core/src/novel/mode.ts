@@ -2,7 +2,8 @@
 // a story, Work becomes a story partner and novelist: its own short tool list, a prompt about the
 // craft and about when to ask, and the book's state in front of it every time.
 
-import { Book } from './book';
+import { Book, wordCount } from './book';
+import { nextKeyOf } from './writer';
 import { BOOK_TOOLS, statusText } from './tools';
 
 /** "write a novel", "help me plan my fantasy book", "start a novella about…" (not a book report or club). */
@@ -42,4 +43,27 @@ How the work goes:
 6. Edits and choices: when the user changed cards or scenes, run book.check. Rewrite a scene the user didn't like with book.rewrite. Offer book.export (Word, EPUB, PDF) when the book or a part of it is done.
 Asking: ${ASKING[info?.ask ?? 'normal']} For a choice that changes the story while you keep working, use book.ask with your recommendation; never sit idle waiting unless the step can't be undone.
 Keep replies short and in plain words. Always say what you saved and what comes next.${state}`;
+}
+
+/**
+ * 0.51: before a novel run finishes. Small models said "I have finished the novella" with no book, or
+ * set the book up and then typed prose into the chat, which isn't saved (PC test round 3).
+ */
+export function novelFinishCheck(workDir: string | null | undefined, steps: { tool: string; status: string }[], reply: string): string | null {
+  const asking = /\?\s*$/.test(reply.trim()) || steps.some((s) => s.tool === 'ask.user');
+  if (asking) return null;
+  const book = Book.at(workDir ?? undefined);
+  const wrote = steps.some((s) => s.tool === 'book.write' && s.status === 'done');
+  if (!book?.info()) {
+    return wordCount(reply) > 400 || /\b(finished|wrote|written|complete)\b/i.test(reply)
+      ? 'There is no book in this work yet, and text in the chat is not saved as a book. Start it with book.setup (title, genre, premise, length, chapters), then write it with book.write.'
+      : null;
+  }
+  if (wrote) return null;
+  if (!book.outline().story && !book.info()?.premise) return null;
+  if (book.outline().chapters.length && !nextKeyOf(book)) return null;
+  if (book.questions().some((q) => q.status === 'open' && q.holds)) return null;
+  return wordCount(reply) > 300
+    ? 'Prose in the chat is not saved in the book. Write the book with book.write: it writes, checks and saves every scene.'
+    : 'The book is set up but not written yet. If the user asked you to write it, call book.write now; if you are waiting for the user on a story choice, ask them plainly.';
 }

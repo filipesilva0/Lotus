@@ -92,7 +92,7 @@ export const chapterCount = (words: number) => Math.max(3, Math.min(40, Math.rou
 export function sceneWordsOf(book: Book, ctx: number): number {
   const info = book.info();
   if (info?.writing?.sceneWords) return info.writing.sceneWords;
-  const chapters = book.outline().chapters.length || chapterCount(info?.words ?? 80_000);
+  const chapters = book.outline().chapters.length || info?.chapters || chapterCount(info?.words ?? 80_000);
   const perChapter = (info?.words ?? 80_000) / chapters;
   return Math.max(400, Math.min(sceneWordsFor(ctx), Math.round(perChapter / 2 / 50) * 50));
 }
@@ -118,7 +118,7 @@ export function decisions(qs: Question[]): string {
 export async function planChapters(w: Writer, o: { count?: number; notes?: string } = {}): Promise<Chapter[]> {
   const info = w.book.info()!;
   const out = w.book.outline();
-  const n = Math.max(1, Math.min(60, Math.round(o.count ?? chapterCount(info.words))));
+  const n = Math.max(1, Math.min(60, Math.round(o.count ?? info.chapters ?? chapterCount(info.words))));
   w.progress(`Planning ${n} chapters`);
   const prompt = [
     `Plan the chapters of "${info.title}", a ${info.genre} book of about ${info.words.toLocaleString('en-US')} words.`,
@@ -136,15 +136,17 @@ export async function planChapters(w: Writer, o: { count?: number; notes?: strin
   let list: C[] = [];
   // A second try, cooler, when the answer can't be read or is short (0.51 PC test: a small model
   // planned 1 chapter of 6 and the book counted itself finished after it).
-  for (const temperature of [0.7, 0.3]) {
-    const again = list.length ? `\nYour last answer had only ${list.length} chapter${list.length === 1 ? '' : 's'}. Give all ${n} chapters in one JSON list.` : '';
-    const got = await w.complete([{ role: 'system', content: 'You are a story editor who plans novels. You answer with JSON only.' }, { role: 'user', content: prompt + again }], { numPredict: Math.min(6000, 120 + n * 110), temperature });
+  // The second try asks for plain lines, which small models get right more often than JSON.
+  const lines = (t: string): C[] => t.split('\n').map((l) => /^\s*[*#-]*\s*(?:chapter\s*)?(\d+)\s*[.):-]\s*\**([^—:|]+?)\**\s*[—:|-]\s*(.+)$/i.exec(l)).filter(Boolean).map((m) => ({ n: Number(m![1]), title: m![2].trim(), summary: m![3].trim() }));
+  for (const json of [true, false]) {
+    const ask = json ? prompt : `${prompt.replace(/\nAnswer with JSON only:.*$/s, '')}\nAnswer with exactly ${n} lines, one per chapter, nothing else: "1. Title: what happens and what changes"`;
+    const got = await w.complete([{ role: 'system', content: `You are a story editor who plans novels.${json ? ' You answer with JSON only.' : ''}` }, { role: 'user', content: ask }], { numPredict: Math.min(8000, 300 + n * 220), temperature: json ? 0.7 : 0.4 });
     stopped(w);
-    const l = jsonList<C>(got).filter((c) => c.title || c.summary);
+    let l = jsonList<C>(got).filter((c) => c.title || c.summary);
+    if (!l.length) l = lines(got);
     if (l.length > list.length) { list = l; raw = got; }
     if (list.length >= n) break;
   }
-  if (!list.length) list = raw.split('\n').map((l) => /^\s*(?:chapter\s*)?(\d+)[.):-]\s*([^—:-]+)[—:-]\s*(.+)$/i.exec(l)).filter(Boolean).map((m) => ({ n: Number(m![1]), title: m![2].trim(), summary: m![3].trim() }));
   if (!list.length) throw new Error("The model didn't return a chapter plan Lotus could read. Try again, or a bigger model.");
   if (list.length < Math.ceil(n / 2) && n > 2) throw new Error(`The model planned only ${list.length} of ${n} chapters. Try book.plan again, or write the chapters yourself with book.outline.`);
   const chapters: Chapter[] = list.slice(0, n).map((c, i) => ({ n: i + 1, title: String(c.title ?? `Chapter ${i + 1}`).trim().slice(0, 120), summary: String(c.summary ?? '').trim().slice(0, 1200), act: Number(c.act) || actOf(i, Math.min(n, list.length)), scenes: out.chapters.find((x) => x.n === i + 1)?.scenes ?? [] }));
@@ -188,10 +190,18 @@ export async function planScenes(w: Writer, chapterN: number, notes = ''): Promi
   ].filter(Boolean).join('\n');
   type S = { title?: string; pov?: string; place?: string; cast?: unknown; beats?: unknown; sets?: unknown; pays?: unknown };
   let list: S[] = [];
-  for (const temperature of [0.7, 0.3]) {
-    const raw = await w.complete([{ role: 'system', content: 'You are a story editor who plans scenes. You answer with JSON only.' }, { role: 'user', content: prompt }], { numPredict: Math.min(4000, 200 + count * 260), temperature });
+  // JSON first; then plain lines, which small models get right more often (0.51 PC test: qwen3.5-9b
+  // failed scene plans 9 times in one book).
+  const lineScenes = (t: string): S[] => t.split('\n').map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').trim()).filter((l) => l.split('|').length >= 3).map((l) => {
+    const [title, pov, place, cast, ...beats] = l.split('|').map((x) => x.trim().replace(/^\*+|\*+$/g, ''));
+    return { title, pov, place, cast: (cast ?? '').split(','), beats: beats.join(';').split(';') };
+  });
+  for (const json of [true, false]) {
+    const ask = json ? prompt : `${prompt.replace(/\nAnswer with JSON only:.*$/s, '')}\nAnswer with exactly ${count} lines, one per scene, nothing else: "Title | POV name | place | cast, cast | beat; beat; beat"`;
+    const raw = await w.complete([{ role: 'system', content: `You are a story editor who plans scenes.${json ? ' You answer with JSON only.' : ''}` }, { role: 'user', content: ask }], { numPredict: Math.min(6000, 400 + count * 450), temperature: json ? 0.7 : 0.4 });
     stopped(w);
     list = jsonList<S>(raw).filter((s) => s.title || s.beats);
+    if (!list.length) list = lineScenes(raw);
     if (list.length) break;
   }
   if (!list.length) throw new Error(`The model didn't return scenes Lotus could read for chapter ${chapterN}. Try again, or a bigger model.`);

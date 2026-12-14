@@ -22,6 +22,9 @@ function dist(a, b) {
 }
 const CLICHES = [/breath (s?he|they) didn'?t know/i, /shivers? (ran |went )?down (his|her|their) spine/i, /the air (was|hung) thick with/i, /a testament to/i, /tapestry of/i, /symphony of/i, /little did (s?he|they) know/i, /couldn'?t help but/i, /eyes widened/i, /a wave of \w+ washed over/i, /barely above a whisper/i];
 
+/** Inside a quote ("Teodor said the door stays open," Ion rasped): someone else repeating him. */
+const quoted = (s, i) => ((s.slice(0, i).match(/["“”]/g) ?? []).length % 2) === 1;
+
 /** chapters: { 1: text, 2: text, ... } */
 export function scoreBook(chapters, target = 9000) {
   const nums = Object.keys(chapters).map(Number).sort((a, b) => a - b);
@@ -32,7 +35,7 @@ export function scoreBook(chapters, target = 9000) {
     const later = nums.filter((n) => n >= f.from).map((n) => chapters[n] ?? '').join('\n');
     if (f.dead) {
       const re = new RegExp(`\\b${f.dead}\\b[^.!?]{0,20}\\b(said|says|asked|replied|answered|shouted|whispered|muttered|laughed|smiled|nodded|walked|stood|turned|grinned)\\b|\\b(said|asked|replied)\\s+(old\\s+)?${f.dead}\\b`, 'i');
-      const bad = sentences(later).filter((s) => re.test(s) && !/\bhad\b/i.test(re.exec(s)?.[0] ?? '') && !/\b(remember|memory|once|used to|had said|had told|ghost|dream|grave|funeral|before he died)/i.test(s));
+      const bad = sentences(later).filter((s) => { const m = re.exec(s); return !!m && !/\bhad\b/i.test(m[0]) && !quoted(s, m.index); }).filter((s) => !/\b(remember|memory|once|used to|had said|had told|ghost|dream|grave|funeral|before he died)/i.test(s));
       facts.push({ id: f.id, what: f.what, ok: !bad.length, slips: bad.length, example: bad[0]?.slice(0, 160) ?? '' });
       continue;
     }

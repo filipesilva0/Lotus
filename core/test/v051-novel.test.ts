@@ -14,8 +14,8 @@ import { Book, lengthWords, parseCard, sceneWordsFor, type BookInfo } from '../s
 import { clichesIn, deadActing, distance, fixNames, jsonList, looseJson, nameSlips, repeatedPhrases } from '../src/novel/continuity';
 import { packScene } from '../src/novel/pack';
 import { addQuestion, compareKeys, planChapters, proseOnly, rewriteScene, sceneWordsOf, UNDO_DEATH, writeBook, type Complete, type Writer } from '../src/novel/writer';
-import { answerQuestion, bookCard, cardGaps, sceneFromLine, statusText } from '../src/novel/tools';
-import { novelMode, NOVEL_TOOLS } from '../src/novel/mode';
+import { answerQuestion, bookCard, cardGaps, chaptersIn, sceneFromLine, statusText } from '../src/novel/tools';
+import { novelFinishCheck, novelMode, NOVEL_TOOLS } from '../src/novel/mode';
 import { bookText, exportBook, toEpub, toPdf, wrap } from '../src/novel/export';
 import { openDb } from '../src/db';
 import { kvApply } from '../src/kv';
@@ -164,6 +164,12 @@ describe('continuity checks in code', () => {
     expect(jsonList<{ title: string }>('{"title":"One"}')).toEqual([{ title: 'One' }]);
     expect(jsonList('["a", 2]')).toEqual([]);
     expect(jsonList('nothing')).toEqual([]);
+    // Cut off by the length limit: the whole items are kept.
+    expect(jsonList<{ t: number; b: string[] }>('[{"t":1,"b":["x"]},{"t":2,"b":["y"]},{"t":3,"b":["unfini')).toEqual([{ t: 1, b: ['x'] }, { t: 2, b: ['y'] }]);
+    expect(jsonList<{ t: number }>('{"scenes":[{"t":1},{"t":2,"note":"cut')).toEqual([{ t: 1 }]);
+    expect(chaptersIn('A fantasy novella, about 9,000 words, in 6 chapters')).toBe(6);
+    expect(chaptersIn('twelve chapters')).toBe(12);
+    expect(chaptersIn('a novella')).toBeUndefined();
     expect(proseOnly('Here is the scene:\n\n# Chapter 1\n\nThe sea was grey.\n\n(Word count: 512)')).toBe('The sea was grey.');
     expect(compareKeys('3.10', '3.2')).toBeGreaterThan(0);
     expect(compareKeys('2.9', '3.1')).toBeLessThan(0);
@@ -175,7 +181,7 @@ function info(o: Partial<BookInfo> = {}): BookInfo {
 }
 
 /** A scripted novelist: answers each kind of request the writer makes. */
-function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; killIonAlways?: boolean; falseDeath?: boolean; plan?: number[] } = {}) {
+function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; killIonAlways?: boolean; falseDeath?: boolean; plan?: number[]; lineScenes?: boolean } = {}) {
   const calls: { kind: string; user: string }[] = [];
   let scene = 0;
   let plans = 0;
@@ -185,6 +191,8 @@ function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; kil
     calls.push({ kind, user });
     // `wrapped`: how small models answer: the list inside an object, and once nothing readable at all.
     if (o.wrapped && kind === 'scenes' && plans++ === 0) return 'Sure, I will plan the scenes now.';
+    // `lineScenes`: JSON never comes out right; the plain-line answer does.
+    if (o.lineScenes && kind === 'scenes') return /JSON only/.test(sys) ? '[{"title":"Dusk","beats":["Mara li' : '1. Dusk | Mara Voss | Saltmarsh | Mara Voss, Ion Petrescu | Mara lights the lamps; she hears the bell\n2. Night | Mara Voss | the tower | Mara Voss | Mara climbs the tower';
     if (o.wrapped && kind === 'chapters') return JSON.stringify({ chapters: [{ n: 1, title: 'The Drowned Bell', summary: 'Mara finds the bell.' }, { n: 2, title: 'The Ferry', summary: 'Mara crosses.' }] });
     if (o.wrapped && kind === 'scenes') return JSON.stringify({ chapter: 1, scenes: [{ title: 'Dusk', pov: 'Mara Voss', beats: 'Mara lights the lamps; she hears the bell', cast: 'Mara Voss' }] });
     if (o.plan && kind === 'chapters') { const k = o.plan[Math.min(plans++, o.plan.length - 1)]; return JSON.stringify(Array.from({ length: k }, (_, i) => ({ n: i + 1, title: `Part ${i + 1}`, summary: 'Things happen.' }))); }
@@ -235,6 +243,12 @@ describe('the scene briefing', () => {
     expect(b.messages[1].content).toContain('blue teapot');
     expect(b.messages[1].content).not.toContain('canals freeze');
     expect(b.parts.map((p) => p.name)).toContain('facts');
+    // A card the scene's words point at comes along: "the same ferry" → the captain who runs the Grey Gull.
+    book.saveCard({ kind: 'character', name: 'Ilse Dorn', aliases: [], role: 'supporting', body: 'Captain of the ferry Grey Gull.' });
+    o.chapters[1].scenes = [{ n: 1, title: 'The Crossing', pov: 'Mara Voss', cast: ['Mara Voss'], beats: ['Mara leaves on the same ferry she arrived on'] }];
+    book.setOutline(o);
+    const ch2 = book.outline().chapters[1];
+    expect(packScene(book, ch2, ch2.scenes[0], 6000, { words: 800 }).messages[1].content).toContain('Grey Gull');
   });
 
   test('always has the voice and the beats; a small PC gets a smaller briefing, never a broken one', async () => {
@@ -344,6 +358,36 @@ describe('the scene loop', () => {
     expect(book.scene(1, 1)).not.toContain('died');
     expect(r.scenes[0].held).toBeUndefined();
     expect(book.record().people['Ion Petrescu']?.dead).toBeUndefined();
+  });
+
+  test('scene plans come as plain lines when JSON keeps failing', async () => {
+    const { book } = newBook('line-scenes');
+    const r = await writeBook(writerOf(book, novelist({ lineScenes: true }).complete), 'scene');
+    expect(r.scenes.length).toBe(1);
+    expect(book.outline().chapters[0].scenes.map((x) => x.title)).toEqual(['Dusk', 'Night']);
+    expect(book.outline().chapters[0].scenes[0]).toMatchObject({ pov: 'Mara Voss', place: 'Saltmarsh', cast: ['Mara Voss', 'Ion Petrescu'], beats: ['Mara lights the lamps', 'she hears the bell'] });
+  });
+
+  test('a run that ends without writing the book is sent back once more', () => {
+    const work = tmp('finish');
+    const done = (tool: string) => ({ tool, status: 'done' });
+    // No book, and the model says it finished: text in the chat isn't a book.
+    expect(novelFinishCheck(work, [], 'I have finished writing the novella.')).toContain('book.setup');
+    expect(novelFinishCheck(work, [], 'What genre would you like?')).toBeNull();
+    const book = new Book(work);
+    book.setInfo(info({ chapters: 6 }));
+    // Set up and planned, never written.
+    expect(novelFinishCheck(work, [done('book.setup'), done('book.outline')], 'The outline is ready.')).toContain('book.write');
+    expect(novelFinishCheck(work, [done('book.write')], 'Wrote chapter 1.')).toBeNull();
+    expect(novelFinishCheck(work, [], 'Shall I start writing?')).toBeNull();
+  });
+
+  test('the chapter count the user asked for wins over the length', async () => {
+    const { book } = newBook('six', { words: 9000, chapters: 6 });
+    const n = novelist({ plan: [6] });
+    const got = await planChapters(writerOf(book, n.complete));
+    expect(got.length).toBe(6);
+    expect(n.calls.find((c) => c.kind === 'chapters')!.user).toContain('exactly 6 chapters');
   });
 
   test('a death only the record keeper saw (not the prose) is not recorded', async () => {

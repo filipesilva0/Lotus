@@ -51,6 +51,8 @@ export interface AgentRequest {
   contextTokens?: number;
   /** 0.51: told when the job was compacted (how many results shortened and turns folded). */
   onCompact?: (c: { shortened: number; folded: number; tokens: number }) => void;
+  /** 0.51: asked when the model is about to finish; a note sends it back to work (up to twice). */
+  finishCheck?: (steps: Step[], reply: string) => string | null;
 }
 
 export interface AgentDeps {
@@ -237,6 +239,7 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
   let searchDown = '';
   let sourcesNudged = false;
   let changeNudged = false;
+  let finishNudges = 0;
   /** 0.50: files this coding run changed, and its checks. */
   const changed = new Set<string>();
   let dirty = false, sinceCheck = 0, checkRounds = 0, checkSeq = 0;
@@ -369,6 +372,15 @@ export async function runAgent(req: AgentRequest, d: AgentDeps): Promise<AgentOu
         shown = keep;
         messages.push({ role: 'assistant', content: result.content });
         messages.push({ role: 'user', content: NO_CHANGE_NOTE });
+        continue;
+      }
+      const finishNote = req.finishCheck && finishNudges < 2 && turn < maxTurns - 1 && !d.signal.aborted ? req.finishCheck(steps, result.content) : null;
+      if (finishNote) {
+        finishNudges++;
+        d.emit({ kind: 'reset', keep: keep.length });
+        shown = keep;
+        messages.push({ role: 'assistant', content: result.content });
+        messages.push({ role: 'user', content: `(Lotus check) ${finishNote}` });
         continue;
       }
       // 0.50: check the work before it may finish; send it back (up to 3 times) while something fails.

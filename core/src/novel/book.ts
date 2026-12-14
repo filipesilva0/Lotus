@@ -29,6 +29,8 @@ export interface BookInfo {
   premise: string;
   /** Target length in words. */
   words: number;
+  /** Chapters the user asked for (otherwise from the length). */
+  chapters?: number;
   pov: string;
   tense: 'past' | 'present';
   audience?: string;

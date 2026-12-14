@@ -10,6 +10,15 @@ import { addQuestion, nextKeyOf, checkEdits, checkScene, compareKeys, minutesLef
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v)).trim();
 const list = (v: unknown) => (Array.isArray(v) ? v.map(str) : typeof v === 'string' ? v.split(/[,;]/).map((x) => x.trim()) : []).filter(Boolean);
+/** "in 6 chapters", "twelve chapters" in what the model passed on. */
+const NUM_WORDS: Record<string, number> = { three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20 };
+export function chaptersIn(t: string): number | undefined {
+  const m = /\b(\d{1,2}|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)\s+chapters?\b/i.exec(t);
+  if (!m) return undefined;
+  const n = /\d/.test(m[1]) ? Number(m[1]) : NUM_WORDS[m[1].toLowerCase()];
+  return n >= 1 && n <= 60 ? n : undefined;
+}
+
 const NO_BOOK = 'This work has no book yet. Start one with book.setup (title, genre, the idea, the length).';
 
 function bookOf(ctx: Pick<ToolCtx, 'workDir'>): Book | null { return Book.at(ctx.workDir); }
@@ -77,6 +86,7 @@ export const bookSetup: Tool = {
     genre: { type: 'string', description: 'e.g. fantasy, thriller, romance, mystery, literary, science fiction, horror.' },
     premise: { type: 'string', description: 'The idea in a few sentences: who, what they want, what stands in the way, the hook.' },
     length: { type: 'string', description: 'short story, novella, novel, or a number of words such as 60000.' },
+    chapters: { type: 'integer', description: 'How many chapters, when the user said (otherwise Lotus picks from the length).' },
     pov: { type: 'string', description: 'Point of view, e.g. "third person limited, alternating Mara and Ion" or "first person, Mara".' },
     tense: { type: 'string', description: 'past or present', enum: ['past', 'present'] },
     audience: { type: 'string', description: 'Optional: adult, young adult, children…' },
@@ -91,6 +101,7 @@ export const bookSetup: Tool = {
     const info: BookInfo = {
       title: str(a.title) || old?.title || 'Untitled', genre: str(a.genre) || old?.genre || 'fiction', premise: str(a.premise) || old?.premise || '',
       words: a.length !== undefined && str(a.length) ? lengthWords(a.length) : old?.words ?? 80000,
+      chapters: Number(a.chapters) > 0 ? Math.min(60, Math.round(Number(a.chapters))) : chaptersIn(`${str(a.premise)} ${str(a.length)}`) ?? old?.chapters,
       pov: str(a.pov) || old?.pov || 'third person limited', tense: str(a.tense) === 'present' ? 'present' : str(a.tense) === 'past' ? 'past' : old?.tense ?? 'past',
       audience: str(a.audience) || old?.audience,
       ask: (['everything', 'normal', 'big'].includes(str(a.ask)) ? str(a.ask) : old?.ask ?? 'normal') as AskLevel,

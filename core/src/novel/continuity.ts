@@ -164,5 +164,20 @@ export function looseJson<T>(raw: string): T | null {
     const chunk = text.slice(s, e + 1).replace(/,\s*([}\]])/g, '$1');
     try { return JSON.parse(chunk) as T; } catch { /* try a shorter piece */ }
   }
+  // Cut off by the length limit: keep every whole item and close what is still open.
+  for (let e = text.lastIndexOf('}'), tries = 0; e > s && tries < 40; e = text.lastIndexOf('}', e - 1), tries++) {
+    const chunk = text.slice(s, e + 1);
+    const stack: string[] = [];
+    let inStr = false;
+    for (let i = 0; i < chunk.length; i++) {
+      const ch = chunk[i];
+      if (inStr) { if (ch === '\\') i++; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true;
+      else if (ch === '{' || ch === '[') stack.push(ch === '{' ? '}' : ']');
+      else if (ch === '}' || ch === ']') stack.pop();
+    }
+    if (inStr) continue;
+    try { return JSON.parse((chunk + stack.reverse().join('')).replace(/,\s*([}\]])/g, '$1')) as T; } catch { /* earlier item */ }
+  }
   return null;
 }
