@@ -188,7 +188,7 @@ function info(o: Partial<BookInfo> = {}): BookInfo {
 }
 
 /** A scripted novelist: answers each kind of request the writer makes. */
-function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; killIonAlways?: boolean; falseDeath?: boolean; plan?: number[]; lineScenes?: boolean } = {}) {
+function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; killIonAlways?: boolean; falseDeath?: boolean; plan?: number[]; lineScenes?: boolean; ghost?: boolean } = {}) {
   const calls: { kind: string; user: string }[] = [];
   let scene = 0;
   let plans = 0;
@@ -209,8 +209,9 @@ function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; kil
       scene++;
       const eyes = o.slip && scene === 1 ? 'her green eyes' : 'her grey eyes';
       const name = o.slip && scene === 1 ? 'Mraa' : 'Mara';
+      const ghost = o.ghost && !/must not appear/.test(user) ? ' Teodor nodded slowly by the door.' : '';
       const death = (o.killIon && scene === 1) || (o.killIonAlways && !/they live/.test(user)) ? ' Ion Petrescu died in the water.' : '';
-      return `${name} lifted the pole and lit the lamp. The light caught ${eyes}.${death}\n\nShe walked on through Saltmarsh, counting the bells. ${'The water whispered under the boards. '.repeat(130)}`;
+      return `${name} lifted the pole and lit the lamp. The light caught ${eyes}.${death}${ghost}\n\nShe walked on through Saltmarsh, counting the bells. ${'The water whispered under the boards. '.repeat(130)}`;
     }
     if (kind === 'check') return user.includes('green eyes') ? JSON.stringify({ problems: [{ problem: 'eye colour', quote: 'her green eyes', fix: 'her grey eyes' }] }) : '{"problems": []}';
     if (kind === 'record') return JSON.stringify({ summary: `Mara lights the lamps (${scene}).`, facts: ['the bell rings at dusk'], new_people: scene === 1 ? [{ name: 'Old Teodor', about: 'the bell-keeper' }] : [], deaths: o.falseDeath || ((o.killIon || o.killIonAlways) && user.includes('Ion Petrescu died')) ? ['Ion Petrescu'] : [], where: { 'Mara Voss': 'Saltmarsh' }, learned: [{ name: 'Mara Voss', fact: 'the bell still rings' }], time: `day ${scene}`, promises_set: [], promises_paid: [] });
@@ -437,6 +438,19 @@ describe('the scene loop', () => {
     const got = await planChapters(writerOf(book, n.complete));
     expect(got.length).toBe(6);
     expect(n.calls.find((c) => c.kind === 'chapters')!.user).toContain('exactly 6 chapters');
+  });
+
+  test('a scene where a dead man still acts after the fix is written again', async () => {
+    const { book } = newBook('ghost');
+    book.saveCard({ kind: 'character', name: 'Old Teodor', aliases: [], role: 'supporting', body: 'Bell-keeper.' });
+    const rec = book.record();
+    rec.people['Old Teodor'] = { knows: [], hurt: [], changes: [], dead: 'chapter 0, scene 1' };
+    book.setRecord(rec);
+    const n = novelist({ ghost: true });
+    const r = await writeBook(writerOf(book, n.complete), 'scene');
+    expect(n.calls.filter((c) => c.kind === 'write').some((c) => c.user.includes('Old Teodor is dead. They must not appear'))).toBe(true);
+    expect(book.scene(1, 1)).not.toContain('Teodor nodded');
+    expect(r.scenes[0].open.join(' ')).not.toContain('is dead but acts');
   });
 
   test('a death only the record keeper saw (not the prose) is not recorded', async () => {

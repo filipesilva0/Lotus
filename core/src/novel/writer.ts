@@ -401,6 +401,15 @@ export async function writeOne(w: Writer, ch: Chapter, sc: Scene, notes = ''): P
   let { text } = await draftScene(w, ch, sc, notes);
   let check = await checkScene(w, ch, sc, text);
   text = check.text;
+  // Someone dead still acts after the fix: write the scene again once, told plainly (0.51 PC test:
+  // "Teodor nodded slowly" two chapters after his death).
+  const ghosts = check.open.filter((o) => / is dead but acts in: /.test(o)).map((o) => o.split(' is dead but acts in: ')[0]);
+  if (ghosts.length) {
+    const who = [...new Set(ghosts)];
+    const redo = await draftScene(w, ch, sc, `${notes}\n${who.join(' and ')} ${who.length > 1 ? 'are' : 'is'} dead. They must not appear, move or speak in this scene; others may only remember them.`.trim());
+    const again = await checkScene(w, ch, sc, redo.text);
+    if (again.open.filter((o) => / is dead but acts in: /.test(o)).length < ghosts.length) { check = again; text = again.text; }
+  }
   // A main character who dies when the outline didn't plan it: rewrite once; if it happens again, ask.
   const beats = `${sc.title} ${sc.beats.join(' ')}`;
   const recBefore: Record_ = w.book.record();
