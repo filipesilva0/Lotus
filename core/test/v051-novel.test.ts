@@ -196,7 +196,7 @@ function info(o: Partial<BookInfo> = {}): BookInfo {
 }
 
 /** A scripted novelist: answers each kind of request the writer makes. */
-function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; killIonAlways?: boolean; falseDeath?: boolean; plan?: number[]; lineScenes?: boolean; ghost?: boolean; earlyTeodor?: boolean } = {}) {
+function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; killIonAlways?: boolean; falseDeath?: boolean; plan?: number[]; lineScenes?: boolean; ghost?: boolean; earlyTeodor?: boolean; junkDeaths?: boolean } = {}) {
   const calls: { kind: string; user: string }[] = [];
   let scene = 0;
   let plans = 0;
@@ -223,7 +223,7 @@ function novelist(o: { slip?: boolean; killIon?: boolean; wrapped?: boolean; kil
       return `${name} lifted the pole and lit the lamp. The light caught ${eyes}.${death}${ghost}${early}\n\nShe walked on through Saltmarsh, counting the bells. ${'The water whispered under the boards. '.repeat(130)}`;
     }
     if (kind === 'check') return user.includes('green eyes') ? JSON.stringify({ problems: [{ problem: 'eye colour', quote: 'her green eyes', fix: 'her grey eyes' }] }) : '{"problems": []}';
-    if (kind === 'record') return JSON.stringify({ summary: `Mara lights the lamps (${scene}).`, facts: ['the bell rings at dusk'], new_people: scene === 1 ? [{ name: 'Old Teodor', about: 'the bell-keeper' }] : [], deaths: o.earlyTeodor && user.includes('Old Teodor died') ? ['Old Teodor'] : o.falseDeath || ((o.killIon || o.killIonAlways) && user.includes('Ion Petrescu died')) ? ['Ion Petrescu'] : [], where: { 'Mara Voss': 'Saltmarsh' }, learned: [{ name: 'Mara Voss', fact: 'the bell still rings' }], time: `day ${scene}`, promises_set: [], promises_paid: [] });
+    if (kind === 'record') return JSON.stringify({ summary: `Mara lights the lamps (${scene}).`, facts: ['the bell rings at dusk'], new_people: scene === 1 ? [{ name: 'Old Teodor', about: 'the bell-keeper' }] : [], deaths: o.junkDeaths ? ["Mara's parents (implied)", 'A young lamplighter who died trying to save his family (mentioned only)', "Teodor's blood was spilled"] : o.earlyTeodor && user.includes('Old Teodor died') ? ['Old Teodor'] : o.falseDeath || ((o.killIon || o.killIonAlways) && user.includes('Ion Petrescu died')) ? ['Ion Petrescu'] : [], where: { 'Mara Voss': 'Saltmarsh' }, learned: [{ name: 'Mara Voss', fact: 'the bell still rings' }], time: `day ${scene}`, promises_set: [], promises_paid: [] });
     if (kind === 'review') return '{"pacing": 8, "dialogue": 7, "outline": 8, "weakest": 2, "notes": "more tension"}';
     return 'Mara crossed the city and found the bell still ringing.';
   };
@@ -530,6 +530,12 @@ describe('the scene loop', () => {
     expect(n.calls.find((c) => c.kind === 'write')!.user).toContain('they die only in chapter 2');
     expect(book.scene(1, 1)).not.toContain('Teodor died');
     expect(book.record().people['Old Teodor']?.dead).toBeUndefined();
+  });
+
+  test('only names of people who die go into the record', async () => {
+    const { book } = newBook('junk-deaths');
+    await writeBook(writerOf(book, novelist({ junkDeaths: true }).complete), 'scene');
+    expect(Object.entries(book.record().people).filter(([, p]) => p.dead)).toEqual([]);
   });
 
   test('a death only the record keeper saw (not the prose) is not recorded', async () => {

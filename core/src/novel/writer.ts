@@ -379,7 +379,7 @@ export async function recordScene(w: Writer, ch: Chapter, sc: Scene, text: strin
     rec.day ? `Time before this scene: ${rec.day}` : '',
     `The scene:\n"""\n${text.slice(0, Math.max(2000, (w.ctx - 1200) * 3.5))}\n"""`,
     'Record what this scene changed. Answer with JSON only:',
-    '{"summary":"2-3 sentences: what happened and what changed","facts":["new lasting facts with exact details: where things are hidden or kept, names of ships, places and things, what people look like (colours, scars, which side)"],"new_people":[{"name":"","about":"one line"}],"deaths":["names of anyone who died"],"injuries":[{"name":"","what":""}],"where":{"name":"where they are at the end"},"learned":[{"name":"","fact":"what they found out"}],"changes":[{"name":"","change":"how they or a relationship changed"}],"time":"what day or time it is at the end","promises_set":["set-ups that must pay off later"],"promises_paid":["ids of open set-ups paid off here"]}',
+    '{"summary":"2-3 sentences: what happened and what changed","facts":["new lasting facts with exact details: where things are hidden or kept, names of ships, places and things, what people look like (colours, scars, which side)"],"new_people":[{"name":"","about":"one line"}],"deaths":["names of people who die in this scene (not earlier deaths that are only remembered)"],"injuries":[{"name":"","what":""}],"where":{"name":"where they are at the end"},"learned":[{"name":"","fact":"what they found out"}],"changes":[{"name":"","change":"how they or a relationship changed"}],"time":"what day or time it is at the end","promises_set":["set-ups that must pay off later"],"promises_paid":["ids of open set-ups paid off here"]}',
   ].filter(Boolean).join('\n\n');
   let got: Extract | null = null;
   for (let tries = 0; tries < 2 && !got; tries++) {
@@ -394,7 +394,10 @@ export async function recordScene(w: Writer, ch: Chapter, sc: Scene, text: strin
   };
   for (const f of arr(got?.facts).slice(0, 10)) rec.facts.push({ text: f.slice(0, 300), at });
   const deaths: string[] = [];
-  for (const d of arr(got?.deaths)) { const n = person(d); if (!rec.people[n].dead && confirmDeath(n)) { rec.people[n].dead = at; deaths.push(n); } }
+  // Only names, of people who die here: not "Mara's parents (implied)", "a young lamplighter who died
+  // trying to save his family (mentioned only)" or "Teodor's blood was spilled" (0.51 PC test).
+  const isName = (d: string) => d.length <= 40 && d.split(/\s+/).length <= 4 && /^\p{Lu}/u.test(d) && !/[()]|\b(implied|mentioned|was|were|who|had|'s|’s)\b/i.test(d);
+  for (const d of arr(got?.deaths).filter(isName)) { const n = person(d); if (!rec.people[n].dead && confirmDeath(n)) { rec.people[n].dead = at; deaths.push(n); } }
   for (const i of items(got?.injuries)) if (i?.name && i.what) rec.people[person(i.name)].hurt.push(`${i.what} (${at})`.slice(0, 200));
   for (const [n, where] of Object.entries(got?.where && typeof got.where === 'object' && !Array.isArray(got.where) ? got.where : {})) if (n && where) rec.people[person(n)].where = String(where).slice(0, 120);
   for (const l of items(got?.learned)) if (l?.name && l.fact) rec.people[person(l.name)].knows.push(String(l.fact).slice(0, 200));
